@@ -1,12 +1,12 @@
 /*
- * weekly-report web: static browser port of the weekly report editor.
+ * weekly-report: browser editor that turns a Markdown report into email.
  *
  * Runs entirely client-side (GitHub Pages): Markdown is rendered to
  * Outlook-safe HTML with marked + highlight.js, and reports are read and
  * written straight to a local folder via the File System Access API, so no
- * report content ever leaves the machine. The email markup mirrors app.py:
- * tables with inline styles on every element, because classic Outlook
- * renders mail with the Word engine.
+ * report content ever leaves the machine. The email markup is tables with
+ * inline styles on every element, because classic Outlook renders mail
+ * with the Word engine.
  *
  * Copyright (c) 2026 Yusuf Bunyamin Kahveci <yusuf.kahveci@tii.ae>
  * SPDX-License-Identifier: Apache-2.0
@@ -103,11 +103,11 @@ const HLJS_COLORS = {
 };
 
 const LIST_RE = /^\s*(?:[-*+]\s|\d+\.\s)/;
-/* One nesting level. Four spaces, not two: python-markdown (the Flask
-   frontend) only nests a sub-list at four, while marked accepts either. */
+/* One nesting level. Four spaces, not two: some Markdown readers only nest
+   a sub-list at four, while marked accepts either. */
 const INDENT = '    ';
 /* Ctrl+key -> what wraps the selection. Markdown has no underline, so that
-   one emits a literal <u> tag; both renderers pass inline HTML through and
+   one emits a literal <u> tag; marked passes inline HTML through and
    the Word engine honors the tag. */
 const MARKS = {
   b: ['**'],
@@ -280,7 +280,7 @@ function splitBody(text) {
 
 /* ---------------------------------------------------------------- rendering */
 
-/* 4-column stops like python-markdown; each match starts at a stop, so the
+/* 4-column tab stops; each match starts at a stop, so the
    pad only depends on the match itself */
 const expandTabs = s => s.replace(/[^\t\n]*\t/g,
   m => m.slice(0, -1) + ' '.repeat(4 - (m.length - 1) % 4));
