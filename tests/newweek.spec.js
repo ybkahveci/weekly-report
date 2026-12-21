@@ -85,6 +85,15 @@ Upcoming:
   expect(await listStored(page)).toContain('2026-W41.md');
 });
 
+test('a Project without Status gets an empty one, not a claim', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W41);
+  await openWith(page, { '2026-W40.md':
+    '---\nweek: 40\n---\n\n## Beta tools - 5 days\nThis week:\n- Parser\n\nUpcoming:\n- Release\n' });
+  await newWeek(page);
+  expect(await readStored(page, '2026-W41.md'))
+    .toContain('This week:\n- \n\nStatus:\n- \n\nUpcoming:\n- Release\n');
+});
+
 test('the caret lands in the first Project\'s work section', async ({ page }) => {
   await page.clock.setFixedTime(THU_W41);
   await openWith(page, { '2026-W40.md': W40 });

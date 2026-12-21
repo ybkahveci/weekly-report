@@ -673,7 +673,7 @@ function scaffold(previous, week) {
     if (Object.keys(sections).length) {
       out.push(`${L['this week']}:`, '- ', '');
       out.push(`${L.status}:`,
-        ...(sections.status?.length ? sections.status : ['- Ongoing']), '');
+        ...(sections.status?.length ? sections.status : ['- ']), '');
       out.push(`${L.upcoming}:`,
         ...(sections.upcoming?.length ? sections.upcoming : ['- ']), '');
     } else {
