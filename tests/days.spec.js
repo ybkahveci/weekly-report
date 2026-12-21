@@ -46,6 +46,19 @@ test('one + on ~0.75 gives 1 day; − and + step by a quarter', async ({ page })
   expect((await heading(page))[1]).toBe('## Beta - 0.75 days');
 });
 
+test('Accept, typing and Tidy keep a figure exactly as written', async ({ page }) => {
+  await openWith(page, { '2026-W46.md':
+    report('Alpha - ~0.125 days', 'Beta - ? days', 'Gamma - 0.125 days') });
+  await expect(badge(page, 'Alpha')).toHaveText('~0.125d');
+  await row(page, 'Alpha').getByRole('button', { name: 'Accept' }).click();
+  await badge(page, 'Beta').click();
+  await page.keyboard.type('0.375');
+  await page.keyboard.press('Enter');
+  await page.click('[data-act="tidy"]');
+  expect(await heading(page))
+    .toEqual(['## Alpha - 0.125 days', '## Beta - 0.375 days', '## Gamma - 0.125 days']);
+});
+
 test('− and + are unavailable on unknown and unfilled Days', async ({ page }) => {
   await openWith(page, { '2026-W46.md': report('Alpha - ? days', 'Beta - _ days') });
   for (const name of ['Alpha', 'Beta']) {

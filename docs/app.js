@@ -129,7 +129,9 @@ const fillTemplate = (tpl, vars) =>
   tpl.replace(/\{(\w+)\}/g, (m, k) => (k.toLowerCase() in vars ? vars[k.toLowerCase()] : m));
 
 /* sums of decimal day counts pick up float noise (2.1 + 2.2) */
-const fmtNum = n => String(Math.round(n * 100) / 100);
+/* drops float noise from sums without rounding a figure the author wrote,
+   such as an hour as 0.125 days */
+const fmtNum = n => String(Math.round(n * 1e6) / 1e6);
 
 /* days is a number only for the proposed and confirmed states */
 function parseHeading(head) {
