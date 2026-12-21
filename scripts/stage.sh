@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# =============================================================================
+# stage — package the editor in docs/ for publication, stamped by commit.
+#
+# The stamp goes into the staged copy only, never the tracked sources: the
+# full commit ID names the release in the script URLs and the service
+# worker's cache, and its first seven digits show in the header. The same
+# commit always stamps the same ID. Files are copied over OUT, never
+# deleted, so restaging into the same directory refreshes it.
+#
+# Usage: scripts/stage.sh OUT [COMMIT]    (COMMIT defaults to HEAD)
+#
+# Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:?usage: stage.sh OUT [COMMIT]}
+id=${2:-$(git -C "$root" rev-parse HEAD)}
+
+if [[ ! $id =~ ^[0-9a-f]{40}$ ]]; then
+	echo "stage: commit ID must be 40 hex digits: $id" >&2
+	exit 1
+fi
+
+mkdir -p "$out"
+cp -R "$root/docs/." "$out/"
+
+stamp() {	# file, tracked text, stamped text
+	local n
+	n=$(grep -cF -- "$2" "$out/$1" || true)
+	if [[ $n != 1 ]]; then
+		echo "stage: expected one '$2' in $1, found $n" >&2
+		exit 1
+	fi
+	sed -i "s|$2|$3|" "$out/$1"
+}
+stamp app.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
+stamp sw.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
+stamp index.html '<script src="zip.js"></script>' "<script src=\"zip.js?v=$id\"></script>"
+stamp index.html '<script src="app.js"></script>' "<script src=\"app.js?v=$id\"></script>"

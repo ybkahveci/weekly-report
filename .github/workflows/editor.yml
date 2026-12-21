@@ -1,5 +1,9 @@
 # =============================================================================
-# editor: run the editor test suite on every pull request and push to main.
+# editor: test the staged editor on every pull request and push to main, and
+# publish exactly that tested package to Pages from main.
+#
+# One concurrency group per ref, cancelling superseded runs, so a slow older
+# run never replaces a newer release. A failed run leaves the site as it is.
 #
 # Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
@@ -14,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: editor-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -25,4 +33,32 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # stages the checked-out commit into _site, then tests that package
       - run: npm test
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" = "$GITHUB_SHA" ]; then current=true; else current=false; fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+      - id: deploy
+        if: steps.tip.outputs.current == 'true'
+        uses: actions/deploy-pages@v5

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "scripts/stage.sh _site",
     "test": "playwright test"
   },
   "devDependencies": {

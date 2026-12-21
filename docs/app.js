@@ -14,7 +14,9 @@
 
 'use strict';
 
-const APP_VERSION = 'v24';
+/* the commit this editor was published from; the release workflow stamps
+   the published copy, and 'dev' marks the unstamped sources */
+const RELEASE = 'dev';
 
 /* ---------------------------------------------------------------- email CSS */
 
@@ -3141,6 +3143,6 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-$('appver').textContent = APP_VERSION;
-console.log('weekly-report ' + APP_VERSION);
+$('appver').textContent = RELEASE.slice(0, 7);
+console.log('weekly-report ' + RELEASE);
 init().catch(e => { $('gate-err').textContent = e.message; });

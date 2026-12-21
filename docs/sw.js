@@ -1,9 +1,12 @@
 /*
- * sw: offline cache for the weekly-report web app.
+ * sw: offline cache for the weekly-report web app, one release at a time.
  *
- * Network first, so a deploy is picked up on the next load; the cache only
- * answers when offline. Matching ignores the ?v= cache-buster, so this file
- * never needs a version bump. Reports never pass through here: they are read
+ * Each release lives in its own cache, filled completely during install
+ * before the release can answer anything, so an interrupted update leaves
+ * the last complete release in charge instead of pairing new HTML with an
+ * old script. A versioned request is only ever answered by its own
+ * release. The worker never reloads a page: a new release serves the next
+ * normal open or reload. Reports never pass through here: they are read
  * and written via the File System Access API or origin-private storage.
  *
  * Copyright (c) 2026 Yusuf Bunyamin Kahveci <yusuf.kahveci@tii.ae>
@@ -12,34 +15,39 @@
 
 'use strict';
 
-const CACHE = 'weekly-report';
+/* stamped by the release workflow; the unstamped sources cache nothing,
+   so a development copy never pins itself */
+const RELEASE = 'dev';
+const STAMPED = RELEASE !== 'dev';
+const PREFIX = 'weekly-report';
+const CACHE = `${PREFIX}-${RELEASE}`;
+const V = `?v=${RELEASE}`;
 const SHELL = [
-  './', 'index.html', 'app.js', 'zip.js', 'manifest.webmanifest',
+  './', 'index.html', `app.js${V}`, `zip.js${V}`, 'manifest.webmanifest',
   'vendor/marked-14.min.js', 'vendor/highlight-11.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  /* addAll fails as a whole if any file is missing, and a failed install
+     discards this worker while the previous release keeps serving */
+  e.waitUntil((STAMPED
+    ? caches.open(CACHE)
+      .then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))
+      .catch(err => caches.delete(CACHE).then(() => { throw err; }))
+    : Promise.resolve()).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(self.clients.claim());
+  e.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys
+      .filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(fetch(req).then(res => {
-    if (res.ok) {
-      const copy = res.clone();
-      caches.open(CACHE).then(c => c.put(req, copy));
-    }
-    return res;
-  }).catch(async () => {
-    const hit = await caches.match(req, { ignoreSearch: true });
-    if (hit) return hit;
-    if (req.mode === 'navigate') return caches.match('index.html');
-    return Response.error();
-  }));
+  if (!STAMPED || req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  e.respondWith(caches.open(CACHE).then(async c =>
+    (await c.match(req.mode === 'navigate' ? './' : req)) || fetch(req)));
 });

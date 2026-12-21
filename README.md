@@ -28,12 +28,21 @@ browser storage, which lives in that one browser only).
 The repo must be public for free GitHub Pages; `weekly-reports/` is
 git-ignored so report content is never committed.
 
-On GitHub: Settings → Pages → Deploy from a branch → `main`, folder
-`/docs`. The app appears at `https://<user>.github.io/weekly-report/`.
+GitHub Actions publishes the editor: every push to `main` stages `docs/`
+with `scripts/stage.sh`, which stamps the staged copy with the commit ID
+(the header shows its first seven digits), runs the tests against that
+package and deploys it only if they pass and the commit is still the tip
+of `main`. Pull requests run the same tests without deploying. There is no
+version number to bump by hand.
 
-Bump the `?v=` on the script tags in `docs/index.html` together with
-`APP_VERSION` in `docs/app.js` on every change so Pages never serves a stale
-script.
+One-time setup: Settings → Pages → Build and deployment → Source:
+**GitHub Actions**. Until then Pages serves `docs/` unstamped from `main`,
+which works but caches nothing for offline use.
+
+The service worker keeps each release complete in its own cache: an
+interrupted update leaves the previous release working offline, an open
+Draft is never reloaded, and a new release takes over on the next normal
+open or reload.
 
 ## Tests
 
@@ -45,6 +54,9 @@ npm ci
 npx playwright install chromium
 npm test
 ```
+
+`npm test` stages the current commit into `_site/` first and tests that
+package, as a release would.
 
 Chromium does not prove Outlook rendering: when Outlook-specific
 formatting changes, paste the test Email into Outlook and open its `.eml`

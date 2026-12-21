@@ -23,7 +23,8 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   webServer: {
-    command: `node tests/serve.js docs ${PORT}`,
+    /* the staged, stamped package: exactly what a release publishes */
+    command: `node tests/serve.js _site ${PORT}`,
     url: `http://localhost:${PORT}/`,
     reuseExistingServer: !process.env.CI,
   },
