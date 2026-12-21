@@ -697,6 +697,14 @@ function reportWeeks(file) {
 
 const weekKey = (year, week) => year * 100 + week;
 
+function coveredBy(files, year, week) {
+  const key = weekKey(year, week);
+  return files.find(f => {
+    const r = reportWeeks(f);
+    return r && weekKey(r.year, r.first) <= key && key <= weekKey(r.year, r.last);
+  });
+}
+
 /* each week of a multi-week Report counts its own working days */
 function expectedDays() {
   const r = state.current && reportWeeks(state.current);
@@ -734,8 +742,11 @@ async function createReport(period) {
   const files = await listFiles();
   const previous = nearestEarlier(files, period);
   const name = periodFile(period);
-  /* a sync may have added it since the dialog looked */
-  if (files.includes(name)) throw new Error(`${name} already exists`);
+  /* a sync may have added a covering Report since the dialog looked */
+  for (let w = period.first; w <= period.last; w++) {
+    const by = coveredBy(files, period.year, w);
+    if (by) throw new Error(`week ${w} is already covered by ${by}`);
+  }
   await writeFile(name, scaffold(previous ? await readFile(previous) : null,
     periodLabel(period)));
   await loadList(name);
@@ -3030,11 +3041,7 @@ function renderWeekDialog() {
   const covering = [];
   const uncovered = [];
   for (let w = p.first; w <= p.last; w++) {
-    const key = weekKey(p.year, w);
-    const by = wk.files.find(f => {
-      const r = reportWeeks(f);
-      return r && weekKey(r.year, r.first) <= key && key <= weekKey(r.year, r.last);
-    });
+    const by = coveredBy(wk.files, p.year, w);
     if (by) {
       if (!covering.includes(by)) covering.push(by);
     } else {

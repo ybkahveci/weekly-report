@@ -6,7 +6,7 @@
  */
 
 import { expect, test } from '@playwright/test';
-import { editor, listStored, openWith, readStored } from './helpers.js';
+import { editor, listStored, openWith, readStored, writeStored } from './helpers.js';
 
 const W40 = `---
 week: 40
@@ -155,6 +155,18 @@ test('a selection touching Covered weeks creates nothing', async ({ page }) => {
   await expect(page.locator('#wk-cover .wkopen code')).toHaveText(['2026-W44-45.md']);
   await page.keyboard.press('Enter');
   expect(await listStored(page)).toEqual(['2026-W41.md', '2026-W44-45.md']);
+});
+
+test('a Report synced in while the dialog is open blocks Create', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W41);
+  await openWith(page, { '2026-W40.md': W40 });
+  await page.click('#new');
+  await expect(create(page)).toBeEnabled();
+  await writeStored(page, { '2026-W41-42.md': W42 });
+  await create(page).click();
+  await expect(page.locator('#status'))
+    .toHaveText('New week failed: week 41 is already covered by 2026-W41-42.md');
+  expect(await listStored(page)).toEqual(['2026-W40.md', '2026-W41-42.md']);
 });
 
 test('Open existing opens the covering Report unchanged', async ({ page }) => {
