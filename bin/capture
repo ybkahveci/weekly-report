@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# =============================================================================
+# capture — record one Capture entry for Off-repo work.
+#
+# Appends "YYYY-MM-DD TEXT" to the Capture file and prints the line. TEXT is
+# the outcome, optionally with an @project hint and a rough duration (30m,
+# 3h, 1h30m, 1.5h); a missing duration means unknown, not zero. The date is
+# the day the work happened: today unless -d names another day, such as
+# 2026-12-18, yesterday or "last fri". Nothing is asked and nothing waits
+# for sync; fix mistakes in the file by hand.
+#
+# Usage: capture [-d DATE] TEXT...
+#   WEEKLY_CAPTURE_FILE overrides ~/OneDrive/Documents/capture.txt
+#
+# Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+file=${WEEKLY_CAPTURE_FILE:-$HOME/OneDrive/Documents/capture.txt}
+when=today
+
+usage() {
+	echo 'usage: capture [-d DATE] OUTCOME [@project] [DURATION]' >&2
+	exit 2
+}
+
+while getopts ':d:' opt; do
+	case $opt in
+	d) when=$OPTARG ;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+(($#)) || usage
+
+if ! day=$(date -d "$when" +%F 2>/dev/null); then
+	echo "capture: not a date: $when" >&2
+	exit 1
+fi
+if [[ $day > $(date +%F) ]]; then
+	echo "capture: $day is in the future" >&2
+	exit 1
+fi
+
+read -ra words <<<"$*"
+duration='^([0-9]+([.][0-9]+)?h|[0-9]+m|[0-9]+h[0-9]+m)$'
+outcome=false
+for w in "${words[@]}"; do
+	if [[ $w != @* && ! $w =~ $duration ]]; then
+		outcome=true
+		break
+	fi
+done
+if ! $outcome; then
+	echo 'capture: say what came out of the work, not only a hint or a duration' >&2
+	exit 1
+fi
+
+dir=$(dirname -- "$file")
+if [[ ! -d $dir ]]; then
+	echo "capture: $dir does not exist; nothing recorded" >&2
+	exit 1
+fi
+line="$day ${words[*]}"
+printf '%s\n' "$line" >>"$file"
+printf '%s\n' "$line"

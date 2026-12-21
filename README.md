@@ -23,6 +23,26 @@ offline.
 folder or `.zip`, and exports everything as a `.zip` (the backup for
 browser storage, which lives in that one browser only).
 
+## Capture
+
+Off-repo work (lab time, meetings, reviews) leaves no trace in commits or
+agent sessions. At the next terminal after doing it, record one line per
+outcome:
+
+```sh
+capture fixed the bench rig
+capture -d "last fri" @alpha 3h bench test of the receiver
+```
+
+`bin/capture` appends `YYYY-MM-DD` and your text to `capture.txt` in
+OneDrive Documents, beside `weekly-reports/` and outside this repo, and
+prints the line. Only the outcome is required; an `@project` hint and a
+rough duration (`30m`, `3h`) are optional, and no duration means unknown,
+not zero. `-d` takes the day the work happened (`2026-12-18`,
+`yesterday`, `last fri`; never a future day). Put `bin/` on your `PATH`
+or link the script into `~/.local/bin`; `WEEKLY_CAPTURE_FILE` points it
+elsewhere. Fix mistakes in the file by hand.
+
 ## Deploy
 
 The repo must be public for free GitHub Pages; `weekly-reports/` is
