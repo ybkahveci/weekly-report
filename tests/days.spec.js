@@ -98,6 +98,14 @@ test('Set selected to 0 confirms exactly the ticked unfilled Projects', async ({
   await expect(count(page)).toHaveText('2 Projects need Confirmed Days');
 });
 
+test('two unfilled Projects of one name are ticked apart', async ({ page }) => {
+  await openWith(page, { '2026-W46.md': report('New project - _ days', 'New project - _ days') });
+  await row(page, 'New project').first().locator('.opick').check();
+  await expect(page.locator('#olist .opick:checked')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Set selected to 0 (1)' }).click();
+  expect(await heading(page)).toEqual(['## New project - 0 days', '## New project - _ days']);
+});
+
 test('Tidy and saving confirm nothing', async ({ page }) => {
   await openWith(page, { '2026-W46.md': report('Alpha - ~2 days', 'Beta - _ days') });
   await page.click('[data-act="tidy"]');

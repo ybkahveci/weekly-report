@@ -1943,8 +1943,10 @@ const OUTLINE_DAYS = {
   malformed: () => '!',
 };
 
-/* unfilled Projects ticked for "Set selected to 0", by name; never
-   preselected, so a zero is always the author's explicit statement */
+/* unfilled Projects ticked for "Set selected to 0", by name and which of
+   that name, so moving rows keeps the ticks and two "New project" rows
+   tick apart; never preselected, so a zero is always the author's
+   explicit statement */
 const zeroPick = new Set();
 
 /* takes the author to an outstanding Project; a malformed heading is
@@ -1998,6 +2000,7 @@ function renderOutline() {
   let total = 0;
   let pending = 0;
   const unfilled = [];
+  const seen = new Map();
   const button = (text, title, onclick, cls = '') => {
     const b = document.createElement('button');
     b.textContent = text;
@@ -2034,18 +2037,21 @@ function renderOutline() {
     const more = button('+', 'A quarter day more', () => adjustDays(i, 0.25), 'dbtn');
     less.disabled = more.disabled = h.days === null;
     if (h.state === 'unfilled') {
+      const nth = (seen.get(h.name) || 0) + 1;
+      seen.set(h.name, nth);
+      const key = `${nth}:${h.name}`;
       const pick = document.createElement('input');
       pick.type = 'checkbox';
       pick.className = 'opick';
       pick.title = 'Select for "Set selected to 0"';
-      pick.checked = zeroPick.has(h.name);
+      pick.checked = zeroPick.has(key);
       pick.onchange = () => {
-        if (pick.checked) zeroPick.add(h.name);
-        else zeroPick.delete(h.name);
+        if (pick.checked) zeroPick.add(key);
+        else zeroPick.delete(key);
         renderOutline();
       };
       row.append(pick);
-      unfilled.push([i, h.name]);
+      unfilled.push([i, key]);
     }
     row.append(name, less, days, more);
     if (h.state === 'proposed') {
@@ -2061,8 +2067,8 @@ function renderOutline() {
       el.appendChild(why);
     }
   });
-  for (const n of [...zeroPick]) {
-    if (!unfilled.some(([, name]) => name === n)) zeroPick.delete(n);
+  for (const k of [...zeroPick]) {
+    if (!unfilled.some(([, key]) => key === k)) zeroPick.delete(k);
   }
   const expected = expectedDays();
   const t = $('ototal');
@@ -2089,7 +2095,7 @@ function renderOutline() {
       () => focusPending(caretLine)));
   }
   if (unfilled.length) {
-    const picked = unfilled.filter(([, n]) => zeroPick.has(n));
+    const picked = unfilled.filter(([, key]) => zeroPick.has(key));
     const zero = button(`Set selected to 0 (${picked.length})`,
       'Confirm 0 days for the ticked unfilled Projects', () => {
         zeroPick.clear();
