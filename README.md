@@ -35,6 +35,21 @@ Bump the `?v=` on the script tags in `docs/index.html` together with
 `APP_VERSION` in `docs/app.js` on every change so Pages never serves a stale
 script.
 
+## Tests
+
+One Playwright suite drives the real editor in Chromium, using invented
+Reports only. It runs on every pull request and push to `main`; locally:
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+```
+
+Chromium does not prove Outlook rendering: when Outlook-specific
+formatting changes, paste the test Email into Outlook and open its `.eml`
+by hand, without sending it.
+
 ## Report format
 
 One `.md` file per report in `weekly-reports/`:

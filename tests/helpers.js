@@ -1,0 +1,135 @@
+/*
+ * helpers: drive the editor the way the author does, with invented Reports.
+ *
+ * Reports go into the editor's browser storage (the origin-private file
+ * system), which every test context starts without, so no test ever sees
+ * the author's folder, settings or recipients.
+ *
+ * Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { readFile } from 'node:fs/promises';
+import { expect } from '@playwright/test';
+
+/* a 1x1 PNG: small enough to be embedded byte for byte */
+export const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64');
+
+export const SETTINGS = JSON.stringify({ name: 'Ada Example', to: 'team@example.com' });
+
+/* files: { 'path/in/reports': string | Buffer } */
+export async function writeStored(page, files) {
+  const entries = Object.entries(files)
+    .map(([path, data]) => [path, Buffer.from(data).toString('base64')]);
+  await page.evaluate(async entries => {
+    const root = await navigator.storage.getDirectory();
+    const top = await root.getDirectoryHandle('weekly-reports', { create: true });
+    for (const [path, b64] of entries) {
+      const parts = path.split('/');
+      let dir = top;
+      for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p, { create: true });
+      const w = await (await dir.getFileHandle(parts.at(-1), { create: true })).createWritable();
+      await w.write(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
+      await w.close();
+    }
+  }, entries);
+}
+
+export async function readStored(page, path) {
+  return page.evaluate(async path => {
+    const root = await navigator.storage.getDirectory();
+    let dir = await root.getDirectoryHandle('weekly-reports');
+    const parts = path.split('/');
+    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
+    return (await (await dir.getFileHandle(parts.at(-1))).getFile()).text();
+  }, path);
+}
+
+export async function listStored(page) {
+  return page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('weekly-reports');
+    const names = [];
+    for await (const e of dir.values()) if (e.kind === 'file') names.push(e.name);
+    return names.sort();
+  });
+}
+
+/* opens the editor on browser storage holding exactly these files */
+export async function openWith(page, files) {
+  await page.goto('/');
+  await writeStored(page, files);
+  await page.click('#use-browser');
+  await expect(page.locator('#gate')).toBeHidden();
+  await expect(page.locator('#editor')).not.toHaveValue('');
+}
+
+export const editor = page => page.locator('#editor');
+export const preview = page => page.frameLocator('#preview');
+
+/* places the caret after the first occurrence of text */
+export async function caretAfter(page, text) {
+  await editor(page).evaluate((ed, text) => {
+    const at = ed.value.indexOf(text) + text.length;
+    ed.focus();
+    ed.setSelectionRange(at, at);
+  }, text);
+}
+
+export async function setClipboard(page, text) {
+  await page.evaluate(t => navigator.clipboard.writeText(t), text);
+}
+
+/* what Copy email actually put on the clipboard */
+export async function clipboard(page) {
+  return page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read({ unsanitized: ['text/html'] });
+    const get = async type => (item.types.includes(type)
+      ? (await item.getType(type)).text() : null);
+    return { html: await get('text/html'), plain: await get('text/plain') };
+  });
+}
+
+const decodeWord = v => v.replace(/=\?UTF-8\?B\?([^?]+)\?=/gi,
+  (m, b64) => Buffer.from(b64, 'base64').toString('utf8'));
+
+function parseHeaders(block) {
+  const headers = {};
+  for (const line of block.split('\r\n')) {
+    const i = line.indexOf(':');
+    if (i > 0) headers[line.slice(0, i).toLowerCase()] = line.slice(i + 1).trim();
+  }
+  return headers;
+}
+
+/* the downloaded .eml, decoded: headers, HTML body and inline parts */
+export async function downloadEml(page) {
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#eml')]);
+  const raw = await readFile(await dl.path(), 'utf8');
+  const split = raw.indexOf('\r\n\r\n');
+  const headers = parseHeaders(raw.slice(0, split));
+  const boundary = headers['content-type'].match(/boundary="([^"]+)"/)[1];
+  const parts = raw.slice(split + 4).split(`--${boundary}`).slice(1, -1).map(p => {
+    const body = p.replace(/^\r\n/, '');
+    const at = body.indexOf('\r\n\r\n');
+    return { headers: parseHeaders(body.slice(0, at)), data: body.slice(at + 4).replace(/\r\n/g, '') };
+  });
+  const htmlPart = parts.find(p => p.headers['content-type'].startsWith('text/html'));
+  return {
+    name: dl.suggestedFilename(),
+    subject: decodeWord(headers.subject),
+    to: headers.to,
+    html: Buffer.from(htmlPart.data, 'base64').toString('utf8'),
+    images: parts.filter(p => p.headers['content-type'].startsWith('image/')),
+  };
+}
+
+/* a DOM view of exported HTML, evaluated in the page */
+export async function inspectHtml(page, html, fn, arg) {
+  return page.evaluate(([html, src, arg]) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return new Function('doc', 'arg', `return (${src})(doc, arg);`)(doc, arg);
+  }, [html, fn.toString(), arg]);
+}
