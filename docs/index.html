@@ -77,6 +77,7 @@ body { margin: 0; height: 100vh; display: flex; flex-direction: column;
 .primary { background: var(--accent) !important; border-color: var(--accent) !important;
            color: #fff !important; }
 .primary:hover { background: var(--accent-h) !important; }
+.primary:disabled { opacity: .45; cursor: default; }
 
 header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
          padding: 8px 12px; background: var(--head-bg); color: var(--head-text); }
@@ -237,6 +238,12 @@ main { flex: 1; display: flex; min-height: 0; }
 .dialog label.inline { display: flex; align-items: center; gap: 8px; margin: 0; }
 .dialog label.inline select { width: auto; margin: 0; }
 .selrow { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.wkrow { display: flex; gap: 14px; flex-wrap: wrap; }
+.wkrow input { width: 76px !important; margin: 0 !important; }
+.wkdates { font-size: 13px; font-weight: 600; margin: 12px 0 8px; }
+#wk-cover p { font-size: 12.5px; margin: 6px 0; }
+.wkopen { display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0; }
+.wkopen code { flex: 1; }
 .dialog button { font: 13px system-ui; padding: 6px 14px; border-radius: 4px;
                  border: 1px solid var(--border-2); background: var(--panel);
                  color: var(--text); cursor: pointer; }
@@ -374,7 +381,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
   <select id="file" title="Open a report"></select>
   <button id="rename" title="Rename report file">✎</button>
   <span id="dirty" hidden title="Unsaved changes">●</span>
-  <button id="new" title="Start this week's report from the latest one">New week</button>
+  <button id="new" title="Create a Report for a week or several">New week</button>
   <button id="history" title="Days per project, timeline, search and export">History</button>
   <span id="status"></span>
   <span class="grow"></span>
@@ -548,6 +555,27 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
       <span id="set-msg" class="err"></span>
       <button type="button" id="set-cancel">Cancel</button>
       <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<div id="weekview" class="modal">
+  <form id="wk-form" class="dialog" autocomplete="off">
+    <h3>New week</h3>
+    <p class="dhint">A Report covers whole ISO weeks, Monday to Sunday, and a
+      week belongs to at most one Report.</p>
+    <div class="wkrow">
+      <label class="inline">Year<input id="wk-year" type="number" min="2000" max="2100"></label>
+      <label class="inline">Week<input id="wk-first" type="number" min="1" max="53"></label>
+      <label class="inline">Weeks<input id="wk-count" type="number" min="1" max="8"></label>
+    </div>
+    <p id="wk-dates" class="wkdates"></p>
+    <div id="wk-cover"></div>
+    <div class="dactions">
+      <span id="wk-msg" class="dmsg"></span>
+      <span class="grow"></span>
+      <button type="button" id="wk-cancel">Cancel</button>
+      <button type="submit" id="wk-create" class="primary">Create</button>
     </div>
   </form>
 </div>

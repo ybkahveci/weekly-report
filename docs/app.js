@@ -725,6 +725,8 @@ async function createReport(period) {
   const files = await listFiles();
   const previous = nearestEarlier(files, period);
   const name = periodFile(period);
+  /* a sync may have added it since the dialog looked */
+  if (files.includes(name)) throw new Error(`${name} already exists`);
   await writeFile(name, scaffold(previous ? await readFile(previous) : null,
     periodLabel(period)));
   await loadList(name);
@@ -2762,7 +2764,7 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => renderChart(hv.hist), 120);
 });
 
-const OVERLAYS = ['histview', 'helpview', 'imgview', 'setview', 'storeview'];
+const OVERLAYS = ['histview', 'helpview', 'imgview', 'setview', 'storeview', 'weekview'];
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     for (const id of OVERLAYS) $(id).classList.remove('open');
@@ -2794,18 +2796,145 @@ document.addEventListener('keydown', e => {
     }
   }
 });
-$('new').addEventListener('click', async () => {
-  if (!state.dir) return;
-  try {
-    await flushSave();
-    const { year, week } = isoWeek(new Date());
-    const period = { year, first: week, last: week };
-    if (await fileExists(periodFile(period))) {
-      alert(`${periodFile(period)} already exists`);
-      return;
+/* new week dialog */
+
+const DAY_MS = 86400000;
+/* spelled out here: locale formatting varies between browsers */
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function weeksInYear(year) {
+  return isoWeek(new Date(year, 11, 28)).week;
+}
+
+/* Monday of an ISO week, as a UTC date */
+function isoMonday(year, week) {
+  const jan4 = Date.UTC(year, 0, 4);
+  return new Date(jan4 + ((week - 1) * 7 - ((new Date(jan4).getUTCDay() || 7) - 1)) * DAY_MS);
+}
+
+/* Monday to Wednesday the report is usually for the week just ended;
+   from Thursday on, for the week in progress */
+function suggestedWeek(today) {
+  const dow = today.getDay();
+  const ref = dow >= 1 && dow <= 3
+    ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7) : today;
+  return isoWeek(ref);
+}
+
+const wk = { files: [], suggested: null };
+
+function selectedPeriod() {
+  const year = Number($('wk-year').value);
+  const first = Number($('wk-first').value);
+  const count = Number($('wk-count').value);
+  return { year, first, last: first + count - 1, count };
+}
+
+function periodProblem(p) {
+  if (![p.year, p.first, p.count].every(Number.isInteger) || p.count < 1) {
+    return 'Enter a year, a week and a number of weeks';
+  }
+  const max = weeksInYear(p.year);
+  if (p.first < 1 || p.first > max) return `${p.year} has weeks 1 to ${max}`;
+  if (p.last > max) return 'A Report\'s weeks must be in one ISO week-year';
+  return null;
+}
+
+function renderWeekDialog() {
+  const p = selectedPeriod();
+  const problem = periodProblem(p);
+  const cover = $('wk-cover');
+  cover.innerHTML = '';
+  $('wk-msg').textContent = problem || '';
+  $('wk-dates').textContent = '';
+  if (problem) {
+    $('wk-create').disabled = true;
+    return;
+  }
+  const fmt = d => `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ` +
+    `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const monday = isoMonday(p.year, p.first);
+  const sunday = new Date(isoMonday(p.year, p.last).getTime() + 6 * DAY_MS);
+  $('wk-dates').textContent = `${fmt(monday)} to ${fmt(sunday)}`;
+
+  const covering = [];
+  const uncovered = [];
+  for (let w = p.first; w <= p.last; w++) {
+    const key = weekKey(p.year, w);
+    const by = wk.files.find(f => {
+      const r = reportWeeks(f);
+      return r && weekKey(r.year, r.first) <= key && key <= weekKey(r.year, r.last);
+    });
+    if (by) {
+      if (!covering.includes(by)) covering.push(by);
+    } else {
+      uncovered.push(w);
     }
-    await createReport(period);
-  } catch (e) { alert(e.message); }
+  }
+  $('wk-create').disabled = covering.length > 0;
+  if (!covering.length) return;
+
+  const note = document.createElement('p');
+  note.textContent = 'Already covered, so nothing will be created. Open the ' +
+    'Report or choose weeks that are not covered.';
+  cover.append(note);
+  const s = wk.suggested;
+  for (const f of covering) {
+    const line = document.createElement('div');
+    line.className = 'wkopen';
+    const code = document.createElement('code');
+    code.textContent = f;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Open existing';
+    const r = reportWeeks(f);
+    if (r.year === s.year && r.first <= s.week && s.week <= r.last) open.className = 'primary';
+    open.onclick = () => {
+      $('weekview').classList.remove('open');
+      openReport(f).catch(e => setStatus('Open failed: ' + e.message));
+    };
+    line.append(code, open);
+    cover.append(line);
+  }
+  const free = document.createElement('p');
+  free.textContent = uncovered.length
+    ? `Not yet covered: week${uncovered.length === 1 ? '' : 's'} ${uncovered.join(', ')}`
+    : 'Every selected week is covered.';
+  cover.append(free);
+}
+
+async function openWeekDialog() {
+  await flushSave();
+  wk.files = await listFiles();
+  wk.suggested = suggestedWeek(new Date());
+  $('wk-year').value = wk.suggested.year;
+  $('wk-first').value = wk.suggested.week;
+  $('wk-count').value = 1;
+  renderWeekDialog();
+  $('weekview').classList.add('open');
+  $('wk-first').focus();
+}
+
+$('new').addEventListener('click', () => {
+  if (!state.dir) return;
+  openWeekDialog().catch(e => setStatus('New week failed: ' + e.message));
+});
+for (const id of ['wk-year', 'wk-first', 'wk-count']) {
+  $(id).addEventListener('input', renderWeekDialog);
+}
+$('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
+$('wk-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  renderWeekDialog();
+  if ($('wk-create').disabled) return;
+  const { year, first, last } = selectedPeriod();
+  $('weekview').classList.remove('open');
+  try {
+    await createReport({ year, first, last });
+  } catch (err) {
+    setStatus('New week failed: ' + err.message);
+  }
 });
 $('editor').addEventListener('paste', e => {
   for (const item of e.clipboardData.items) {
