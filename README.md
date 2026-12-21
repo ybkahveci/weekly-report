@@ -52,41 +52,14 @@ by hand, without sending it.
 
 ## Report format
 
-One `.md` file per report in `weekly-reports/`:
+[`REPORT-FORMAT.md`](REPORT-FORMAT.md) defines saved Reports: file names,
+frontmatter, Project headings, section labels and the Days states
+(`_` unfilled, `?` unknown, `~N` proposed, `N` confirmed), with
+[examples](REPORT-FORMAT.md#examples). **Copy email** and **.eml** wait
+until every Project has Confirmed Days.
 
-```markdown
----
-week: 33
-productivity: high
----
+Writing in the editor:
 
-## Project name - 2 days
-> optional subtitle
-
-This week:
-- what happened
-    - a detail underneath
-        - and one level deeper
-
-Status:
-- Ongoing
-
-Upcoming:
-- what comes next
-
-## Others - 0.5 days
-- Weekly meeting
-```
-
-- ` - N days` ends each `##` heading (an em or en dash works too); the
-  total is summed automatically.
-  An optional `days:` in the frontmatter is checked against the sum;
-  without it the editor checks against the working days per week
-  from Settings (default 5).
-- `productivity:` is free text; the row is omitted when empty.
-- `This week:` / `Status:` / `Upcoming:` labels are styled automatically.
-  Settings can rename them; the English names keep
-  working, so older reports stay valid.
 - Bullets nest three levels: • then ◦ then ▪ (numbers go 1. then a. then i.).
   Press Tab to make a sub-bullet, Shift+Tab to come back out; Enter on an
   empty sub-bullet also steps out one level. Indent by four spaces if you

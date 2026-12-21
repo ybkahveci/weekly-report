@@ -114,7 +114,9 @@ const MARKS = {
   i: ['*'],
   u: ['<u>', '</u>'],
 };
-const HEAD_DAYS_RE = /^(.+?)\s+[\u2014\u2013-]+\s+(\d+(?:[.,]\d+)?)\s*days?\s*$/i;
+/* "## Name - <Days>": "_" unfilled, "?" unknown, "~N" proposed, "N"
+   confirmed. Any dash, a decimal comma and "day" are older spellings. */
+const HEAD_DAYS_RE = /^(.+?)\s+[\u2014\u2013-]+\s+(_|\?|~?\d+(?:[.,]\d+)?)\s*days?\s*$/i;
 const FENCE_RE = /^\s*(?:```|~~~)/;
 
 const esc = s => String(s)
@@ -126,6 +128,41 @@ const fillTemplate = (tpl, vars) =>
 
 /* sums of decimal day counts pick up float noise (2.1 + 2.2) */
 const fmtNum = n => String(Math.round(n * 100) / 100);
+
+/* days is a number only for the proposed and confirmed states */
+function parseHeading(head) {
+  const m = head.match(HEAD_DAYS_RE);
+  if (!m) return { name: head, state: 'malformed', days: null };
+  const name = m[1].trim();
+  if (m[2] === '_') return { name, state: 'unfilled', days: null };
+  if (m[2] === '?') return { name, state: 'unknown', days: null };
+  return {
+    name,
+    state: m[2].startsWith('~') ? 'proposed' : 'confirmed',
+    days: parseFloat(m[2].replace('~', '').replace(',', '.')),
+  };
+}
+
+/* the one spelling the editor writes */
+function daysSuffix(state, days) {
+  if (state === 'unfilled') return '_ days';
+  if (state === 'unknown') return '? days';
+  return (state === 'proposed' ? '~' : '') + formatDays(days);
+}
+
+const DAYS_NEED = {
+  unfilled: 'Days not assessed yet',
+  unknown: 'Unknown Days need a number',
+  proposed: 'Proposed Days need review',
+  malformed: 'no valid Days suffix (" - N days")',
+};
+
+const pendingDays = report => report.projects.filter(p => p.state !== 'confirmed');
+
+function pendingReason(p) {
+  return p.state === 'malformed'
+    ? `heading "## ${p.head}" has ${DAYS_NEED.malformed}` : `${p.name}: ${DAYS_NEED[p.state]}`;
+}
 
 /* ----------------------------------------------------------------- settings */
 
@@ -227,16 +264,7 @@ function parseReport(text) {
 
   const report = { meta, projects: [], warnings: [] };
   for (const item of raw) {
-    const m = item.head.match(HEAD_DAYS_RE);
-    let name, days;
-    if (m) {
-      name = m[1].trim();
-      days = parseFloat(m[2].replace(',', '.'));
-    } else {
-      name = item.head;
-      days = null;
-      report.warnings.push(`No day count (" - N days") in heading "${item.head}"`);
-    }
+    const { name, state, days } = parseHeading(item.head);
     const lines = item.lines;
     while (lines.length && !lines[0].trim()) lines.shift();
     let subtitle = null;
@@ -244,7 +272,7 @@ function parseReport(text) {
       subtitle = lines.shift().trimStart().slice(1).trim();
     }
     report.projects.push({
-      name, days, subtitle,
+      name, days, state, head: item.head, subtitle,
       bodyMd: lines.join('\n').replace(/^\n+|\n+$/g, ''),
     });
   }
@@ -494,6 +522,11 @@ function formatDays(days) {
 async function renderEmail(report) {
   const warnings = [...report.warnings, ...lintReport(report)];
   const total = report.projects.reduce((s, p) => s + (p.days ?? 0), 0);
+  const pending = pendingDays(report);
+  if (pending.length) {
+    warnings.unshift('Copy email and .eml wait for Confirmed Days in every Project',
+      ...pending.map(pendingReason));
+  }
 
   const declared = report.meta.days;
   if (declared) {
@@ -504,8 +537,7 @@ async function renderEmail(report) {
       warnings.push(
         `Frontmatter days: ${declared} != sum of project days (${fmtNum(total)})`);
     }
-  } else if (settings.weekDays && report.projects.length &&
-             report.projects.every(p => p.days !== null) &&
+  } else if (settings.weekDays && report.projects.length && !pending.length &&
              Math.abs(settings.weekDays - total) > 1e-9) {
     warnings.push(`Total is ${formatDays(total)}, expected ` +
       `${formatDays(settings.weekDays)} (change in Settings, or add days: to ` +
@@ -514,7 +546,7 @@ async function renderEmail(report) {
 
   const summary = [
     ['Week', report.meta.week || ''],
-    ['Total working days', fmtNum(total)],
+    ['Total working days', fmtNum(total) + (pending.length ? ' so far' : '')],
   ];
   if (report.meta.productivity) summary.push(['Productivity', report.meta.productivity]);
   const cells = summary.map(([label, value], i) => {
@@ -543,11 +575,15 @@ async function renderEmail(report) {
         `color:${MUTED};margin:2px 0 0 0;">` +
         `<i><font color="${MUTED}">${esc(p.subtitle)}</font></i></div>`
       : '';
-    const daysTxt = p.days !== null ? formatDays(p.days) : 'n/a';
+    /* export refuses anything but Confirmed Days, so only the preview ever
+       shows the marked states */
+    const daysTxt = p.state === 'confirmed' ? formatDays(p.days)
+      : p.state === 'malformed' ? 'days missing' : `${daysSuffix(p.state, p.days)}: review`;
+    const chipBorder = p.state === 'confirmed' ? `1px solid ${RULE}` : '1px dashed #c98500';
     const chip =
       '<table cellpadding="0" cellspacing="0" border="0" align="right"><tr>' +
       '<td bgcolor="#ffffff" style="background-color:#ffffff;' +
-      `border:1px solid ${RULE};border-radius:10px;padding:2px 10px;` +
+      `border:${chipBorder};border-radius:10px;padding:2px 10px;` +
       `font-family:${FONT};font-size:12px;color:${MUTED};white-space:nowrap;">` +
       `<font color="${MUTED}">${daysTxt}</font></td></tr></table>`;
     rows.push(
@@ -612,7 +648,7 @@ const NO_ACTIVITY = '- No activities this week';
 
 function newProjectLines(name) {
   const L = settings.labels;
-  return [`## ${name} - 0 days`, '', `${L['this week']}:`, '- ', '',
+  return [`## ${name} - _ days`, '', `${L['this week']}:`, '- ', '',
     `${L.status}:`, '- Ongoing', '', `${L.upcoming}:`, '- ', ''];
 }
 
@@ -673,10 +709,11 @@ function highlightMd(text) {
     }
     if (fence) return hl('hl-code', esc(ln));
     if (ln.startsWith('## ')) {
-      const m = ln.slice(3).match(/^(.*?)(\s+[\u2014\u2013-]+\s+\d+(?:[.,]\d+)?\s*days?\s*)$/i);
+      const head = ln.slice(3);
+      const m = head.match(HEAD_DAYS_RE);
       return hl('hl-mark', '## ') + (m
-        ? hl('hl-head', esc(m[1])) + hl('hl-days', esc(m[2]))
-        : hl('hl-head', esc(ln.slice(3))));
+        ? hl('hl-head', esc(m[1])) + hl('hl-days', esc(head.slice(m[1].length)))
+        : hl('hl-head', esc(head)));
     }
     if (/^\s*>/.test(ln)) return hl('hl-sub', esc(ln));
     if (!LIST_RE.test(ln) && LABEL_RE.test(ln.trim())) {
@@ -728,10 +765,10 @@ function tidyReport(text) {
     if (!/^\s/.test(ln) && !LIST_RE.test(ln) && !/^(?:[-*+]|\d+[.)])$/.test(ln)) open = [];
     if (ln.startsWith('## ')) {
       const head = ln.slice(3).trim();
-      const m = head.match(HEAD_DAYS_RE);
-      items.push({ kind: 'head', text: m
-        ? `## ${m[1].trim()} - ${formatDays(parseFloat(m[2].replace(',', '.')))}`
-        : `## ${head}` });
+      const h = parseHeading(head);
+      /* a malformed suffix stays as typed: Tidy never guesses a figure */
+      items.push({ kind: 'head', text: h.state === 'malformed'
+        ? `## ${head}` : `## ${h.name} - ${daysSuffix(h.state, h.days)}` });
       continue;
     }
     const lm = !LIST_RE.test(ln) && ln.trim().match(LABEL_RE);
@@ -811,7 +848,7 @@ function lintReport(report) {
     if (done) {
       const work = done[1].split('\n')
         .filter(ln => !isEmptyItem(ln) && !/no activit/i.test(ln));
-      if (p.days === 0 && work.length) {
+      if (p.state === 'confirmed' && p.days === 0 && work.length) {
         out.push(`${p.name}: 0 days, but work is listed under "${tw}"`);
       } else if (p.days > 0 && !work.length) {
         out.push(`${p.name}: ${formatDays(p.days)}, but nothing is listed under "${tw}"`);
@@ -1628,13 +1665,11 @@ function moveSection(idx, dir) {
 function adjustDays(idx, delta) {
   const ed = $('editor');
   const { lines, sections } = splitSections(ed.value);
-  const s = sections[idx];
-  const m = s.name.match(HEAD_DAYS_RE);
-  const name = m ? m[1].trim() : s.name;
-  const days = Math.max(0, (m ? parseFloat(m[2].replace(',', '.')) : 0) + delta);
-  const start = lineToChar(lines, s.start);
-  replaceRange(ed, start, start + lines[s.start].length,
-    `## ${name} - ${formatDays(days)}`);
+  const h = parseHeading(sections[idx].name);
+  if (h.days === null) return;
+  const start = lineToChar(lines, sections[idx].start);
+  replaceRange(ed, start, start + lines[sections[idx].start].length,
+    `## ${h.name} - ${daysSuffix(h.state, Math.max(0, h.days + delta))}`);
 }
 function jumpTo(startLine) {
   const ed = $('editor');
@@ -1644,12 +1679,20 @@ function jumpTo(startLine) {
   ed.setSelectionRange(pos, pos);
   ed.scrollTop = Math.max(0, (startLine / lines.length) * ed.scrollHeight - 40);
 }
+const OUTLINE_DAYS = {
+  confirmed: d => `${fmtNum(d)}d`,
+  proposed: d => `~${fmtNum(d)}d`,
+  unknown: () => '?d',
+  unfilled: () => '_d',
+  malformed: () => '!',
+};
+
 function renderOutline() {
   const { sections } = splitSections($('editor').value);
   const el = $('olist');
   el.innerHTML = '';
   let total = 0;
-  let allParsed = true;
+  let allConfirmed = true;
   const button = (text, title, onclick, cls = '') => {
     const b = document.createElement('button');
     b.textContent = text;
@@ -1661,32 +1704,25 @@ function renderOutline() {
   sections.forEach((s, i) => {
     const row = document.createElement('div');
     row.className = 'oitem';
-    const m = s.name.match(HEAD_DAYS_RE);
+    const h = parseHeading(s.name);
     const name = document.createElement('span');
     name.className = 'oname';
-    name.textContent = m ? m[1].trim() : s.name;
+    name.textContent = h.name;
     name.onclick = () => jumpTo(s.start);
     const days = document.createElement('span');
-    if (m) {
-      const d = parseFloat(m[2].replace(',', '.'));
-      total += d;
-      days.className = 'odays';
-      days.textContent = fmtNum(d) + 'd';
-    } else {
-      allParsed = false;
-      days.className = 'obadge';
-      days.textContent = '!';
-      days.title = 'No day count (" - N days") in this heading';
-    }
+    total += h.days ?? 0;
+    if (h.state !== 'confirmed') allConfirmed = false;
+    days.className = h.state === 'malformed' ? 'obadge' : `odays ${h.state}`;
+    days.textContent = OUTLINE_DAYS[h.state](h.days);
+    days.title = h.state === 'confirmed' ? 'Confirmed Days' : DAYS_NEED[h.state];
     const up = button('↑', 'Move up (Alt+Up)', () => moveSection(i, -1));
     up.disabled = i === 0;
     const dn = button('↓', 'Move down (Alt+Down)', () => moveSection(i, 1));
     dn.disabled = i === sections.length - 1;
-    row.append(name,
-      button('−', 'Half a day less', () => adjustDays(i, -0.5), 'dbtn'),
-      days,
-      button('+', 'Half a day more', () => adjustDays(i, 0.5), 'dbtn'),
-      up, dn);
+    const less = button('−', 'Half a day less', () => adjustDays(i, -0.5), 'dbtn');
+    const more = button('+', 'Half a day more', () => adjustDays(i, 0.5), 'dbtn');
+    less.disabled = more.disabled = h.days === null;
+    row.append(name, less, days, more, up, dn);
     el.appendChild(row);
   });
   const expected = settings.weekDays;
@@ -1694,10 +1730,10 @@ function renderOutline() {
   t.textContent = sections.length
     ? `Total: ${formatDays(total)}` +
       (expected ? ` of ${fmtNum(expected)}` : '') +
-      (allParsed ? '' : ' (incomplete)')
+      (allConfirmed ? '' : ' (not all confirmed)')
     : '';
   t.classList.toggle('warn',
-    Boolean(expected && allParsed && Math.abs(total - expected) > 1e-9));
+    Boolean(expected && allConfirmed && Math.abs(total - expected) > 1e-9));
 }
 
 /* editor edits */
@@ -2313,7 +2349,18 @@ function copyRich(html, plain, refocus) {
   return ok;
 }
 
+/* the current text decides, not the last render, so an edit made just
+   before export cannot slip an unreviewed figure through */
+function exportRefused(verb) {
+  const pending = pendingDays(parseReport($('editor').value));
+  if (!pending.length) return false;
+  const more = pending.length > 1 ? ` (and ${pending.length - 1} more)` : '';
+  setStatus(`Not ${verb}: ${pendingReason(pending[0])}${more}`);
+  return true;
+}
+
 function copyEmail() {
+  if (exportRefused('copied')) return;
   /* execCommand only works synchronously inside the user gesture, so copy
      the cached render (kept fresh by refresh()) with no awaits before it */
   const plain = $('editor').value;
@@ -2355,7 +2402,7 @@ $('subject').addEventListener('click', () => {
   }, e => setStatus('Copy failed: ' + e.message));
 });
 $('eml').addEventListener('click', async () => {
-  if (!state.current) return;
+  if (!state.current || exportRefused('downloaded')) return;
   try {
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
