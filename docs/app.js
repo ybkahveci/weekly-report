@@ -1460,6 +1460,10 @@ async function listFiles() {
 async function readFile(name) {
   return (await (await state.dir.getFileHandle(name)).getFile()).text();
 }
+/* the editor holds LF only, so the open Report is compared in LF too */
+async function readReport(name) {
+  return (await readFile(name)).replace(/\r\n?/g, '\n');
+}
 async function writeFile(name, content) {
   const fh = await state.dir.getFileHandle(name, { create: true });
   const w = await fh.createWritable();
@@ -1613,7 +1617,7 @@ async function openReport(name) {
 }
 
 async function openFile(name) {
-  const text = await readFile(name);
+  const text = await readReport(name);
   state.current = name;
   state.base = text;
   clearDisk();
@@ -1754,7 +1758,7 @@ async function compareWithDisk() {
   if (!state.current) return 'same';
   let text;
   try {
-    text = await readFile(state.current);
+    text = await readReport(state.current);
   } catch {
     showDisk('missing');
     setStatus('Cannot read the Report on disk');
@@ -1796,7 +1800,7 @@ function checkDisk() {
 async function resolveConflict(useDisk) {
   let text;
   try {
-    text = await readFile(state.current);
+    text = await readReport(state.current);
   } catch {
     showDisk('missing');
     return;

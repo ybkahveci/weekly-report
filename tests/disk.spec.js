@@ -37,6 +37,16 @@ test('a change on disk reloads a clean editor in place', async ({ page }) => {
   await expect(bar(page)).toBeHidden();
 });
 
+test('a Report with Windows line endings reloads like any other', async ({ page }) => {
+  const crlf = text => text.replace(/\n/g, '\r\n');
+  await openWith(page, { '2026-W47.md': crlf(MINE) });
+  await writeStored(page, { '2026-W47.md': crlf(THEIRS) });
+  await comeBack(page);
+  await expect(status(page)).toHaveText('Updated from disk');
+  await expect(editor(page)).toHaveValue(THEIRS);
+  await expect(bar(page)).toBeHidden();
+});
+
 test('a file that matches the editor text is in sync', async ({ page }) => {
   await openWith(page, { '2026-W47.md': MINE });
   await insertAfter(page, '- Bench work', '\n- Synced from the laptop');
