@@ -11,7 +11,7 @@
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 
 export const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -27,7 +27,7 @@ export function fileFor(root, url) {
   let path = decodeURIComponent(new URL(url, 'http://x').pathname);
   if (path.endsWith('/')) path += 'index.html';
   const file = resolve(root, normalize(`.${path}`));
-  return file.startsWith(resolve(root)) ? file : null;
+  return file.startsWith(resolve(root) + sep) ? file : null;
 }
 
 export function serve(root, port) {
