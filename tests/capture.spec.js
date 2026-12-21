@@ -61,6 +61,15 @@ test('a future date or a missing outcome records nothing', async () => {
   expect(existsSync(file)).toBe(false);
 });
 
+test('a date after the text or a second line records nothing', async () => {
+  for (const args of [['fixed the rig', '-d', 'yesterday'], ['fixed the rig\nand the scope']]) {
+    const run = capture(...args);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).not.toBe('');
+  }
+  expect(existsSync(file)).toBe(false);
+});
+
 test('a missing Capture directory fails loudly and is not created', async () => {
   file = join(tmpdir(), `weekly-report-missing-${process.pid}`, 'capture.txt');
   const run = capture('fixed the bench rig');

@@ -32,6 +32,18 @@ while getopts ':d:' opt; do
 done
 shift $((OPTIND - 1))
 (($#)) || usage
+# getopts stops at the first word of TEXT, so a later -d would be recorded
+# as text under the wrong day
+for a in "$@"; do
+	if [[ $a == -d ]]; then
+		echo 'capture: -d goes before the text' >&2
+		exit 2
+	fi
+done
+if [[ $* == *$'\n'* ]]; then
+	echo 'capture: one entry is one line' >&2
+	exit 1
+fi
 
 if ! day=$(date -d "$when" +%F 2>/dev/null); then
 	echo "capture: not a date: $when" >&2
