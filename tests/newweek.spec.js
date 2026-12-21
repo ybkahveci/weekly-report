@@ -169,6 +169,21 @@ test('a Report synced in while the dialog is open blocks Create', async ({ page 
   expect(await listStored(page)).toEqual(['2026-W40.md', '2026-W41-42.md']);
 });
 
+test('Rename refuses a Report name whose weeks are covered', async ({ page }) => {
+  await openWith(page, { '2026-W40-41.md': W40, 'notes.md': W42 });
+  await page.selectOption('#file', 'notes.md');
+  await expect(editor(page)).toHaveValue(W42);
+  const dialogs = [];
+  page.on('dialog', d => {
+    dialogs.push(d.message());
+    return d.type() === 'prompt' ? d.accept('2026-W41.md') : d.accept();
+  });
+  await page.click('#rename');
+  await expect.poll(() => dialogs).toEqual(['New file name:',
+    'Not renamed: week 41 is already covered by 2026-W40-41.md']);
+  expect(await listStored(page)).toEqual(['2026-W40-41.md', 'notes.md']);
+});
+
 test('Open existing opens the covering Report unchanged', async ({ page }) => {
   await page.clock.setFixedTime(THU_W41);
   await openWith(page, { '2026-W41.md': W40, '2026-W42.md': W42 });

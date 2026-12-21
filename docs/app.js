@@ -707,6 +707,15 @@ function coveredBy(files, year, week) {
   });
 }
 
+/* the first week of a period that a Report among files already covers */
+function coverageClash(files, period) {
+  for (let w = period.first; w <= period.last; w++) {
+    const by = coveredBy(files, period.year, w);
+    if (by) return `week ${w} is already covered by ${by}`;
+  }
+  return null;
+}
+
 /* each week of a multi-week Report counts its own working days */
 function expectedDays() {
   const r = state.current && reportWeeks(state.current);
@@ -745,10 +754,8 @@ async function createReport(period) {
   const previous = nearestEarlier(files, period);
   const name = periodFile(period);
   /* a sync may have added a covering Report since the dialog looked */
-  for (let w = period.first; w <= period.last; w++) {
-    const by = coveredBy(files, period.year, w);
-    if (by) throw new Error(`week ${w} is already covered by ${by}`);
-  }
+  const clash = coverageClash(files, period);
+  if (clash) throw new Error(clash);
   await writeFile(name, scaffold(previous ? await readFile(previous) : null,
     periodLabel(period)));
   await loadList(name);
@@ -2813,6 +2820,13 @@ $('rename').addEventListener('click', async () => {
     if (await checkDisk() !== 'same') return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
+      return;
+    }
+    const weeks = reportWeeks(name);
+    const clash = weeks &&
+      coverageClash((await listFiles()).filter(f => f !== state.current), weeks);
+    if (clash) {
+      alert(`Not renamed: ${clash}`);
       return;
     }
     await writeFile(name, $('editor').value);
