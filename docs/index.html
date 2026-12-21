@@ -151,7 +151,21 @@ main { flex: 1; display: flex; min-height: 0; }
 #toolbar button:hover { background: var(--hover); border-color: var(--border-2);
                         color: var(--text); }
 .tsep { width: 1px; height: 16px; background: var(--border-2); margin: 0 5px; }
-#edwrap { flex: 1; position: relative; min-height: 0; background: var(--editor-bg); }
+#edrow { flex: 1; display: flex; min-height: 0; }
+#edwrap { flex: 1; position: relative; min-height: 0; min-width: 0;
+          background: var(--editor-bg); }
+#diskview { flex: 1; min-width: 0; border: 0; border-left: 3px solid var(--warn);
+            padding: 16px; font: 13px/1.55 Consolas, monospace; resize: none;
+            background: var(--panel-2); color: var(--text-2); outline: none; }
+#diskview[hidden] { display: none; }
+#diskbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+           font-size: 12.5px; color: var(--warn); background: var(--panel-2);
+           border-bottom: 1px solid var(--border); }
+#diskbar[hidden] { display: none; }
+#diskbar button { font: 12px system-ui; padding: 3px 10px; border-radius: 4px;
+                  border: 1px solid var(--border-2); background: var(--panel);
+                  color: var(--text); cursor: pointer; }
+#diskbar button[hidden] { display: none; }
 /* the textarea lies on the highlight layer with transparent text, so both
    must share every metric that affects wrapping or the caret drifts */
 #editor, #edhl { position: absolute; top: 0; bottom: 0; left: 0; right: 0;
@@ -420,9 +434,19 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
       <button id="edfont" title="Editor font: monospace or proportional"></button>
       <button id="spell" title="Toggle spell checking (English)"></button>
     </div>
-    <div id="edwrap">
-      <pre id="edhl" aria-hidden="true"></pre>
-      <textarea id="editor" spellcheck="true" lang="en"></textarea>
+    <div id="diskbar" hidden>
+      <span id="disk-msg"></span>
+      <span class="grow"></span>
+      <button id="disk-use" title="Discard your unsaved edits and load the disk version">Use disk</button>
+      <button id="disk-mine" title="Replace the disk version you reviewed with your text">Save my text</button>
+      <button id="disk-retry">Retry</button>
+    </div>
+    <div id="edrow">
+      <div id="edwrap">
+        <pre id="edhl" aria-hidden="true"></pre>
+        <textarea id="editor" spellcheck="true" lang="en"></textarea>
+      </div>
+      <textarea id="diskview" readonly hidden title="The version on disk (read-only)"></textarea>
     </div>
     <div id="empty" hidden>
       <div class="empty-card">

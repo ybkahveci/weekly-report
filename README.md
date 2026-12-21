@@ -153,6 +153,16 @@ latest file name): Projects, subtitles, *Status* and *Upcoming* carry
 over, while the period's work, Days (`_`, unfilled) and productivity start
 empty.
 
+When the open Report changes on disk (folder sync from another machine,
+or an update you asked the optional skill for), the editor notices when
+you come back to the tab, before every save and before **Copy email** or
+**.eml**. Without unsaved edits it reloads in place ("Updated from
+disk"). If you and the file changed it differently, autosave pauses and
+the disk version appears read-only beside yours: copy across what you
+want, then **Use disk** or **Save my text**. A file that cannot be read
+pauses writes and keeps your text; **Retry** once it is back. Export
+stops after a reload so you can review first.
+
 **Copy email** (Ctrl+Shift+C) puts the rendered HTML on the clipboard with
 images embedded; the compose window converts them to proper inline
 attachments on paste. **Subject** copies the subject line. **.eml**

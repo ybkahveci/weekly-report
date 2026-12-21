@@ -37,6 +37,13 @@ export async function writeStored(page, files) {
   }, entries);
 }
 
+export async function removeStored(page, path) {
+  await page.evaluate(async path => {
+    const root = await navigator.storage.getDirectory();
+    await (await root.getDirectoryHandle('weekly-reports')).removeEntry(path);
+  }, path);
+}
+
 export async function readStored(page, path) {
   return page.evaluate(async path => {
     const root = await navigator.storage.getDirectory();
@@ -78,6 +85,16 @@ export async function caretAfter(page, text) {
     ed.focus();
     ed.setSelectionRange(at, at);
   }, text);
+}
+
+/* inserts text after the first occurrence of `after`, as one edit */
+export async function insertAfter(page, after, text) {
+  await editor(page).evaluate((ed, [after, text]) => {
+    const at = ed.value.indexOf(after) + after.length;
+    ed.focus();
+    ed.setSelectionRange(at, at);
+    document.execCommand('insertText', false, text);
+  }, [after, text]);
 }
 
 export async function setClipboard(page, text) {

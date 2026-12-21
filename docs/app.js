@@ -1337,7 +1337,10 @@ function renderChart(hist) {
   svg.addEventListener('mouseleave', () => { tip.hidden = true; });
   svg.addEventListener('click', e => {
     const hit = e.target.closest('.hit');
-    if (hit) openReport(cols[Number(hit.dataset.i)].file);
+    if (hit) {
+      openReport(cols[Number(hit.dataset.i)].file)
+        .catch(err => setStatus('Open failed: ' + err.message));
+    }
   });
 }
 
@@ -1393,9 +1396,13 @@ function isoWeek(d) {
 
 /* --------------------------------------------------------- folder + storage */
 
+/* base: the open Report's text as last loaded or saved, which a disk check
+   compares the file with; disk: null, 'conflict' or 'missing' while writes
+   to the open Report are paused */
 const state = {
   dir: null, mode: null, current: null, dirty: false, saveTimer: null,
   lastEmail: null, renderedText: null, renderGen: 0,
+  base: null, disk: null, diskText: null,
 };
 
 function idbOpen() {
@@ -1567,6 +1574,8 @@ async function loadList(preferred) {
     await openFile(state.current);
   } else {
     state.current = null;
+    state.base = null;
+    clearDisk();
     state.lastEmail = state.renderedText = null;
     $('editor').value = '';
     renderHighlight();
@@ -1586,6 +1595,8 @@ async function openReport(name) {
 async function openFile(name) {
   const text = await readFile(name);
   state.current = name;
+  state.base = text;
+  clearDisk();
   zeroPick.clear();
   $('editor').value = text;
   renderHighlight();
@@ -1651,23 +1662,165 @@ function setPreviewZoom(z) {
   $('zoomlvl').textContent = Math.round(z * 100) + '%';
 }
 
+/* false when the disk check stopped the write */
 async function save() {
-  if (!state.current) return;
+  if (!state.current) return true;
+  if (await checkDisk() !== 'same') return false;
   const text = $('editor').value;
   await writeFile(state.current, text);
+  state.base = text;
+  markSaved(text, 'Saved');
+  await refresh();
+  return true;
+}
+
+function markSaved(text, message) {
   /* typing during the write leaves a newer autosave pending */
-  if ($('editor').value === text) {
-    state.dirty = false;
-    $('dirty').hidden = true;
-    setStatus('Saved');
+  if ($('editor').value !== text) return;
+  state.dirty = false;
+  $('dirty').hidden = true;
+  setStatus(message);
+}
+
+/* before anything that changes state.current or state.dir; refuses while
+   unsaved text cannot be written, so switching away never discards it */
+async function flushSave() {
+  clearTimeout(state.saveTimer);
+  if (state.dirty && !await save()) throw new Error('resolve the change on disk first');
+}
+
+/* ------------------------------------------------------- changes on disk */
+
+const DISK_MSG = {
+  conflict: 'Changed on disk: autosave paused. Copy across what you want ' +
+    'to keep, then choose a version.',
+  missing: 'The Report cannot be read on disk: writes are paused and your ' +
+    'text stays here.',
+};
+
+function showDisk(kind, text = null) {
+  state.disk = kind;
+  state.diskText = text;
+  $('diskbar').hidden = false;
+  $('disk-msg').textContent = DISK_MSG[kind];
+  $('disk-use').hidden = $('disk-mine').hidden = kind !== 'conflict';
+  $('disk-retry').hidden = kind !== 'missing';
+  $('diskview').hidden = kind !== 'conflict';
+  if (kind === 'conflict') $('diskview').value = text;
+}
+
+function clearDisk() {
+  state.disk = state.diskText = null;
+  $('diskbar').hidden = $('diskview').hidden = true;
+}
+
+/* replaces the editor text without writing; not an evidence refresh */
+function loadText(text, message) {
+  clearTimeout(state.saveTimer);
+  state.base = text;
+  $('editor').value = text;
+  renderHighlight();
+  state.dirty = false;
+  $('dirty').hidden = true;
+  setStatus(message);
+  renderOutline();
+  return refresh();
+}
+
+/* Text, not timestamps: 'same' lets the caller go on; 'reloaded',
+   'conflict' and 'missing' stop it. The editor is read after the file, so
+   typing during the read counts. */
+async function compareWithDisk() {
+  if (!state.current) return 'same';
+  let text;
+  try {
+    text = await readFile(state.current);
+  } catch {
+    showDisk('missing');
+    setStatus('Cannot read the Report on disk');
+    return 'missing';
   }
+  const mine = $('editor').value;
+  if (text === mine) {
+    state.base = text;
+    markSaved(text, $('status').textContent);
+    clearDisk();
+    return 'same';
+  }
+  if (text === state.base) {
+    /* readable and unchanged again: the paused edits can be saved now */
+    const resume = state.disk && state.dirty;
+    clearDisk();
+    if (resume) scheduleSave();
+    return 'same';
+  }
+  if (mine === state.base) {
+    clearDisk();
+    await loadText(text, 'Updated from disk');
+    return 'reloaded';
+  }
+  if (text !== state.diskText) setStatus('Changed on disk');
+  showDisk('conflict', text);
+  return 'conflict';
+}
+
+/* one check at a time: focus and visibility often arrive together */
+let diskQueue = Promise.resolve();
+function checkDisk() {
+  const run = diskQueue.then(compareWithDisk);
+  diskQueue = run.catch(() => {});
+  return run;
+}
+
+/* the author's choice applies only to the disk version they reviewed */
+async function resolveConflict(useDisk) {
+  let text;
+  try {
+    text = await readFile(state.current);
+  } catch {
+    showDisk('missing');
+    return;
+  }
+  if (text !== state.diskText) {
+    showDisk('conflict', text);
+    setStatus('Changed on disk again: review the new version');
+    return;
+  }
+  if (useDisk) {
+    clearDisk();
+    await loadText(text, 'Using the disk version');
+    return;
+  }
+  const mine = $('editor').value;
+  await writeFile(state.current, mine);
+  state.base = mine;
+  clearDisk();
+  markSaved(mine, 'Saved my text');
   await refresh();
 }
 
-/* before anything that changes state.current or state.dir */
-async function flushSave() {
-  clearTimeout(state.saveTimer);
-  if (state.dirty) await save();
+$('disk-use').addEventListener('click', () => {
+  resolveConflict(true).catch(e => setStatus('Failed: ' + e.message));
+});
+$('disk-mine').addEventListener('click', () => {
+  resolveConflict(false).catch(e => setStatus('Failed: ' + e.message));
+});
+$('disk-retry').addEventListener('click', () => {
+  checkDisk().catch(e => setStatus('Failed: ' + e.message));
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkDisk().catch(() => {});
+});
+window.addEventListener('focus', () => checkDisk().catch(() => {}));
+
+/* export only what the author reviewed: a reload stops it for a look */
+async function diskAllowsExport(verb) {
+  const disk = await checkDisk();
+  if (disk === 'same') return true;
+  setStatus(disk === 'reloaded' ? 'Updated from disk: review and try again'
+    : disk === 'conflict' ? `Not ${verb}: resolve the change on disk first`
+      : `Not ${verb}: the Report cannot be read on disk`);
+  return false;
 }
 
 function scheduleSave() {
@@ -2538,10 +2691,11 @@ function exportRefused(verb) {
   return true;
 }
 
-function copyEmail() {
-  if (exportRefused('copied')) return;
-  /* execCommand only works synchronously inside the user gesture, so copy
-     the cached render (kept fresh by refresh()) with no awaits before it */
+async function copyEmail() {
+  if (!state.current || !await diskAllowsExport('copied') || exportRefused('copied')) return;
+  /* execCommand needs the click's user activation, which outlives a short
+     file read but not a render, so copy the cached render (kept fresh by
+     refresh()) with no other awaits before it */
   const plain = $('editor').value;
   const html = state.lastEmail;
   if (!html) {
@@ -2571,7 +2725,9 @@ function copyEmail() {
   flushSave().catch(e => setStatus('Save failed: ' + e.message));
 }
 
-$('copy').addEventListener('click', copyEmail);
+$('copy').addEventListener('click', () => {
+  copyEmail().catch(e => setStatus('Copy failed: ' + e.message));
+});
 $('subject').addEventListener('click', () => {
   if (!state.current) return;
   const subject = emailSubject();
@@ -2581,8 +2737,9 @@ $('subject').addEventListener('click', () => {
   }, e => setStatus('Copy failed: ' + e.message));
 });
 $('eml').addEventListener('click', async () => {
-  if (!state.current || exportRefused('downloaded')) return;
+  if (!state.current) return;
   try {
+    if (!await diskAllowsExport('downloaded') || exportRefused('downloaded')) return;
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
     const eml = buildEml(state.lastEmail, emailSubject());
@@ -2603,8 +2760,10 @@ $('editor').addEventListener('scroll', () => {
 });
 $('editor').addEventListener('keydown', editorKeydown);
 $('file').addEventListener('change', e => {
-  flushSave().then(() => openFile(e.target.value))
-    .catch(err => setStatus('Open failed: ' + err.message));
+  flushSave().then(() => openFile(e.target.value)).catch(err => {
+    e.target.value = state.current;
+    setStatus('Open failed: ' + err.message);
+  });
 });
 $('rename').addEventListener('click', async () => {
   if (!state.current) return;
@@ -2618,6 +2777,7 @@ $('rename').addEventListener('click', async () => {
   try {
     /* a pending autosave would recreate the old file after removeEntry */
     await flushSave();
+    if (await checkDisk() !== 'same') return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
       return;
@@ -2782,7 +2942,7 @@ document.addEventListener('keydown', e => {
   }
   if (mod && e.shiftKey && key === 'c' && state.current) {
     e.preventDefault();
-    copyEmail();
+    copyEmail().catch(err => setStatus('Copy failed: ' + err.message));
   }
   if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     const ed = $('editor');
