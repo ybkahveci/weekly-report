@@ -531,6 +531,7 @@ async function renderEmail(report) {
   }
 
   const declared = report.meta.days;
+  const expected = expectedDays();
   if (declared) {
     const d = parseFloat(declared.replace(',', '.'));
     if (Number.isNaN(d)) {
@@ -539,10 +540,10 @@ async function renderEmail(report) {
       warnings.push(
         `Frontmatter days: ${declared} != sum of project days (${fmtNum(total)})`);
     }
-  } else if (settings.weekDays && report.projects.length && !pending.length &&
-             Math.abs(settings.weekDays - total) > 1e-9) {
+  } else if (expected && report.projects.length && !pending.length &&
+             Math.abs(expected - total) > 1e-9) {
     warnings.push(`Total is ${formatDays(total)}, expected ` +
-      `${formatDays(settings.weekDays)} (change in Settings, or add days: to ` +
+      `${formatDays(expected)} (change in Settings, or add days: to ` +
       'the frontmatter for a short week)');
   }
 
@@ -695,6 +696,12 @@ function reportWeeks(file) {
 }
 
 const weekKey = (year, week) => year * 100 + week;
+
+/* each week of a multi-week Report counts its own working days */
+function expectedDays() {
+  const r = state.current && reportWeeks(state.current);
+  return settings.weekDays * (r ? r.last - r.first + 1 : 1);
+}
 
 function periodFile(period) {
   const w = n => String(n).padStart(2, '0');
@@ -2033,7 +2040,7 @@ function renderOutline() {
   for (const n of [...zeroPick]) {
     if (!unfilled.some(([, name]) => name === n)) zeroPick.delete(n);
   }
-  const expected = settings.weekDays;
+  const expected = expectedDays();
   const t = $('ototal');
   t.textContent = sections.length
     ? `Total: ${formatDays(total)}` +

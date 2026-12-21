@@ -143,6 +143,18 @@ test('preview warnings stay out of both outputs', async ({ page }) => {
   expect(eml.html).not.toContain('expected');
 });
 
+test('a two-week Report expects two weeks of days', async ({ page }) => {
+  await openWith(page, {
+    '2026-W49-50.md': REPORT.replace('week: 50', 'week: 49 & 50')
+      .replace('## Others - 1 day', '## Others - 6 days'),
+    'images/plot.png': PNG,
+    '.weekly-report.json': SETTINGS,
+  });
+  await expect(page.locator('#ototal')).toHaveText('Total: 10 days of 10');
+  await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
+  await expect(preview(page).getByText(/Total is/)).toHaveCount(0);
+});
+
 test('an edit right before Copy email never yields a stale Email', async ({ page }) => {
   await openWith(page, FILES);
   await expect(preview(page).getByText('Weekly meeting')).toBeVisible();

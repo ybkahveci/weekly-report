@@ -35,7 +35,8 @@ days: 4
   (`40, 41 & 42` for three).
 - `productivity`: free text; the Email omits the row when it is empty.
 - `days`: optional expected total for a short period. Without it the
-  editor expects the working days per week from Settings.
+  editor expects the working days per week from Settings, for each week
+  the Report covers.
 
 ## Projects
 
