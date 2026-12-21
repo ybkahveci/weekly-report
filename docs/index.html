@@ -124,6 +124,21 @@ main { flex: 1; display: flex; min-height: 0; }
 #ototal { padding: 8px 12px 0; margin-top: 6px; font-size: 11.5px;
           font-weight: 600; color: var(--text-2); border-top: 1px solid var(--border); }
 #ototal.warn { color: var(--warn); }
+.oitem.ocur { background: var(--sel); }
+.oitem .oaccept { display: inline-block; border-color: var(--warn); color: var(--warn); }
+.opick { margin: 0 2px 0 0; }
+.odays:not(.malformed) { cursor: pointer; }
+.oinput { width: 42px; font-size: 11px; padding: 0 3px; border: 1px solid var(--accent);
+          border-radius: 3px; background: var(--panel); color: var(--text); }
+.oreason { font-size: 10.5px; color: var(--warn); padding: 0 10px 3px 24px; margin: 0 4px; }
+#opending { padding: 6px 12px 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+            font-size: 11.5px; }
+#opending .ocount { flex-basis: 100%; color: var(--text-2); }
+#opending .ocount.warn { color: var(--warn); font-weight: 600; }
+#opending button { border: 1px solid var(--border-2); background: var(--panel);
+                   border-radius: 3px; cursor: pointer; padding: 1px 6px; font-size: 11px;
+                   color: var(--text-2); }
+#opending button:disabled { opacity: .4; cursor: default; }
 
 #ewrap { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0;
          position: relative; }
@@ -374,10 +389,11 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
 </header>
 <main>
   <aside id="outline"
-         title="Project order and days: − / + change days, arrows move (Alt+Up/Down in the editor)">
+         title="Project order and Days: − / + move by a quarter day and confirm, click a figure to type one, arrows move (Alt+Up/Down in the editor)">
     <div class="ohead">Projects</div>
     <div id="olist"></div>
     <div id="ototal"></div>
+    <div id="opending"></div>
   </aside>
   <div id="ewrap">
     <div id="toolbar">
@@ -468,8 +484,8 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <p class="dhint" style="margin:12px 0 0;max-width:360px;">Bullets nest three
       levels deep: • then ◦ then ▪. <kbd>Enter</kbd> on an empty sub-bullet steps
       back out one level. Drag the divider to resize the panes; double-click it to
-      hide or show the preview. Hover a project in the sidebar for − / + day
-      buttons.</p>
+      hide or show the preview. Hover a project in the sidebar for − / + (a
+      quarter day, confirming the new value); click its figure to type one.</p>
   </div>
 </div>
 

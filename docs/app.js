@@ -1527,6 +1527,7 @@ async function openReport(name) {
 async function openFile(name) {
   const text = await readFile(name);
   state.current = name;
+  zeroPick.clear();
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
@@ -1662,21 +1663,31 @@ function moveSection(idx, dir) {
   const pos = lineToChar(assembled, dir < 0 ? lo.start : lo.start + blockHi.length);
   ed.setSelectionRange(pos, pos);
 }
-function adjustDays(idx, delta) {
+/* changes: [[section index, state, days]], written in one undoable edit */
+function writeDays(changes) {
   const ed = $('editor');
   const { lines, sections } = splitSections(ed.value);
-  const h = parseHeading(sections[idx].name);
-  if (h.days === null) return;
-  const start = lineToChar(lines, sections[idx].start);
-  replaceRange(ed, start, start + lines[sections[idx].start].length,
-    `## ${h.name} - ${daysSuffix(h.state, Math.max(0, h.days + delta))}`);
+  for (const [idx, st, days] of changes) {
+    const h = parseHeading(sections[idx].name);
+    if (h.state !== 'malformed') {
+      lines[sections[idx].start] = `## ${h.name} - ${daysSuffix(st, days)}`;
+    }
+  }
+  setText(ed, lines.join('\n'));
 }
-function jumpTo(startLine) {
+/* an actual change confirms the new value; unfilled and unknown Days have
+   no value to step from */
+function adjustDays(idx, delta) {
+  const h = parseHeading(splitSections($('editor').value).sections[idx].name);
+  if (h.days === null || h.days + delta < 0) return;
+  writeDays([[idx, 'confirmed', h.days + delta]]);
+}
+function jumpTo(startLine, selectLine = false) {
   const ed = $('editor');
   const { lines } = splitSections(ed.value);
   const pos = lineToChar(lines, startLine);
   ed.focus();
-  ed.setSelectionRange(pos, pos);
+  ed.setSelectionRange(pos, selectLine ? pos + lines[startLine].length : pos);
   ed.scrollTop = Math.max(0, (startLine / lines.length) * ed.scrollHeight - 40);
 }
 const OUTLINE_DAYS = {
@@ -1687,12 +1698,61 @@ const OUTLINE_DAYS = {
   malformed: () => '!',
 };
 
-function renderOutline() {
+/* unfilled Projects ticked for "Set selected to 0", by name; never
+   preselected, so a zero is always the author's explicit statement */
+const zeroPick = new Set();
+
+/* takes the author to an outstanding Project; a malformed heading is
+   selected, since that text is what needs repair */
+function focusPending(after = -1) {
   const { sections } = splitSections($('editor').value);
+  const pending = sections.map((s, i) => [s, i, parseHeading(s.name)])
+    .filter(([, , h]) => h.state !== 'confirmed');
+  if (!pending.length) return;
+  const [s, , h] = pending.find(([sec]) => sec.start > after) || pending[0];
+  jumpTo(s.start, h.state === 'malformed');
+  renderOutline();
+}
+
+function editDays(cell, idx, h) {
+  const input = document.createElement('input');
+  input.className = 'oinput';
+  input.inputMode = 'decimal';
+  input.value = h.days === null ? '' : fmtNum(h.days);
+  input.title = 'Days: Enter confirms, Escape cancels';
+  let done = false;
+  const finish = commit => {
+    if (done) return;
+    done = true;
+    const v = Number(input.value.trim().replace(',', '.'));
+    if (commit && input.value.trim() && Number.isFinite(v) && v >= 0) {
+      writeDays([[idx, 'confirmed', v]]);
+    } else {
+      renderOutline();
+    }
+  };
+  input.onkeydown = e => {
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  input.onblur = () => finish(false);
+  cell.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function renderOutline() {
+  const ed = $('editor');
+  const { sections } = splitSections(ed.value);
+  const caretLine = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
   const el = $('olist');
   el.innerHTML = '';
   let total = 0;
-  let allConfirmed = true;
+  let pending = 0;
+  const unfilled = [];
   const button = (text, title, onclick, cls = '') => {
     const b = document.createElement('button');
     b.textContent = text;
@@ -1705,35 +1765,94 @@ function renderOutline() {
     const row = document.createElement('div');
     row.className = 'oitem';
     const h = parseHeading(s.name);
+    if (document.activeElement === ed && caretLine >= s.start && caretLine < s.end) {
+      row.classList.add('ocur');
+    }
     const name = document.createElement('span');
     name.className = 'oname';
     name.textContent = h.name;
-    name.onclick = () => jumpTo(s.start);
+    name.onclick = () => jumpTo(s.start, h.state === 'malformed');
     const days = document.createElement('span');
     total += h.days ?? 0;
-    if (h.state !== 'confirmed') allConfirmed = false;
+    if (h.state !== 'confirmed') pending++;
     days.className = h.state === 'malformed' ? 'obadge' : `odays ${h.state}`;
     days.textContent = OUTLINE_DAYS[h.state](h.days);
-    days.title = h.state === 'confirmed' ? 'Confirmed Days' : DAYS_NEED[h.state];
+    days.title = h.state === 'confirmed' ? 'Confirmed Days (click to type a number)'
+      : h.state === 'malformed' ? `Heading has ${DAYS_NEED.malformed}`
+        : `${DAYS_NEED[h.state]} (click to type a number)`;
+    if (h.state !== 'malformed') days.onclick = () => editDays(days, i, h);
     const up = button('↑', 'Move up (Alt+Up)', () => moveSection(i, -1));
     up.disabled = i === 0;
     const dn = button('↓', 'Move down (Alt+Down)', () => moveSection(i, 1));
     dn.disabled = i === sections.length - 1;
-    const less = button('−', 'Half a day less', () => adjustDays(i, -0.5), 'dbtn');
-    const more = button('+', 'Half a day more', () => adjustDays(i, 0.5), 'dbtn');
+    const less = button('−', 'A quarter day less', () => adjustDays(i, -0.25), 'dbtn');
+    const more = button('+', 'A quarter day more', () => adjustDays(i, 0.25), 'dbtn');
     less.disabled = more.disabled = h.days === null;
-    row.append(name, less, days, more, up, dn);
+    if (h.state === 'unfilled') {
+      const pick = document.createElement('input');
+      pick.type = 'checkbox';
+      pick.className = 'opick';
+      pick.title = 'Select for "Set selected to 0"';
+      pick.checked = zeroPick.has(h.name);
+      pick.onchange = () => {
+        if (pick.checked) zeroPick.add(h.name);
+        else zeroPick.delete(h.name);
+        renderOutline();
+      };
+      row.append(pick);
+      unfilled.push([i, h.name]);
+    }
+    row.append(name, less, days, more);
+    if (h.state === 'proposed') {
+      row.append(button('Accept', `Accept ${formatDays(h.days)} as shown`,
+        () => writeDays([[i, 'confirmed', h.days]]), 'oaccept'));
+    }
+    row.append(up, dn);
     el.appendChild(row);
+    if (h.state !== 'confirmed') {
+      const why = document.createElement('div');
+      why.className = 'oreason';
+      why.textContent = h.state === 'malformed' ? 'Heading needs a Days suffix' : DAYS_NEED[h.state];
+      el.appendChild(why);
+    }
   });
+  for (const n of [...zeroPick]) {
+    if (!unfilled.some(([, name]) => name === n)) zeroPick.delete(n);
+  }
   const expected = settings.weekDays;
   const t = $('ototal');
   t.textContent = sections.length
     ? `Total: ${formatDays(total)}` +
       (expected ? ` of ${fmtNum(expected)}` : '') +
-      (allConfirmed ? '' : ' (not all confirmed)')
+      (pending ? ' (not all confirmed)' : '')
     : '';
   t.classList.toggle('warn',
-    Boolean(expected && allConfirmed && Math.abs(total - expected) > 1e-9));
+    Boolean(expected && !pending && Math.abs(total - expected) > 1e-9));
+
+  const box = $('opending');
+  box.innerHTML = '';
+  if (!sections.length) return;
+  const count = document.createElement('div');
+  count.className = pending ? 'ocount warn' : 'ocount';
+  count.textContent = pending
+    ? `${pending} Project${pending === 1 ? '' : 's'} need${pending === 1 ? 's' : ''} ` +
+      'Confirmed Days'
+    : 'All Days confirmed';
+  box.append(count);
+  if (pending) {
+    box.append(button('Next', 'Go to the next Project without Confirmed Days',
+      () => focusPending(caretLine)));
+  }
+  if (unfilled.length) {
+    const picked = unfilled.filter(([, n]) => zeroPick.has(n));
+    const zero = button(`Set selected to 0 (${picked.length})`,
+      'Confirm 0 days for the ticked unfilled Projects', () => {
+        zeroPick.clear();
+        writeDays(picked.map(([i]) => [i, 'confirmed', 0]));
+      });
+    zero.disabled = !picked.length;
+    box.append(zero);
+  }
 }
 
 /* editor edits */
@@ -2356,6 +2475,7 @@ function exportRefused(verb) {
   if (!pending.length) return false;
   const more = pending.length > 1 ? ` (and ${pending.length - 1} more)` : '';
   setStatus(`Not ${verb}: ${pendingReason(pending[0])}${more}`);
+  focusPending();
   return true;
 }
 

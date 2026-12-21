@@ -57,8 +57,8 @@ test('a Draft under review shows every state and refuses export', async ({ page 
   await expect(names(page)).toHaveText(
     ['Alpha receiver', 'Beta tooling', 'Gamma docs', 'Delta lab', 'Others']);
   await expect(badges(page)).toHaveText(['~1.25d', '?d', '_d', '~0d', '0d']);
-  await expect(badges(page).nth(1)).toHaveAttribute('title', 'Unknown Days need a number');
-  await expect(badges(page).nth(2)).toHaveAttribute('title', 'Days not assessed yet');
+  await expect(badges(page).nth(1)).toHaveAttribute('title', /^Unknown Days need a number/);
+  await expect(badges(page).nth(2)).toHaveAttribute('title', /^Days not assessed yet/);
   await expect(page.locator('#ototal')).toHaveText(/\(not all confirmed\)$/);
   const frame = preview(page);
   await expect(frame.getByText('Copy email and .eml wait for Confirmed Days')).toBeVisible();

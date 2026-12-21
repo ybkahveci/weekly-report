@@ -119,9 +119,15 @@ after.
 
 ## Weekly workflow
 
-The outline sidebar lists projects in order with their day counts and a
-live total; hovering a project shows − / + (half a day) and arrows to
-move it (also Alt+Up/Down inside the editor), clicking a name jumps to
+The outline sidebar lists projects in order with their Days and a live
+total, and counts the Projects still waiting for Confirmed Days. A row
+that needs attention says why. **Accept** confirms a proposal as shown;
+hovering a row shows − / + (a quarter day, and the new value is
+confirmed) and arrows to move it (also Alt+Up/Down inside the editor);
+clicking a figure lets you type one; **Set selected to 0** confirms zero
+for the unfilled Projects you tick. When **Copy email** or **.eml** refuses,
+the editor jumps to the first outstanding Project and **Next** walks the
+rest. Clicking a name jumps to
 it. The editor has a toolbar (bold, italic, underline, lists, link,
 code, image, new project), continues bullet lists on Enter, indents with
 Tab/Shift+Tab, bolds/italicizes/underlines with Ctrl+B/I/U, and keeps all
