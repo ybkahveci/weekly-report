@@ -3,7 +3,8 @@
  *
  * Two copies of the editor are staged with different commit IDs and served
  * from one origin by a server the test switches between releases, a
- * release with a required file missing, and no network at all.
+ * release with a required file missing or still served from the previous
+ * release, and no network at all.
  *
  * Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
  * SPDX-License-Identifier: Apache-2.0
@@ -18,14 +19,16 @@ import { expect, test } from '@playwright/test';
 import { fileFor, TYPES } from './serve.js';
 import { editor, openWith } from './helpers.js';
 
-const PORT = 4174;
+/* one server per worker, so repeated runs can share the machine */
+const PORT = 4174 + Number(process.env.TEST_PARALLEL_INDEX ?? 0);
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const REPORT = '---\nweek: 48\n---\n\n## Alpha receiver - 5 days\n- Bench work\n';
 
 /* root: the release being served; missing: a path answered with 404;
-   offline: every connection is dropped, as without a network */
-const net = { root: null, missing: null, offline: false };
+   stale: paths answered from another root, as a CDN edge right after a
+   deploy; offline: every connection is dropped, as without a network */
+const net = { root: null, missing: null, stale: null, offline: false };
 const roots = {};
 let server;
 
@@ -43,7 +46,8 @@ test.beforeAll(async () => {
       return;
     }
     const path = new URL(req.url, 'http://x').pathname;
-    const file = fileFor(net.root, req.url);
+    const root = net.stale?.paths.includes(path) ? net.stale.root : net.root;
+    const file = fileFor(root, req.url);
     try {
       if (path === net.missing) throw new Error('missing');
       const body = await readFile(file);
@@ -105,4 +109,22 @@ test('an interrupted update keeps the last complete release', async ({ page }) =
   await page.reload();
   await expect(page.locator('#appver')).toHaveText('bbbbbbb');
   await expect(editor(page)).toHaveValue(REPORT);
+});
+
+test('an update served with the previous page waits for its own', async ({ page }) => {
+  Object.assign(net, { root: roots.a, missing: null, stale: null, offline: false });
+  await openWith(page, { '2026-W48.md': REPORT });
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => caches(page)).toEqual([`weekly-report-${A}`]);
+
+  net.root = roots.b;
+  net.stale = { root: roots.a, paths: ['/', '/index.html'] };
+  await checkForUpdate(page);
+  expect(await caches(page)).toEqual([`weekly-report-${A}`]);
+
+  net.stale = null;
+  await checkForUpdate(page);
+  await expect.poll(() => caches(page)).toEqual([`weekly-report-${B}`]);
+  await page.reload();
+  await expect(page.locator('#appver')).toHaveText('bbbbbbb');
 });

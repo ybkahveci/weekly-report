@@ -28,12 +28,24 @@ const SHELL = [
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
+/* reload skips only the browser's HTTP cache: right after a deploy the CDN
+   can still answer with the previous release's page or script */
+async function fill(c) {
+  await c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
+  const own = [['./', `app.js${V}`], ['index.html', `app.js${V}`],
+    [`app.js${V}`, `const RELEASE = '${RELEASE}';`]];
+  for (const [u, mark] of own) {
+    if (!(await (await c.match(u)).text()).includes(mark)) {
+      throw new Error(`${u} is not from release ${RELEASE}`);
+    }
+  }
+}
+
 self.addEventListener('install', e => {
   /* addAll fails as a whole if any file is missing, and a failed install
      discards this worker while the previous release keeps serving */
   e.waitUntil((STAMPED
-    ? caches.open(CACHE)
-      .then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))
+    ? caches.open(CACHE).then(fill)
       .catch(err => caches.delete(CACHE).then(() => { throw err; }))
     : Promise.resolve()).then(() => self.skipWaiting()));
 });
