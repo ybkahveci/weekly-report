@@ -155,6 +155,25 @@ test('a two-week Report expects two weeks of days', async ({ page }) => {
   await expect(preview(page).getByText(/Total is/)).toHaveCount(0);
 });
 
+test('Days changed while .eml waits for the save are checked again', async ({ page }) => {
+  await openWith(page, FILES);
+  await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
+  /* lands the edit after the click's check, inside the save it awaits */
+  await page.evaluate(() => {
+    const original = flushSave;
+    window.flushSave = () => {
+      const ed = document.getElementById('editor');
+      ed.value = ed.value.replace('## Others - 1 day', '## Others - ~1 day');
+      return original();
+    };
+  });
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  await page.click('#eml');
+  await expect(page.locator('#status')).toHaveText(/^Not downloaded: /);
+  expect(downloads).toBe(0);
+});
+
 test('an edit right before Copy email never yields a stale Email', async ({ page }) => {
   await openWith(page, FILES);
   await expect(preview(page).getByText('Weekly meeting')).toBeVisible();

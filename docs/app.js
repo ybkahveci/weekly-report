@@ -2762,6 +2762,13 @@ $('eml').addEventListener('click', async () => {
     if (!await diskAllowsExport('downloaded') || exportRefused('downloaded')) return;
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
+    /* the text can change while the save and render are awaited, so the
+       render about to go out is checked again */
+    if ($('editor').value !== state.renderedText) {
+      setStatus('Changed while exporting: try again');
+      return;
+    }
+    if (exportRefused('downloaded')) return;
     const eml = buildEml(state.lastEmail, emailSubject());
     download(state.current.replace(/\.md$/, '.eml'),
       new Blob([eml], { type: 'message/rfc822' }));
