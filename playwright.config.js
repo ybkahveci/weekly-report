@@ -17,6 +17,8 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: `http://localhost:${PORT}/`,
     permissions: ['clipboard-read', 'clipboard-write'],
+    /* New week reads the local calendar; tests fix the clock in UTC */
+    timezoneId: 'UTC',
     /* the offline cache would answer for the server between tests */
     serviceWorkers: 'block',
   },

@@ -63,7 +63,9 @@ export async function openWith(page, files) {
   await writeStored(page, files);
   await page.click('#use-browser');
   await expect(page.locator('#gate')).toBeHidden();
-  await expect(page.locator('#editor')).not.toHaveValue('');
+  if (Object.keys(files).some(f => f.endsWith('.md'))) {
+    await expect(page.locator('#editor')).not.toHaveValue('');
+  }
 }
 
 export const editor = page => page.locator('#editor');

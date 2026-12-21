@@ -643,8 +643,6 @@ function sectionsOf(bodyMd) {
 }
 
 const isEmptyItem = ln => /^\s*(?:[-*+]|\d+[.)])?\s*$/.test(ln);
-/* New week's default for every project; replaced by hand where work happened */
-const NO_ACTIVITY = '- No activities this week';
 
 function newProjectLines(name) {
   const L = settings.labels;
@@ -652,32 +650,91 @@ function newProjectLines(name) {
     `${L.status}:`, '- Ongoing', '', `${L.upcoming}:`, '- ', ''];
 }
 
+/* A new Draft carries the structure and context of the previous Report,
+   never its outcomes, Days or productivity: nothing in it is a claim the
+   author has not made yet. */
 function scaffold(previous, week) {
   const out = ['---', `week: ${week}`, 'productivity:', '---', ''];
   if (previous === null) {
-    const lines = newProjectLines('Project name');
-    lines[lines.indexOf('- ')] = NO_ACTIVITY;
-    out.push(...lines,
-      '## Others - 0 days', '- Weekly meeting', '- Weekly report', '');
-    return out.join('\n');
+    out.push(...newProjectLines('Project name'));
+    return out.join('\n').replace(/\n+$/, '') + '\n';
   }
   const L = settings.labels;
   for (const p of parseReport(previous).projects) {
-    out.push(`## ${p.name} - 0 days`);
+    out.push(`## ${p.name} - _ days`);
     if (p.subtitle) out.push(`> ${p.subtitle}`);
     out.push('');
     const sections = sectionsOf(p.bodyMd);
     if (Object.keys(sections).length) {
-      out.push(`${L['this week']}:`, NO_ACTIVITY, '');
+      out.push(`${L['this week']}:`, '- ', '');
       out.push(`${L.status}:`,
         ...(sections.status?.length ? sections.status : ['- Ongoing']), '');
       out.push(`${L.upcoming}:`,
         ...(sections.upcoming?.length ? sections.upcoming : ['- ']), '');
-    } else if (p.bodyMd) {
-      out.push(p.bodyMd, '');
+    } else {
+      /* without labels the whole body was the period's work */
+      out.push('- ', '');
     }
   }
   return out.join('\n').replace(/\n+$/, '') + '\n';
+}
+
+/* Reporting periods: "2026-W40.md" or "2026-W40-41.md", consecutive weeks of
+   one ISO week-year. Other names (renamed or sync-conflict copies) are not
+   Reports here, so they never cover a week or seed a new Draft. */
+const REPORT_NAME_RE = /^(\d{4})-W(\d{2})(?:-(\d{2}))?\.md$/;
+
+function reportWeeks(file) {
+  const m = file.match(REPORT_NAME_RE);
+  if (!m) return null;
+  const first = Number(m[2]);
+  const last = m[3] ? Number(m[3]) : first;
+  return last >= first ? { year: Number(m[1]), first, last } : null;
+}
+
+const weekKey = (year, week) => year * 100 + week;
+
+function periodFile(period) {
+  const w = n => String(n).padStart(2, '0');
+  return `${period.year}-W${w(period.first)}` +
+    (period.last > period.first ? `-${w(period.last)}` : '') + '.md';
+}
+
+/* "40", "40 & 41", "40, 41 & 42" */
+function periodLabel(period) {
+  const weeks = [];
+  for (let w = period.first; w <= period.last; w++) weeks.push(String(w));
+  return weeks.length === 1 ? weeks[0]
+    : `${weeks.slice(0, -1).join(', ')} & ${weeks[weeks.length - 1]}`;
+}
+
+/* the Report ending closest before the period starts, not the latest name */
+function nearestEarlier(files, period) {
+  const start = weekKey(period.year, period.first);
+  let best = null;
+  for (const f of files) {
+    const p = reportWeeks(f);
+    if (!p) continue;
+    const end = weekKey(p.year, p.last);
+    if (end < start && (!best || end > best.end)) best = { file: f, end };
+  }
+  return best?.file ?? null;
+}
+
+async function createReport(period) {
+  const files = await listFiles();
+  const previous = nearestEarlier(files, period);
+  const name = periodFile(period);
+  await writeFile(name, scaffold(previous ? await readFile(previous) : null,
+    periodLabel(period)));
+  await loadList(name);
+  /* the first Project's work section, so typing starts there */
+  const ed = $('editor');
+  const at = ed.value.indexOf('\n- \n');
+  if (at >= 0) {
+    ed.focus();
+    ed.setSelectionRange(at + 3, at + 3);
+  }
 }
 
 /* ----------------------------------------------------------- markdown tools */
@@ -2742,22 +2799,12 @@ $('new').addEventListener('click', async () => {
   try {
     await flushSave();
     const { year, week } = isoWeek(new Date());
-    const name = `${year}-W${String(week).padStart(2, '0')}.md`;
-    if (await fileExists(name)) {
-      alert(`${name} already exists`);
+    const period = { year, first: week, last: week };
+    if (await fileExists(periodFile(period))) {
+      alert(`${periodFile(period)} already exists`);
       return;
     }
-    const files = await listFiles();
-    const previous = files.length ? await readFile(files[0]) : null;
-    await writeFile(name, scaffold(previous, week));
-    await loadList(name);
-    /* the first placeholder is selected, so typing replaces it */
-    const ed = $('editor');
-    const at = ed.value.indexOf(NO_ACTIVITY);
-    if (at >= 0) {
-      ed.focus();
-      ed.setSelectionRange(at + 2, at + NO_ACTIVITY.length);
-    }
+    await createReport(period);
   } catch (e) { alert(e.message); }
 });
 $('editor').addEventListener('paste', e => {

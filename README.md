@@ -142,10 +142,11 @@ label names as in Settings; Ctrl+Z undoes it. The preview also lists
 writing checks: repeated words, empty bullets, and projects whose day
 count disagrees with their *This week* items.
 
-**New week** scaffolds the next report from the latest one: projects and
-subtitles carry over, *This week* starts as "No activities this week" in
-every project (replace it where work happened), *Status* and *Upcoming*
-are kept, day counts reset to 0.
+**New week** is the only way to create a Report, and needs no terminal,
+AI or network. The Draft starts from the nearest Report that ends before
+the new week (not the latest file name): Projects, subtitles, *Status* and
+*Upcoming* carry over, while the week's work, Days (`_`, unfilled) and
+productivity start empty.
 
 **Copy email** (Ctrl+Shift+C) puts the rendered HTML on the clipboard with
 images embedded; the compose window converts them to proper inline
