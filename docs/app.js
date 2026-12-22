@@ -1,12 +1,12 @@
 /*
- * weekly-report web: static browser port of the weekly report editor.
+ * weekly-report: browser editor that turns a Markdown report into email.
  *
  * Runs entirely client-side (GitHub Pages): Markdown is rendered to
  * Outlook-safe HTML with marked + highlight.js, and reports are read and
  * written straight to a local folder via the File System Access API, so no
- * report content ever leaves the machine. The email markup mirrors app.py:
- * tables with inline styles on every element, because classic Outlook
- * renders mail with the Word engine.
+ * report content ever leaves the machine. The email markup is tables with
+ * inline styles on every element, because classic Outlook renders mail
+ * with the Word engine.
  *
  * Copyright (c) 2026 Yusuf Bunyamin Kahveci <yusuf.kahveci@tii.ae>
  * SPDX-License-Identifier: Apache-2.0
@@ -14,7 +14,9 @@
 
 'use strict';
 
-const APP_VERSION = 'v24';
+/* the commit this editor was published from; the release workflow stamps
+   the published copy, and 'dev' marks the unstamped sources */
+const RELEASE = 'dev';
 
 /* ---------------------------------------------------------------- email CSS */
 
@@ -103,18 +105,20 @@ const HLJS_COLORS = {
 };
 
 const LIST_RE = /^\s*(?:[-*+]\s|\d+\.\s)/;
-/* One nesting level. Four spaces, not two: python-markdown (the Flask
-   frontend) only nests a sub-list at four, while marked accepts either. */
+/* One nesting level. Four spaces, not two: some Markdown readers only nest
+   a sub-list at four, while marked accepts either. */
 const INDENT = '    ';
 /* Ctrl+key -> what wraps the selection. Markdown has no underline, so that
-   one emits a literal <u> tag; both renderers pass inline HTML through and
+   one emits a literal <u> tag; marked passes inline HTML through and
    the Word engine honors the tag. */
 const MARKS = {
   b: ['**'],
   i: ['*'],
   u: ['<u>', '</u>'],
 };
-const HEAD_DAYS_RE = /^(.+?)\s+[\u2014\u2013-]+\s+(\d+(?:[.,]\d+)?)\s*days?\s*$/i;
+/* "## Name - <Days>": "_" unfilled, "?" unknown, "~N" proposed, "N"
+   confirmed. Any dash, a decimal comma and "day" are older spellings. */
+const HEAD_DAYS_RE = /^(.+?)\s+[\u2014\u2013-]+\s+(_|\?|~?\d+(?:[.,]\d+)?)\s*days?\s*$/i;
 const FENCE_RE = /^\s*(?:```|~~~)/;
 
 const esc = s => String(s)
@@ -125,7 +129,44 @@ const fillTemplate = (tpl, vars) =>
   tpl.replace(/\{(\w+)\}/g, (m, k) => (k.toLowerCase() in vars ? vars[k.toLowerCase()] : m));
 
 /* sums of decimal day counts pick up float noise (2.1 + 2.2) */
-const fmtNum = n => String(Math.round(n * 100) / 100);
+/* drops float noise from sums without rounding a figure the author wrote,
+   such as an hour as 0.125 days */
+const fmtNum = n => String(Math.round(n * 1e6) / 1e6);
+
+/* days is a number only for the proposed and confirmed states */
+function parseHeading(head) {
+  const m = head.match(HEAD_DAYS_RE);
+  if (!m) return { name: head, state: 'malformed', days: null };
+  const name = m[1].trim();
+  if (m[2] === '_') return { name, state: 'unfilled', days: null };
+  if (m[2] === '?') return { name, state: 'unknown', days: null };
+  return {
+    name,
+    state: m[2].startsWith('~') ? 'proposed' : 'confirmed',
+    days: parseFloat(m[2].replace('~', '').replace(',', '.')),
+  };
+}
+
+/* the one spelling the editor writes */
+function daysSuffix(state, days) {
+  if (state === 'unfilled') return '_ days';
+  if (state === 'unknown') return '? days';
+  return (state === 'proposed' ? '~' : '') + formatDays(days);
+}
+
+const DAYS_NEED = {
+  unfilled: 'Days not assessed yet',
+  unknown: 'Unknown Days need a number',
+  proposed: 'Proposed Days need review',
+  malformed: 'no valid Days suffix (" - N days")',
+};
+
+const pendingDays = report => report.projects.filter(p => p.state !== 'confirmed');
+
+function pendingReason(p) {
+  return p.state === 'malformed'
+    ? `heading "## ${p.head}" has ${DAYS_NEED.malformed}` : `${p.name}: ${DAYS_NEED[p.state]}`;
+}
 
 /* ----------------------------------------------------------------- settings */
 
@@ -227,16 +268,7 @@ function parseReport(text) {
 
   const report = { meta, projects: [], warnings: [] };
   for (const item of raw) {
-    const m = item.head.match(HEAD_DAYS_RE);
-    let name, days;
-    if (m) {
-      name = m[1].trim();
-      days = parseFloat(m[2].replace(',', '.'));
-    } else {
-      name = item.head;
-      days = null;
-      report.warnings.push(`No day count (" - N days") in heading "${item.head}"`);
-    }
+    const { name, state, days } = parseHeading(item.head);
     const lines = item.lines;
     while (lines.length && !lines[0].trim()) lines.shift();
     let subtitle = null;
@@ -244,7 +276,7 @@ function parseReport(text) {
       subtitle = lines.shift().trimStart().slice(1).trim();
     }
     report.projects.push({
-      name, days, subtitle,
+      name, days, state, head: item.head, subtitle,
       bodyMd: lines.join('\n').replace(/^\n+|\n+$/g, ''),
     });
   }
@@ -280,7 +312,7 @@ function splitBody(text) {
 
 /* ---------------------------------------------------------------- rendering */
 
-/* 4-column stops like python-markdown; each match starts at a stop, so the
+/* 4-column tab stops; each match starts at a stop, so the
    pad only depends on the match itself */
 const expandTabs = s => s.replace(/[^\t\n]*\t/g,
   m => m.slice(0, -1) + ' '.repeat(4 - (m.length - 1) % 4));
@@ -494,8 +526,15 @@ function formatDays(days) {
 async function renderEmail(report) {
   const warnings = [...report.warnings, ...lintReport(report)];
   const total = report.projects.reduce((s, p) => s + (p.days ?? 0), 0);
+  const pending = pendingDays(report);
+  if (pending.length) {
+    warnings.unshift('Copy email and .eml wait for Confirmed Days in every Project',
+      ...pending.map(pendingReason));
+  }
+  if (state.current) warnings.unshift(...reportProblems(state.current, state.files, report));
 
   const declared = report.meta.days;
+  const expected = dueDays(report)?.days;
   if (declared) {
     const d = parseFloat(declared.replace(',', '.'));
     if (Number.isNaN(d)) {
@@ -504,17 +543,16 @@ async function renderEmail(report) {
       warnings.push(
         `Frontmatter days: ${declared} != sum of project days (${fmtNum(total)})`);
     }
-  } else if (settings.weekDays && report.projects.length &&
-             report.projects.every(p => p.days !== null) &&
-             Math.abs(settings.weekDays - total) > 1e-9) {
+  } else if (expected && report.projects.length && !pending.length &&
+             Math.abs(expected - total) > 1e-9) {
     warnings.push(`Total is ${formatDays(total)}, expected ` +
-      `${formatDays(settings.weekDays)} (change in Settings, or add days: to ` +
+      `${formatDays(expected)} (change in Settings, or add days: to ` +
       'the frontmatter for a short week)');
   }
 
   const summary = [
     ['Week', report.meta.week || ''],
-    ['Total working days', fmtNum(total)],
+    ['Total working days', fmtNum(total) + (pending.length ? ' so far' : '')],
   ];
   if (report.meta.productivity) summary.push(['Productivity', report.meta.productivity]);
   const cells = summary.map(([label, value], i) => {
@@ -543,11 +581,15 @@ async function renderEmail(report) {
         `color:${MUTED};margin:2px 0 0 0;">` +
         `<i><font color="${MUTED}">${esc(p.subtitle)}</font></i></div>`
       : '';
-    const daysTxt = p.days !== null ? formatDays(p.days) : 'n/a';
+    /* export refuses anything but Confirmed Days, so only the preview ever
+       shows the marked states */
+    const daysTxt = p.state === 'confirmed' ? formatDays(p.days)
+      : p.state === 'malformed' ? 'days missing' : `${daysSuffix(p.state, p.days)}: review`;
+    const chipBorder = p.state === 'confirmed' ? `1px solid ${RULE}` : '1px dashed #c98500';
     const chip =
       '<table cellpadding="0" cellspacing="0" border="0" align="right"><tr>' +
       '<td bgcolor="#ffffff" style="background-color:#ffffff;' +
-      `border:1px solid ${RULE};border-radius:10px;padding:2px 10px;` +
+      `border:${chipBorder};border-radius:10px;padding:2px 10px;` +
       `font-family:${FONT};font-size:12px;color:${MUTED};white-space:nowrap;">` +
       `<font color="${MUTED}">${daysTxt}</font></td></tr></table>`;
     rows.push(
@@ -607,41 +649,198 @@ function sectionsOf(bodyMd) {
 }
 
 const isEmptyItem = ln => /^\s*(?:[-*+]|\d+[.)])?\s*$/.test(ln);
-/* New week's default for every project; replaced by hand where work happened */
-const NO_ACTIVITY = '- No activities this week';
 
 function newProjectLines(name) {
   const L = settings.labels;
-  return [`## ${name} - 0 days`, '', `${L['this week']}:`, '- ', '',
+  return [`## ${name} - _ days`, '', `${L['this week']}:`, '- ', '',
     `${L.status}:`, '- Ongoing', '', `${L.upcoming}:`, '- ', ''];
 }
 
+/* A new Draft carries the structure and context of the previous Report,
+   never its outcomes, Days or productivity: nothing in it is a claim the
+   author has not made yet. */
 function scaffold(previous, week) {
   const out = ['---', `week: ${week}`, 'productivity:', '---', ''];
   if (previous === null) {
-    const lines = newProjectLines('Project name');
-    lines[lines.indexOf('- ')] = NO_ACTIVITY;
-    out.push(...lines,
-      '## Others - 0 days', '- Weekly meeting', '- Weekly report', '');
-    return out.join('\n');
+    out.push(...newProjectLines('Project name'));
+    return out.join('\n').replace(/\n+$/, '') + '\n';
   }
   const L = settings.labels;
   for (const p of parseReport(previous).projects) {
-    out.push(`## ${p.name} - 0 days`);
+    out.push(`## ${p.name} - _ days`);
     if (p.subtitle) out.push(`> ${p.subtitle}`);
     out.push('');
     const sections = sectionsOf(p.bodyMd);
     if (Object.keys(sections).length) {
-      out.push(`${L['this week']}:`, NO_ACTIVITY, '');
+      out.push(`${L['this week']}:`, '- ', '');
       out.push(`${L.status}:`,
-        ...(sections.status?.length ? sections.status : ['- Ongoing']), '');
+        ...(sections.status?.length ? sections.status : ['- ']), '');
       out.push(`${L.upcoming}:`,
         ...(sections.upcoming?.length ? sections.upcoming : ['- ']), '');
-    } else if (p.bodyMd) {
-      out.push(p.bodyMd, '');
+    } else {
+      /* without labels the whole body was the period's work */
+      out.push('- ', '');
     }
   }
   return out.join('\n').replace(/\n+$/, '') + '\n';
+}
+
+/* Reporting periods: "2026-W40.md" or "2026-W40-41.md", consecutive weeks
+   that exist in one ISO week-year. The name alone makes a file a Report,
+   everywhere: any other file covers no week, seeds no Draft, stays out of
+   History and is never exported. */
+const REPORT_NAME_RE = /^(\d{4})-W(\d{2})(?:-(\d{2}))?\.md$/;
+
+function reportWeeks(file) {
+  const m = file.match(REPORT_NAME_RE);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const first = Number(m[2]);
+  const last = m[3] ? Number(m[3]) : first;
+  const exists = first >= 1 && last <= weeksInYear(year) && (!m[3] || last > first);
+  return exists ? { year, first, last } : null;
+}
+
+/* "2026-W41 (1).md" and "2026-W41-pc-conflict.md" -> "2026-W41.md" */
+function copiedReport(file) {
+  if (reportWeeks(file)) return null;
+  const stem = file.match(/^\d{4}-W\d{2}(?:-\d{2})?/);
+  const name = stem && `${stem[0]}.md`;
+  return name && name !== file && reportWeeks(name) ? name : null;
+}
+
+function notReportReason(file) {
+  if (reportWeeks(file)) return null;
+  const copy = copiedReport(file);
+  if (copy) return `not a Report: looks like a copy of ${copy}`;
+  const m = file.match(REPORT_NAME_RE);
+  if (!m) return 'not a Report: Reports are named like 2026-W41.md';
+  if (m[3] && Number(m[3]) <= Number(m[2])) {
+    return `not a Report: week ${m[3]} does not come after week ${m[2]}`;
+  }
+  const max = weeksInYear(Number(m[1]));
+  const missing = [m[2], m[3]].find(w => w && (Number(w) < 1 || Number(w) > max));
+  return `not a Report: ${m[1]} has no week ${missing}`;
+}
+
+const weekKey = (year, week) => year * 100 + week;
+
+/* all of them: two Reports claiming one week both keep covering it */
+function coveringAll(files, year, week) {
+  return files.filter(f => {
+    const r = reportWeeks(f);
+    return r && r.year === year && r.first <= week && week <= r.last;
+  }).sort();
+}
+
+function coveredBy(files, year, week) {
+  return coveringAll(files, year, week)[0];
+}
+
+function overlapProblems(file, files) {
+  const r = reportWeeks(file);
+  if (!r) return [];
+  const shared = new Map();
+  for (let w = r.first; w <= r.last; w++) {
+    for (const other of coveringAll(files, r.year, w)) {
+      if (other !== file) shared.set(other, [...(shared.get(other) || []), w]);
+    }
+  }
+  return [...shared].map(([other, weeks]) => (weeks.length === 1
+    ? `week ${weeks[0]} is also covered by ${other}`
+    : `weeks ${weeks.join(', ')} are also covered by ${other}`));
+}
+
+/* the name decides coverage, but the Email subject comes from week: */
+function weekFieldProblem(file, week) {
+  const r = reportWeeks(file);
+  if (!r) return null;
+  const says = periodLabel(r);
+  if (!week) return `week: is missing; the name ${file} says ${says}`;
+  const named = [];
+  for (let w = r.first; w <= r.last; w++) named.push(w);
+  const stated = (String(week).match(/\d+/g) || []).map(Number);
+  return stated.join() === named.join() ? null
+    : `week: ${week} does not match the name ${file}, which says ${says}`;
+}
+
+/* the frontmatter as parseReport reads it; a missing line or frontmatter is added */
+function withWeekField(text, week) {
+  const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+  if (end === -1) return `---\nweek: ${week}\n---\n\n${text}`;
+  const head = text.slice(0, end);
+  const line = /^week\s*:.*$/im;
+  return (line.test(head) ? head.replace(line, `week: ${week}`)
+    : head.replace(/^---/, `---\nweek: ${week}`)) + text.slice(end);
+}
+
+/* why a file cannot be exported as it stands, most basic first */
+function reportProblems(file, files, report) {
+  const notReport = notReportReason(file);
+  if (notReport) return [notReport];
+  const week = weekFieldProblem(file, report.meta.week);
+  return [...overlapProblems(file, files), ...(week ? [week] : [])];
+}
+
+/* the first week of a period that a Report among files already covers */
+function coverageClash(files, period) {
+  for (let w = period.first; w <= period.last; w++) {
+    const by = coveredBy(files, period.year, w);
+    if (by) return `week ${w} is already covered by ${by}`;
+  }
+  return null;
+}
+
+/* each week of a multi-week Report counts its own working days */
+function expectedDays() {
+  const r = state.current && reportWeeks(state.current);
+  return settings.weekDays * (r ? r.last - r.first + 1 : 1);
+}
+
+function periodFile(period) {
+  const w = n => String(n).padStart(2, '0');
+  return `${period.year}-W${w(period.first)}` +
+    (period.last > period.first ? `-${w(period.last)}` : '') + '.md';
+}
+
+/* "40", "40 & 41", "40, 41 & 42" */
+function periodLabel(period) {
+  const weeks = [];
+  for (let w = period.first; w <= period.last; w++) weeks.push(String(w));
+  return weeks.length === 1 ? weeks[0]
+    : `${weeks.slice(0, -1).join(', ')} & ${weeks[weeks.length - 1]}`;
+}
+
+/* the Report ending closest before the period starts, not the latest name */
+function nearestEarlier(files, period) {
+  const start = weekKey(period.year, period.first);
+  let best = null;
+  for (const f of files) {
+    const p = reportWeeks(f);
+    if (!p) continue;
+    const end = weekKey(p.year, p.last);
+    if (end < start && (!best || end > best.end)) best = { file: f, end };
+  }
+  return best?.file ?? null;
+}
+
+async function createReport(period) {
+  await flushSave();
+  const files = await listFiles();
+  const previous = nearestEarlier(files, period);
+  const name = periodFile(period);
+  /* a sync may have added a covering Report since the dialog looked */
+  const clash = coverageClash(files, period);
+  if (clash) throw new Error(clash);
+  await writeFile(name, scaffold(previous ? await readFile(previous) : null,
+    periodLabel(period)));
+  await loadList(name);
+  /* the first Project's work section, so typing starts there */
+  const at = $('editor').value.indexOf('\n- \n');
+  if (at >= 0) $('editor').setSelectionRange(at + 3, at + 3);
+  writeText();
+  /* evidence is prepared once at creation; after that only on Refresh */
+  await refreshEvidence({ quiet: true });
 }
 
 /* ----------------------------------------------------------- markdown tools */
@@ -673,10 +872,11 @@ function highlightMd(text) {
     }
     if (fence) return hl('hl-code', esc(ln));
     if (ln.startsWith('## ')) {
-      const m = ln.slice(3).match(/^(.*?)(\s+[\u2014\u2013-]+\s+\d+(?:[.,]\d+)?\s*days?\s*)$/i);
+      const head = ln.slice(3);
+      const m = head.match(HEAD_DAYS_RE);
       return hl('hl-mark', '## ') + (m
-        ? hl('hl-head', esc(m[1])) + hl('hl-days', esc(m[2]))
-        : hl('hl-head', esc(ln.slice(3))));
+        ? hl('hl-head', esc(m[1])) + hl('hl-days', esc(head.slice(m[1].length)))
+        : hl('hl-head', esc(head)));
     }
     if (/^\s*>/.test(ln)) return hl('hl-sub', esc(ln));
     if (!LIST_RE.test(ln) && LABEL_RE.test(ln.trim())) {
@@ -728,10 +928,10 @@ function tidyReport(text) {
     if (!/^\s/.test(ln) && !LIST_RE.test(ln) && !/^(?:[-*+]|\d+[.)])$/.test(ln)) open = [];
     if (ln.startsWith('## ')) {
       const head = ln.slice(3).trim();
-      const m = head.match(HEAD_DAYS_RE);
-      items.push({ kind: 'head', text: m
-        ? `## ${m[1].trim()} - ${formatDays(parseFloat(m[2].replace(',', '.')))}`
-        : `## ${head}` });
+      const h = parseHeading(head);
+      /* a malformed suffix stays as typed: Tidy never guesses a figure */
+      items.push({ kind: 'head', text: h.state === 'malformed'
+        ? `## ${head}` : `## ${h.name} - ${daysSuffix(h.state, h.days)}` });
       continue;
     }
     const lm = !LIST_RE.test(ln) && ln.trim().match(LABEL_RE);
@@ -811,7 +1011,7 @@ function lintReport(report) {
     if (done) {
       const work = done[1].split('\n')
         .filter(ln => !isEmptyItem(ln) && !/no activit/i.test(ln));
-      if (p.days === 0 && work.length) {
+      if (p.state === 'confirmed' && p.days === 0 && work.length) {
         out.push(`${p.name}: 0 days, but work is listed under "${tw}"`);
       } else if (p.days > 0 && !work.length) {
         out.push(`${p.name}: ${formatDays(p.days)}, but nothing is listed under "${tw}"`);
@@ -882,34 +1082,26 @@ function aggregateHistory(files, aliases = {}) {
   return { projects: list, grandTotal, reports: files.length, columns };
 }
 
-/* "2026-W43.md" -> ISO year, week and quarter; other names have no period */
-function reportPeriod(file) {
-  const m = file.match(/^(\d{4})-W(\d{1,2})\b/);
-  if (!m) return null;
-  const year = Number(m[1]);
-  const week = Number(m[2]);
-  /* the week's Thursday decides its month, as ISO 8601 does for the year */
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const thu = new Date(jan4);
-  thu.setUTCDate(4 - ((jan4.getUTCDay() || 7) - 1) + (week - 1) * 7 + 3);
-  return { year, week, quarter: Math.floor(thu.getUTCMonth() / 3) + 1 };
+/* the first week's Thursday decides the quarter, as ISO 8601 does for the year */
+function reportQuarter(weeks) {
+  const thursday = new Date(isoMonday(weeks.year, weeks.first).getTime() + 3 * DAY_MS);
+  return Math.floor(thursday.getUTCMonth() / 3) + 1;
 }
 
+/* file: a Report name, as History holds nothing else */
 function inRange(file, range) {
   if (range === 'all') return true;
-  const p = reportPeriod(file);
-  if (!p) return false;
+  const r = reportWeeks(file);
   const [kind, year, quarter] = range.split(':');
-  return p.year === Number(year) && (kind === 'y' || p.quarter === Number(quarter));
+  return r.year === Number(year) && (kind === 'y' || reportQuarter(r) === Number(quarter));
 }
 
 function rangeOptions(files) {
   const years = new Map();
   for (const f of files) {
-    const p = reportPeriod(f.name);
-    if (!p) continue;
-    if (!years.has(p.year)) years.set(p.year, new Set());
-    years.get(p.year).add(p.quarter);
+    const r = reportWeeks(f.name);
+    if (!years.has(r.year)) years.set(r.year, new Set());
+    years.get(r.year).add(reportQuarter(r));
   }
   const opts = [['all', 'All time']];
   for (const year of [...years.keys()].sort((a, b) => b - a)) {
@@ -950,6 +1142,8 @@ function historyCsv(hist) {
 }
 
 const ALIAS_FILE = '.project-aliases.json';
+/* the Evidence the editor and the helper keep beside the Reports */
+const HIDDEN_DIR = '.weekly-report';
 
 async function readAliases() {
   const norm = {};
@@ -959,11 +1153,23 @@ async function readAliases() {
   return norm;
 }
 
-async function writeAlias(from, to) {
+/* sets which Project earlier names stand for, {earlier name: name, or
+   undefined for none}, and returns the same for what they stood for */
+const changeAliases = change => inTurn(async () => {
   const raw = await readJson(ALIAS_FILE, {});
-  raw[from] = to;
+  const before = {};
+  for (const [from, to] of Object.entries(change)) {
+    const same = Object.keys(raw).filter(k => normKey(k) === normKey(from));
+    if (!same.length) before[from] = undefined;
+    for (const k of same) {
+      before[k] = raw[k];
+      delete raw[k];
+    }
+    if (to !== undefined) raw[from] = to;
+  }
   await writeFile(ALIAS_FILE, JSON.stringify(raw, null, 2) + '\n');
-}
+  return before;
+});
 
 /* validated categorical slots (adjacent-pair CVD safe); projects past the
    last slot fold into a neutral "Other" instead of a generated hue */
@@ -1061,7 +1267,7 @@ function renderTimeline(project, hist) {
     sel.appendChild(opt);
   }
   $('mergebtn').onclick = async () => {
-    await writeAlias(project.name, sel.value);
+    await changeAliases({ [project.name]: sel.value });
     await showHistory();
   };
   const tl = $('histtl');
@@ -1241,7 +1447,10 @@ function renderChart(hist) {
   svg.addEventListener('mouseleave', () => { tip.hidden = true; });
   svg.addEventListener('click', e => {
     const hit = e.target.closest('.hit');
-    if (hit) openReport(cols[Number(hit.dataset.i)].file);
+    if (hit) {
+      openReport(cols[Number(hit.dataset.i)].file)
+        .catch(err => setStatus('Open failed: ' + err.message));
+    }
   });
 }
 
@@ -1269,7 +1478,7 @@ function renderHistory() {
 }
 
 async function showHistory() {
-  const names = (await listFiles()).sort();
+  const names = (await listFiles()).filter(f => reportWeeks(f)).sort();
   hv.files = [];
   for (const n of names) hv.files.push({ name: n, text: await readFile(n) });
   hv.aliases = await readAliases();
@@ -1297,9 +1506,13 @@ function isoWeek(d) {
 
 /* --------------------------------------------------------- folder + storage */
 
+/* base: the open Report's text as last loaded or saved, which a disk check
+   compares the file with; disk: null, 'conflict' or 'missing' while writes
+   to the open Report are paused */
 const state = {
-  dir: null, mode: null, current: null, dirty: false, saveTimer: null,
+  dir: null, current: null, files: [], dirty: false, saveTimer: null,
   lastEmail: null, renderedText: null, renderGen: 0,
+  base: null, disk: null, diskText: null,
 };
 
 function idbOpen() {
@@ -1337,6 +1550,10 @@ async function listFiles() {
 async function readFile(name) {
   return (await (await state.dir.getFileHandle(name)).getFile()).text();
 }
+/* the editor holds LF only, so the open Report is compared in LF too */
+async function readReport(name) {
+  return (await readFile(name)).replace(/\r\n?/g, '\n');
+}
 async function writeFile(name, content) {
   const fh = await state.dir.getFileHandle(name, { create: true });
   const w = await fh.createWritable();
@@ -1364,6 +1581,12 @@ async function fileAt(path) {
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   return (await dir.getFileHandle(parts[parts.length - 1])).getFile();
 }
+async function removePath(path) {
+  const parts = path.split('/').filter(Boolean);
+  let dir = state.dir;
+  for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+  await dir.removeEntry(parts[parts.length - 1]);
+}
 async function writePath(path, data) {
   const parts = path.split('/').filter(Boolean);
   let dir = state.dir;
@@ -1385,18 +1608,11 @@ async function saveSettings(raw) {
   await writeFile(SETTINGS_FILE, JSON.stringify(changedSettings(), null, 2) + '\n');
 }
 
-async function browserStorageDir() {
-  const root = await navigator.storage.getDirectory();
-  /* without it the browser may evict the reports under storage pressure;
-     not awaited: Firefox asks the user and the promise waits for the answer */
-  navigator.storage.persist?.().catch(() => {});
-  return root.getDirectoryHandle('weekly-reports', { create: true });
-}
 
 /* .git and other dot entries stay out of exports */
-const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE]);
+const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE, HIDDEN_DIR]);
 const IMPORTABLE =
-  /^(?:[^/]+\.md|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif))$/i;
+  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif)|\.weekly-report\/(?:associations\.json|(?:snapshots|evidence)\/[^/.][^/]*\.json))$/i;
 
 async function collectFiles(dir, prefix = '') {
   const out = [];
@@ -1455,27 +1671,27 @@ const setStatus = t => { $('status').textContent = t; };
 
 async function loadList(preferred) {
   const files = await listFiles();
-  const el = $('file');
-  el.innerHTML = '';
-  for (const f of files) {
-    const o = document.createElement('option');
-    o.value = o.textContent = f;
-    el.appendChild(o);
-  }
+  state.files = files;
+  showMissingCount(files, (await readLeave()).weeks);
   /* typing with no file open would be silently lost */
   $('editor').readOnly = !files.length;
   $('empty').hidden = files.length > 0;
+  const due = suggestedWeek(new Date());
+  $('empty-new').textContent = `Start week ${due.week}: ${
+    shortDates({ year: due.year, first: due.week, last: due.week })}`;
   if (files.length) {
-    state.current = preferred && files.includes(preferred) ? preferred : files[0];
-    el.value = state.current;
+    state.current = preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0];
     await openFile(state.current);
   } else {
     state.current = null;
+    state.base = null;
+    clearDisk();
     state.lastEmail = state.renderedText = null;
     $('editor').value = '';
     renderHighlight();
     $('preview').srcdoc = '';
-    renderOutline();
+    renderBoard();
+    $('empty-new').focus();
     setStatus('');
   }
 }
@@ -1483,19 +1699,27 @@ async function loadList(preferred) {
 async function openReport(name) {
   await flushSave();
   $('histview').classList.remove('open');
-  $('file').value = name;
   await openFile(name);
 }
 
 async function openFile(name) {
-  const text = await readFile(name);
+  const text = await readReport(name);
   state.current = name;
+  state.base = text;
+  clearDisk();
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
   $('dirty').hidden = true;
   setStatus('');
-  renderOutline();
+  /* until its own snapshot is read, the last Report's must not answer */
+  ev.snapshot = null;
+  ev.ready = false;
+  clearSteps();
+  showNewEvidence(false);
+  renderBoard();
+  await loadEvidence(name);
+  checkNewEvidence().catch(() => {});
   await refresh();
 }
 
@@ -1511,10 +1735,13 @@ async function refresh() {
   if (sizeKb > 95) {
     warnings.push('Email exceeds ~100 KB; Gmail may clip the message');
   }
-  const banner = warnings.map(w =>
-    '<div style="background:#fff8e1;border:1px solid #f0dc9a;color:#6b5d1f;' +
-    'border-radius:4px;padding:7px 12px;margin:0 0 8px 0;' +
-    `font:12.5px system-ui;">${esc(w)}</div>`).join('');
+  const note = 'background:#fff8e1;border:1px solid #f0dc9a;color:#6b5d1f;padding:7px 12px;' +
+    'margin:0 0 8px 0;font:12.5px system-ui;';
+  /* a new Draft has many; folded they do not push the Email away */
+  const banner = warnings.length > 2
+    ? `<details style="${note}"><summary>${warnings.length} things to check before you send</summary>` +
+      `${warnings.map(w => `<div style="padding:3px 0 0 14px">${esc(w)}</div>`).join('')}</details>`
+    : warnings.map(w => `<div style="${note}">${esc(w)}</div>`).join('');
   const bg = getComputedStyle(document.documentElement)
     .getPropertyValue('--preview-bg').trim();
   const doc =
@@ -1554,36 +1781,187 @@ function setPreviewZoom(z) {
   $('zoomlvl').textContent = Math.round(z * 100) + '%';
 }
 
+/* false when the disk check stopped the write */
 async function save() {
-  if (!state.current) return;
-  const text = $('editor').value;
-  await writeFile(state.current, text);
+  if (!state.current) return true;
+  const saved = await diskTurn(async () => {
+    if (await compareWithDisk() !== 'same') return false;
+    const text = $('editor').value;
+    await writeFile(state.current, text);
+    state.base = text;
+    markSaved(text, 'Saved');
+    return true;
+  });
+  if (saved) await refresh();
+  return saved;
+}
+
+function markSaved(text, message) {
   /* typing during the write leaves a newer autosave pending */
-  if ($('editor').value === text) {
-    state.dirty = false;
-    $('dirty').hidden = true;
-    setStatus('Saved');
+  if ($('editor').value !== text) return;
+  state.dirty = false;
+  $('dirty').hidden = true;
+  setStatus(message);
+}
+
+/* before anything that changes state.current or state.dir; refuses while
+   unsaved text cannot be written, so switching away never discards it */
+async function flushSave() {
+  clearTimeout(state.saveTimer);
+  if (state.dirty && !await save()) throw new Error('resolve the change on disk first');
+}
+
+/* ------------------------------------------------------- changes on disk */
+
+const DISK_MSG = {
+  conflict: 'Changed on disk: autosave paused. Copy across what you want ' +
+    'to keep, then choose a version.',
+  missing: 'The Report cannot be read on disk: writes are paused and your ' +
+    'text stays here.',
+};
+
+function showDisk(kind, text = null) {
+  state.disk = kind;
+  state.diskText = text;
+  $('diskbar').hidden = false;
+  $('disk-msg').textContent = DISK_MSG[kind];
+  $('disk-use').hidden = $('disk-mine').hidden = kind !== 'conflict';
+  $('disk-retry').hidden = kind !== 'missing';
+  $('diskview').hidden = kind !== 'conflict';
+  if (kind === 'conflict') $('diskview').value = text;
+}
+
+function clearDisk() {
+  state.disk = state.diskText = null;
+  $('diskbar').hidden = $('diskview').hidden = true;
+}
+
+/* replaces the editor text without writing; not an evidence refresh. Undo
+   ends here: going further back would take out what the disk version added */
+function loadText(text, message) {
+  clearTimeout(state.saveTimer);
+  clearSteps();
+  state.base = text;
+  $('editor').value = text;
+  renderHighlight();
+  state.dirty = false;
+  $('dirty').hidden = true;
+  setStatus(message);
+  renderBoard();
+  checkNewEvidence().catch(() => {});
+  return refresh();
+}
+
+/* Text, not timestamps: 'same' lets the caller go on; 'reloaded',
+   'conflict' and 'missing' stop it. The editor is read after the file, so
+   typing during the read counts. */
+async function compareWithDisk() {
+  if (!state.current) return 'same';
+  let text;
+  try {
+    text = await readReport(state.current);
+  } catch {
+    showDisk('missing');
+    setStatus('Cannot read the Report on disk');
+    return 'missing';
   }
+  const mine = $('editor').value;
+  if (text === mine) {
+    state.base = text;
+    markSaved(text, $('status').textContent);
+    clearDisk();
+    return 'same';
+  }
+  if (text === state.base) {
+    /* readable and unchanged again: the paused edits can be saved now */
+    const resume = state.disk && state.dirty;
+    clearDisk();
+    if (resume) scheduleSave();
+    return 'same';
+  }
+  if (mine === state.base) {
+    clearDisk();
+    await loadText(text, 'Updated from disk');
+    return 'reloaded';
+  }
+  if (text !== state.diskText) setStatus('Changed on disk');
+  showDisk('conflict', text);
+  return 'conflict';
+}
+
+/* one check at a time: focus and visibility often arrive together */
+let diskQueue = Promise.resolve();
+/* a comparison that met this editor's own write halfway would take it for
+   someone else's, so comparing and writing take turns */
+function diskTurn(task) {
+  const run = diskQueue.then(task);
+  diskQueue = run.catch(() => {});
+  return run;
+}
+const checkDisk = () => diskTurn(compareWithDisk);
+
+/* the author's choice applies only to the disk version they reviewed */
+async function resolveConflict(useDisk) {
+  let text;
+  try {
+    text = await readReport(state.current);
+  } catch {
+    showDisk('missing');
+    return;
+  }
+  if (text !== state.diskText) {
+    showDisk('conflict', text);
+    setStatus('Changed on disk again: review the new version');
+    return;
+  }
+  if (useDisk) {
+    clearDisk();
+    await loadText(text, 'Using the disk version');
+    return;
+  }
+  const mine = $('editor').value;
+  await writeFile(state.current, mine);
+  state.base = mine;
+  clearDisk();
+  markSaved(mine, 'Saved my text');
   await refresh();
 }
 
-/* before anything that changes state.current or state.dir */
-async function flushSave() {
-  clearTimeout(state.saveTimer);
-  if (state.dirty) await save();
+$('disk-use').addEventListener('click', () => {
+  resolveConflict(true).catch(e => setStatus('Failed: ' + e.message));
+});
+$('disk-mine').addEventListener('click', () => {
+  resolveConflict(false).catch(e => setStatus('Failed: ' + e.message));
+});
+$('disk-retry').addEventListener('click', () => {
+  checkDisk().catch(e => setStatus('Failed: ' + e.message));
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkDisk().catch(() => {});
+});
+window.addEventListener('focus', () => checkDisk().catch(() => {}));
+
+/* export only what the author reviewed: a reload stops it for a look */
+async function diskAllowsExport(verb) {
+  const disk = await checkDisk();
+  if (disk === 'same') return true;
+  setStatus(disk === 'reloaded' ? 'Updated from disk: review and try again'
+    : disk === 'conflict' ? `Not ${verb}: resolve the change on disk first`
+      : `Not ${verb}: the Report cannot be read on disk`);
+  return false;
 }
 
 function scheduleSave() {
   state.dirty = true;
   $('dirty').hidden = false;
   setStatus('…');
-  renderOutline();
+  renderBoard();
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(
     () => save().catch(e => setStatus('Save failed: ' + e.message)), 600);
 }
 
-/* outline + reorder */
+/* Project headings */
 
 function splitSections(text) {
   const lines = text.split('\n');
@@ -1625,95 +2003,35 @@ function moveSection(idx, dir) {
   const pos = lineToChar(assembled, dir < 0 ? lo.start : lo.start + blockHi.length);
   ed.setSelectionRange(pos, pos);
 }
-function adjustDays(idx, delta) {
+/* changes: [[section index, state, days]], written in one undoable edit */
+function writeDays(changes) {
   const ed = $('editor');
   const { lines, sections } = splitSections(ed.value);
-  const s = sections[idx];
-  const m = s.name.match(HEAD_DAYS_RE);
-  const name = m ? m[1].trim() : s.name;
-  const days = Math.max(0, (m ? parseFloat(m[2].replace(',', '.')) : 0) + delta);
-  const start = lineToChar(lines, s.start);
-  replaceRange(ed, start, start + lines[s.start].length,
-    `## ${name} - ${formatDays(days)}`);
+  for (const [idx, st, days] of changes) {
+    const h = parseHeading(sections[idx].name);
+    if (h.state !== 'malformed') {
+      lines[sections[idx].start] = `## ${h.name} - ${daysSuffix(st, days)}`;
+    }
+  }
+  setText(ed, lines.join('\n'));
 }
-function jumpTo(startLine) {
+function jumpTo(startLine, selectLine = false) {
   const ed = $('editor');
   const { lines } = splitSections(ed.value);
   const pos = lineToChar(lines, startLine);
   ed.focus();
-  ed.setSelectionRange(pos, pos);
+  ed.setSelectionRange(pos, selectLine ? pos + lines[startLine].length : pos);
   ed.scrollTop = Math.max(0, (startLine / lines.length) * ed.scrollHeight - 40);
-}
-function renderOutline() {
-  const { sections } = splitSections($('editor').value);
-  const el = $('olist');
-  el.innerHTML = '';
-  let total = 0;
-  let allParsed = true;
-  const button = (text, title, onclick, cls = '') => {
-    const b = document.createElement('button');
-    b.textContent = text;
-    b.title = title;
-    b.className = cls;
-    b.onclick = onclick;
-    return b;
-  };
-  sections.forEach((s, i) => {
-    const row = document.createElement('div');
-    row.className = 'oitem';
-    const m = s.name.match(HEAD_DAYS_RE);
-    const name = document.createElement('span');
-    name.className = 'oname';
-    name.textContent = m ? m[1].trim() : s.name;
-    name.onclick = () => jumpTo(s.start);
-    const days = document.createElement('span');
-    if (m) {
-      const d = parseFloat(m[2].replace(',', '.'));
-      total += d;
-      days.className = 'odays';
-      days.textContent = fmtNum(d) + 'd';
-    } else {
-      allParsed = false;
-      days.className = 'obadge';
-      days.textContent = '!';
-      days.title = 'No day count (" - N days") in this heading';
-    }
-    const up = button('↑', 'Move up (Alt+Up)', () => moveSection(i, -1));
-    up.disabled = i === 0;
-    const dn = button('↓', 'Move down (Alt+Down)', () => moveSection(i, 1));
-    dn.disabled = i === sections.length - 1;
-    row.append(name,
-      button('−', 'Half a day less', () => adjustDays(i, -0.5), 'dbtn'),
-      days,
-      button('+', 'Half a day more', () => adjustDays(i, 0.5), 'dbtn'),
-      up, dn);
-    el.appendChild(row);
-  });
-  const expected = settings.weekDays;
-  const t = $('ototal');
-  t.textContent = sections.length
-    ? `Total: ${formatDays(total)}` +
-      (expected ? ` of ${fmtNum(expected)}` : '') +
-      (allParsed ? '' : ' (incomplete)')
-    : '';
-  t.classList.toggle('warn',
-    Boolean(expected && allParsed && Math.abs(total - expected) > 1e-9));
 }
 
 /* editor edits */
 
-/* execCommand keeps the edit on the native undo stack (and fires input);
-   setRangeText and assigning .value bypass it */
+/* an edit the editor makes itself; the board's history keeps it, as the
+   browser's own does not */
 function replaceRange(ed, start, end, text) {
-  ed.focus();
-  ed.setSelectionRange(start, end);
-  const ok = text
-    ? document.execCommand('insertText', false, text)
-    : start === end || document.execCommand('delete');
-  if (!ok) {
-    ed.setRangeText(text, start, end, 'end');
-    ed.dispatchEvent(new Event('input'));
-  }
+  textWillChange();
+  ed.setRangeText(text, start, end, 'end');
+  ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /* replaces only the changed middle so undo and scroll stay local */
@@ -1868,6 +2186,12 @@ function editorKeydown(e) {
     indentSelection(ed, e.shiftKey ? -1 : 1);
     return;
   }
+  /* Tab indents, so this is the way out for the keyboard */
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    $('bmain').focus();
+    return;
+  }
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && MARKS[key]) {
     e.preventDefault();
@@ -1912,6 +2236,7 @@ const TOOLBAR = {
 /* images */
 
 async function upload(file) {
+  const [{ current }, { at }, target] = [state, bd, textTarget()];
   const images = await state.dir.getDirectoryHandle('images', { create: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif' }[file.type];
@@ -1925,11 +2250,16 @@ async function upload(file) {
   const w = await fh.createWritable();
   await w.write(file);
   await w.close();
+  /* where it was meant for can be gone by now */
+  if (state.current !== current || bd.at !== at || textTarget() !== target) {
+    setStatus(`Image kept as images/${name}, but its place in the text is gone`);
+    return;
+  }
   insertImageRef(name);
 }
 
 function insertImageRef(name) {
-  const ed = $('editor');
+  const ed = textTarget();
   $('imgview').classList.remove('open');
   replaceRange(ed, ed.selectionStart, ed.selectionEnd, `![](images/${name})\n`);
 }
@@ -1989,58 +2319,78 @@ async function openImagePanel() {
 
 /* storage gate */
 
-async function start(dir, mode) {
+async function start(dir) {
   state.dir = dir;
-  state.mode = mode;
   imageCache.clear();
-  localStorage.setItem('storage', mode);
   $('gate').style.display = 'none';
   await loadSettings();
   await loadList();
+  await offerBrowserReports();
+}
+
+const OFFERED_KEY = 'browser-storage-offered';
+
+/* Reports kept in this browser's storage before it was retired: offered once,
+   copied without overwriting anything, and never deleted */
+async function offerBrowserReports() {
+  try {
+    if (localStorage.getItem(OFFERED_KEY)) return;
+  } catch { return; }
+  let old;
+  try {
+    old = await (await navigator.storage.getDirectory()).getDirectoryHandle('weekly-reports');
+  } catch { return; }
+  const entries = (await collectFiles(old)).filter(e => IMPORTABLE.test(e.path));
+  const reports = entries.filter(e => e.path.endsWith('.md')).length;
+  if (!reports) return;
+  try {
+    localStorage.setItem(OFFERED_KEY, '1');
+  } catch { /* without storage the offer may come back, which loses nothing */ }
+  if (!confirm(`This browser's storage still holds ${reports} Report` +
+      `${reports === 1 ? '' : 's'} from before. Copy them into "${state.dir.name}"? ` +
+      'Nothing is overwritten or deleted.')) return;
+  const kept = [];
+  for (const { path, file } of entries) {
+    if (await fileAt(path).then(() => true, () => false)) kept.push(path);
+    else await writePath(path, file);
+  }
+  await loadSettings();
+  await loadList(state.current);
+  const copied = entries.length - kept.length;
+  setStatus(`Copied ${copied} file${copied === 1 ? '' : 's'} from browser storage` +
+    (kept.length ? `; kept the folder's own ${kept.join(', ')}` : ''));
 }
 
 async function pickFolder() {
   const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
   await flushSave();
   await idbSet('dir', dir);
-  await start(dir, 'folder');
-}
-
-async function useBrowserStorage() {
-  await flushSave();
-  await start(await browserStorageDir(), 'browser');
+  await start(dir);
 }
 
 async function init() {
-  const canPick = Boolean(window.showDirectoryPicker);
-  const canStore = Boolean(navigator.storage && navigator.storage.getDirectory);
-  $('open-folder').hidden = !canPick;
-  $('use-browser').hidden = !canStore;
-  $('gate-note').hidden = canPick;
-  if (!canPick && !canStore) {
+  if (!window.showDirectoryPicker) {
+    $('open-folder').hidden = true;
     $('gate-err').textContent =
-      'This browser cannot store files; use a current Chrome, Edge, Firefox or Safari.';
+      'This browser cannot open a folder: use a current Chrome or Edge.';
     return;
   }
-  if (canStore && localStorage.getItem('storage') === 'browser') {
-    await start(await browserStorageDir(), 'browser');
-    return;
-  }
-  if (!canPick) return;
+  $('open-folder').focus();
   const stored = await idbGet('dir').catch(() => null);
   if (!stored) return;
   /* Chrome's "allow on every visit" keeps the grant across sessions */
   if (await stored.queryPermission({ mode: 'readwrite' }) === 'granted') {
-    await start(stored, 'folder');
+    await start(stored);
     return;
   }
   const btn = $('reopen-folder');
   btn.hidden = false;
   btn.textContent = `Reopen "${stored.name}"`;
+  btn.focus();
   btn.onclick = async () => {
     try {
       const perm = await stored.requestPermission({ mode: 'readwrite' });
-      if (perm === 'granted') await start(stored, 'folder');
+      if (perm === 'granted') await start(stored);
       else $('gate-err').textContent = 'Permission denied.';
     } catch (e) { $('gate-err').textContent = e.message; }
   };
@@ -2051,21 +2401,12 @@ $('open-folder').addEventListener('click', () => {
     if (e.name !== 'AbortError') $('gate-err').textContent = e.message;
   });
 });
-$('use-browser').addEventListener('click', () => {
-  useBrowserStorage().catch(e => { $('gate-err').textContent = e.message; });
-});
 
 /* storage dialog */
 
 function openStorage() {
-  const browser = state.mode === 'browser';
-  $('st-where').textContent = browser
-    ? 'Browser storage: the reports live inside this browser only. Export a ' +
-      'zip now and then as a backup, or to move them to another machine.'
-    : `Folder "${state.dir.name}" on your disk.`;
-  $('st-folder').hidden = !window.showDirectoryPicker;
-  $('st-folder').textContent = browser ? 'Open a folder…' : 'Open another folder…';
-  $('st-browser').hidden = browser || !navigator.storage?.getDirectory;
+  $('st-where').textContent = `Folder "${state.dir.name}" on your disk.`;
+  $('st-folder').textContent = 'Open another folder…';
   $('st-msg').textContent = '';
   $('storeview').classList.add('open');
 }
@@ -2083,16 +2424,11 @@ async function runImport(entries) {
   }
 }
 
-$('storage').addEventListener('click', () => { if (state.dir) openStorage(); });
 $('st-close').addEventListener('click', () => $('storeview').classList.remove('open'));
 $('st-folder').addEventListener('click', () => {
   pickFolder().then(() => $('storeview').classList.remove('open'), e => {
     if (e.name !== 'AbortError') $('st-msg').textContent = e.message;
   });
-});
-$('st-browser').addEventListener('click', () => {
-  useBrowserStorage().then(() => $('storeview').classList.remove('open'),
-    e => { $('st-msg').textContent = e.message; });
 });
 $('st-import-dir').addEventListener('click', () => $('importdir').click());
 $('st-import-zip').addEventListener('click', () => $('importzip').click());
@@ -2161,7 +2497,6 @@ function openSettings() {
   $('set-name').focus();
 }
 
-$('settings').addEventListener('click', () => { if (state.dir) openSettings(); });
 $('set-cancel').addEventListener('click', () => $('setview').classList.remove('open'));
 $('set-reset').addEventListener('click', () => fillSettingsForm(DEFAULT_SETTINGS));
 $('set-form').addEventListener('submit', async e => {
@@ -2174,7 +2509,7 @@ $('set-form').addEventListener('submit', async e => {
   try {
     await saveSettings(raw);
     $('setview').classList.remove('open');
-    renderOutline();
+    renderBoard();
     if (state.current) await refresh();
     setStatus('Settings saved');
   } catch (err) {
@@ -2200,26 +2535,23 @@ function applyUiTheme(t) {
   if (t === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
   localStorage.setItem('uitheme', t);
-  $('theme').title = `Theme: ${t} (click to change)`;
   themeChanged();
 }
 
-$('theme').addEventListener('click', () => {
-  const cur = UI_THEMES.indexOf(localStorage.getItem('uitheme') || 'auto');
-  applyUiTheme(UI_THEMES[(cur + 1) % UI_THEMES.length]);
-});
+const uiTheme = () => localStorage.getItem('uitheme') || 'auto';
+const nextUiTheme = () => applyUiTheme(UI_THEMES[(UI_THEMES.indexOf(uiTheme()) + 1) % UI_THEMES.length]);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (!document.documentElement.dataset.theme) themeChanged();
 });
-applyUiTheme(localStorage.getItem('uitheme') || 'auto');
+applyUiTheme(uiTheme());
 
 /* email export */
 
 function emailSubject() {
   const rep = parseReport($('editor').value);
-  const period = state.current ? reportPeriod(state.current) : null;
+  const period = state.current ? reportWeeks(state.current) : null;
   return fillTemplate(settings.subject, {
-    week: rep.meta.week || (period ? period.week : ''),
+    week: rep.meta.week || (period ? periodLabel(period) : ''),
     year: period ? period.year : new Date().getFullYear(),
     name: settings.name,
   }).replace(/[\s,:;·-]+$/, '');  /* an empty {name} leaves a dangling " -" */
@@ -2313,9 +2645,31 @@ function copyRich(html, plain, refocus) {
   return ok;
 }
 
-function copyEmail() {
-  /* execCommand only works synchronously inside the user gesture, so copy
-     the cached render (kept fresh by refresh()) with no awaits before it */
+/* the current text decides, not the last render, so an edit made just
+   before export cannot slip an unreviewed figure through */
+function exportRefused(verb) {
+  const report = parseReport($('editor').value);
+  const problem = reportProblems(state.current, state.files, report)[0];
+  if (problem) {
+    setStatus(`Not ${verb}: ${problem}`);
+    return true;
+  }
+  const pending = pendingDays(report);
+  if (!pending.length) return false;
+  const more = pending.length > 1 ? ` (and ${pending.length - 1} more)` : '';
+  setStatus(`Not ${verb}: ${pendingReason(pending[0])}${more}`);
+  showPending();
+  return true;
+}
+
+async function copyEmail() {
+  if (!state.current || !await diskAllowsExport('copied')) return;
+  /* a Report synced in since the list was read can overlap this one */
+  state.files = await listFiles();
+  if (exportRefused('copied')) return;
+  /* execCommand needs the click's user activation, which outlives a short
+     file read but not a render, so copy the cached render (kept fresh by
+     refresh()) with no other awaits before it */
   const plain = $('editor').value;
   const html = state.lastEmail;
   if (!html) {
@@ -2330,43 +2684,52 @@ function copyEmail() {
       e => setStatus('Render failed: ' + e.message));
     return;
   }
-  if (copyRich(html, plain, $('editor'))) {
-    setStatus('Copied: paste into your mail compose window');
-    flashButton($('copy'), 'Copied ✓');
+  if (copyRich(html, plain, document.activeElement)) {
+    setStatus('Copied: paste into your mail compose window' + evidenceWarning());
+    flashButton($('bmain'), 'Copied ✓');
   } else {
     navigator.clipboard.write([new ClipboardItem({
       'text/html': new Blob([html], { type: 'text/html' }),
       'text/plain': new Blob([plain], { type: 'text/plain' }),
     })]).then(() => {
-      setStatus('Copied (fallback path, styling may degrade)');
-      flashButton($('copy'), 'Copied ✓');
+      setStatus('Copied (fallback path, styling may degrade)' + evidenceWarning());
+      flashButton($('bmain'), 'Copied ✓');
     }, e => setStatus('Copy failed: ' + e.message));
   }
   flushSave().catch(e => setStatus('Save failed: ' + e.message));
 }
 
-$('copy').addEventListener('click', copyEmail);
-$('subject').addEventListener('click', () => {
-  if (!state.current) return;
+const copyNow = () => copyEmail().catch(e => setStatus('Copy failed: ' + e.message));
+
+function copySubject() {
   const subject = emailSubject();
-  navigator.clipboard.writeText(subject).then(() => {
-    setStatus(`Subject copied: ${subject}`);
-    flashButton($('subject'), 'Copied ✓');
-  }, e => setStatus('Copy failed: ' + e.message));
-});
-$('eml').addEventListener('click', async () => {
+  navigator.clipboard.writeText(subject).then(
+    () => setStatus(`Subject copied: ${subject}`), e => setStatus('Copy failed: ' + e.message));
+}
+
+async function downloadEmail() {
   if (!state.current) return;
   try {
+    if (!await diskAllowsExport('downloaded')) return;
+    state.files = await listFiles();
+    if (exportRefused('downloaded')) return;
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
+    /* the text can change while the save and render are awaited, so the
+       render about to go out is checked again */
+    if ($('editor').value !== state.renderedText) {
+      setStatus('Changed while exporting: try again');
+      return;
+    }
+    if (exportRefused('downloaded')) return;
     const eml = buildEml(state.lastEmail, emailSubject());
     download(state.current.replace(/\.md$/, '.eml'),
       new Blob([eml], { type: 'message/rfc822' }));
-    setStatus('Saved .eml: open it to get a ready draft in Outlook');
+    setStatus('Saved .eml: open it to get a ready draft in Outlook' + evidenceWarning());
   } catch (e) {
     setStatus('Export failed: ' + e.message);
   }
-});
+}
 
 /* event wiring */
 
@@ -2376,11 +2739,8 @@ $('editor').addEventListener('scroll', () => {
   $('edhl').scrollTop = $('editor').scrollTop;
 });
 $('editor').addEventListener('keydown', editorKeydown);
-$('file').addEventListener('change', e => {
-  flushSave().then(() => openFile(e.target.value))
-    .catch(err => setStatus('Open failed: ' + err.message));
-});
-$('rename').addEventListener('click', async () => {
+
+async function renameReport() {
   if (!state.current) return;
   let name = prompt('New file name:', state.current);
   if (!name || name === state.current) return;
@@ -2392,16 +2752,32 @@ $('rename').addEventListener('click', async () => {
   try {
     /* a pending autosave would recreate the old file after removeEntry */
     await flushSave();
+    if (await checkDisk() !== 'same') return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
       return;
     }
-    await writeFile(name, $('editor').value);
+    const weeks = reportWeeks(name);
+    const clash = weeks &&
+      coverageClash((await listFiles()).filter(f => f !== state.current), weeks);
+    if (clash) {
+      alert(`Not renamed: ${clash}`);
+      return;
+    }
+    const was = reportWeeks(state.current);
+    if (was && !weeks && !confirm(`${name} is not a Report, so ` +
+        `week${was.last > was.first ? 's' : ''} ${periodLabel(was)} will no longer ` +
+        'be covered. Rename anyway?')) return;
+    let text = $('editor').value;
+    const fixWeek = weeks && weekFieldProblem(name, parseReport(text).meta.week);
+    if (fixWeek) text = withWeekField(text, periodLabel(weeks));
+    await writeFile(name, text);
     await state.dir.removeEntry(state.current);
+    await moveSnapshot(state.current, name);
     await loadList(name);
-    setStatus('Renamed');
+    setStatus(fixWeek ? `Renamed; week: set to ${periodLabel(weeks)}` : 'Renamed');
   } catch (e) { setStatus('Rename failed: ' + e.message); }
-});
+}
 
 $('toolbar').addEventListener('mousedown', e => {
   /* buttons must not take focus, or the editor loses its selection */
@@ -2411,21 +2787,15 @@ $('toolbar').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]');
   if (b && state.current) TOOLBAR[b.dataset.act]($('editor'));
 });
-$('empty-new').addEventListener('click', () => $('new').click());
+$('empty-new').addEventListener('click', () => {
+  const { year, week } = suggestedWeek(new Date());
+  createReport({ year, first: week, last: week }).catch(e => setStatus('New week failed: ' + e.message));
+});
+$('empty-other').addEventListener('click', () => openNewWeek());
 $('empty-settings').addEventListener('click', openSettings);
 
-/* pane layout: drag #split to resize, double-click to hide the preview */
-function applyLayout() {
-  const px = localStorage.getItem('splitpx');
-  const hidden = localStorage.getItem('previewhidden') === '1';
-  $('pwrap').style.display = hidden ? 'none' : '';
-  $('ewrap').style.flex = !hidden && px ? `0 0 ${px}px` : '1 1 0';
-}
-$('split').addEventListener('dblclick', () => {
-  localStorage.setItem('previewhidden',
-    localStorage.getItem('previewhidden') === '1' ? '' : '1');
-  applyLayout();
-});
+/* the divider: drag #split to resize, double-click to reset */
+$('split').addEventListener('dblclick', () => setSide(null));
 $('split').addEventListener('pointerdown', e => {
   /* pointer capture: move/up/cancel reach the splitter even when the
      pointer is released over the iframe or outside the window, so the
@@ -2435,10 +2805,8 @@ $('split').addEventListener('pointerdown', e => {
   split.setPointerCapture(e.pointerId);
   pv.style.pointerEvents = 'none';
   const move = ev => {
-    const left = $('ewrap').getBoundingClientRect().left;
-    localStorage.setItem('splitpx', String(Math.max(320, ev.clientX - left)));
-    localStorage.setItem('previewhidden', '');
-    applyLayout();
+    const box = split.parentElement.getBoundingClientRect();
+    setSide(100 * (box.right - ev.clientX) / box.width);
   };
   const finish = () => {
     pv.style.pointerEvents = '';
@@ -2447,7 +2815,6 @@ $('split').addEventListener('pointerdown', e => {
     pv.style.display = 'none';
     void pv.offsetHeight;
     pv.style.display = '';
-    applyLayout();
     split.removeEventListener('pointermove', move);
     split.removeEventListener('pointerup', finish);
     split.removeEventListener('pointercancel', finish);
@@ -2456,19 +2823,20 @@ $('split').addEventListener('pointerdown', e => {
   split.addEventListener('pointerup', finish);
   split.addEventListener('pointercancel', finish);
 });
+$('split').addEventListener('keydown', e => {
+  if (!/^Arrow(Left|Right)$/.test(e.key)) return;
+  e.preventDefault();
+  setSide(sideWidth() + (e.key === 'ArrowLeft' ? 3 : -3));
+});
 window.addEventListener('blur', () => {
   $('preview').style.pointerEvents = '';
 });
-applyLayout();
 
 $('zoomin').addEventListener('click', () => setPreviewZoom(previewZoom() + 0.1));
 $('zoomout').addEventListener('click', () => setPreviewZoom(previewZoom() - 0.1));
 $('zoomlvl').addEventListener('click', () => setPreviewZoom(1));
 setPreviewZoom(previewZoom());
 
-$('help').addEventListener('click', () => {
-  $('helpview').classList.toggle('open');
-});
 $('image').addEventListener('click', () => {
   if (!state.current) return;
   openImagePanel().catch(e => setStatus('Images failed: ' + e.message));
@@ -2484,7 +2852,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty) {
+  if (state.dirty || evidencePending) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -2499,10 +2867,7 @@ function blockFileDrops(win) {
 }
 blockFileDrops(window);
 
-$('history').addEventListener('click', () => {
-  if (!state.dir) return;
-  flushSave().then(showHistory).catch(e => setStatus('History failed: ' + e.message));
-});
+const openHistory = () => flushSave().then(showHistory).catch(e => setStatus('History failed: ' + e.message));
 $('hv-close').addEventListener('click', () => {
   $('histview').classList.remove('open');
 });
@@ -2538,7 +2903,8 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => renderChart(hv.hist), 120);
 });
 
-const OVERLAYS = ['histview', 'helpview', 'imgview', 'setview', 'storeview'];
+const OVERLAYS = ['histview', 'helpview', 'imgview', 'setview', 'storeview', 'weekview',
+  'promptview'];
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     for (const id of OVERLAYS) $(id).classList.remove('open');
@@ -2556,7 +2922,7 @@ document.addEventListener('keydown', e => {
   }
   if (mod && e.shiftKey && key === 'c' && state.current) {
     e.preventDefault();
-    copyEmail();
+    copyEmail().catch(err => setStatus('Copy failed: ' + err.message));
   }
   if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     const ed = $('editor');
@@ -2570,30 +2936,249 @@ document.addEventListener('keydown', e => {
     }
   }
 });
-$('new').addEventListener('click', async () => {
-  if (!state.dir) return;
+/* new week dialog */
+
+const DAY_MS = 86400000;
+
+function weeksInYear(year) {
+  return isoWeek(new Date(year, 11, 28)).week;
+}
+
+/* Monday of an ISO week, as a UTC date */
+function isoMonday(year, week) {
+  const jan4 = Date.UTC(year, 0, 4);
+  return new Date(jan4 + ((week - 1) * 7 - ((new Date(jan4).getUTCDay() || 7) - 1)) * DAY_MS);
+}
+
+/* "Mon 5 Oct 2026 to Sun 18 Oct 2026": calendars find a period by date, not ISO week */
+function periodDates({ year, first, last }) {
+  const fmt = d => `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ` +
+    `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const sunday = new Date(isoMonday(year, last).getTime() + 6 * DAY_MS);
+  return `${fmt(isoMonday(year, first))} to ${fmt(sunday)}`;
+}
+
+/* Monday to Wednesday the report is usually for the week just ended;
+   from Thursday on, for the week in progress */
+function suggestedWeek(today) {
+  const dow = today.getDay();
+  const ref = dow >= 1 && dow <= 3
+    ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7) : today;
+  return isoWeek(ref);
+}
+
+const LEAVE_FILE = 'leave.txt';
+const leaveKey = (year, week) => `${year}-W${String(week).padStart(2, '0')}`;
+
+/* blank and # lines are skipped; any other line that is not a real ISO week
+   is reported, never guessed at */
+async function readLeave() {
+  const text = await readFile(LEAVE_FILE).catch(() => '');
+  const weeks = new Set();
+  const bad = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^(\d{4})-W(\d{2})$/);
+    const real = m && Number(m[2]) >= 1 && Number(m[2]) <= weeksInYear(Number(m[1]));
+    if (real) weeks.add(line);
+    else bad.push(line);
+  }
+  return { text, weeks, bad };
+}
+
+/* of the 8 ISO weeks before the suggested one, those neither covered nor on
+   leave, oldest first; older gaps are history, not a Report still owed */
+function missingWeeks(files, suggested, leave) {
+  const thursday = isoMonday(suggested.year, suggested.week).getTime() + 3 * DAY_MS;
+  const missing = [];
+  for (let back = 8; back >= 1; back--) {
+    /* read in local time, a Thursday stays in its ISO week at any UTC offset */
+    const w = isoWeek(new Date(thursday - back * 7 * DAY_MS));
+    if (!coveredBy(files, w.year, w.week) && !leave.has(leaveKey(w.year, w.week))) {
+      missing.push(w);
+    }
+  }
+  return missing;
+}
+
+function showMissingCount(files, leave) {
+  const n = missingWeeks(files, suggestedWeek(new Date()), leave).length;
+  $('bmissing').textContent = `${n} missing`;
+  /* who has no Report yet owes none */
+  $('bmissing').hidden = !n || !files.some(reportWeeks);
+}
+
+const wk = { files: [], suggested: null, missing: [], leave: null };
+
+function selectedPeriod() {
+  const year = Number($('wk-year').value);
+  const first = Number($('wk-first').value);
+  return { year, first, last: first };
+}
+
+function periodProblem(p) {
+  if (![p.year, p.first].every(Number.isInteger)) return 'Enter a year and a week';
+  const max = weeksInYear(p.year);
+  if (p.first < 1 || p.first > max) return `${p.year} has weeks 1 to ${max}`;
+  return null;
+}
+
+function renderMissing() {
+  const box = $('wk-missing');
+  box.innerHTML = '';
+  for (const line of wk.leave.bad) {
+    const bad = document.createElement('p');
+    bad.textContent = `${LEAVE_FILE}: "${line}" is not an ISO week like 2026-W41, ` +
+      'so it is ignored';
+    box.append(bad);
+  }
+  if (!wk.missing.length) return;
+  const head = document.createElement('p');
+  head.textContent = `No Report yet for ${wk.missing.length === 1 ? 'this week' : 'these weeks'}:`;
+  box.append(head);
+  for (const w of wk.missing) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'wkmiss';
+    row.dataset.week = `${w.year}-${w.week}`;
+    row.textContent = `Week ${w.week} · ${periodDates({ year: w.year, first: w.week, last: w.week })}`;
+    row.onclick = () => {
+      $('wk-year').value = w.year;
+      $('wk-first').value = w.week;
+      renderWeekDialog();
+    };
+    box.append(row);
+  }
+}
+
+function renderWeekDialog() {
+  const p = selectedPeriod();
+  const problem = periodProblem(p);
+  const cover = $('wk-cover');
+  cover.innerHTML = '';
+  $('wk-msg').textContent = problem || '';
+  $('wk-dates').textContent = '';
+  for (const row of $('wk-missing').querySelectorAll('button')) {
+    row.classList.toggle('primary', row.dataset.week === `${p.year}-${p.first}`);
+  }
+  $('wk-leave').hidden = true;
+  if (problem) {
+    $('wk-create').disabled = true;
+    return;
+  }
+  $('wk-dates').textContent = periodDates(p);
+
+  const covering = coveringAll(wk.files, p.year, p.first);
+  $('wk-create').disabled = covering.length > 0;
+  const onLeave = wk.leave.weeks.has(leaveKey(p.year, p.first));
+  $('wk-leave').hidden = covering.length > 0;
+  $('wk-leave').textContent = onLeave ? 'Unmark' : 'Leave';
+  if (onLeave && !covering.length) {
+    const note = document.createElement('p');
+    note.textContent = `Week ${p.first} is a Leave week: no Report is due`;
+    cover.append(note);
+  }
+  for (const f of wk.files) {
+    const r = reportWeeks(copiedReport(f) || '');
+    if (!r || r.year !== p.year || r.last < p.first || p.last < r.first) continue;
+    const line = document.createElement('p');
+    line.textContent = `${f}: ${notReportReason(f)}`;
+    cover.append(line);
+  }
+  if (!covering.length) return;
+
+  const note = document.createElement('p');
+  note.textContent = 'Already covered, so nothing will be created. Open the ' +
+    'Report or choose a week that is not covered.';
+  cover.append(note);
+  const s = wk.suggested;
+  for (const f of covering) {
+    const line = document.createElement('div');
+    line.className = 'wkopen';
+    const code = document.createElement('code');
+    code.textContent = f;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = 'Open existing';
+    const r = reportWeeks(f);
+    if (r.year === s.year && r.first <= s.week && s.week <= r.last) open.className = 'primary';
+    open.onclick = () => {
+      $('weekview').classList.remove('open');
+      openReport(f).catch(e => setStatus('Open failed: ' + e.message));
+    };
+    line.append(code, open);
+    cover.append(line);
+  }
+  if (covering.length > 1) {
+    const overlap = document.createElement('p');
+    overlap.textContent = `Week ${p.first} is covered by ${covering.join(' and ')}: ` +
+      'remove or rename one';
+    cover.append(overlap);
+  }
+}
+
+async function openWeekDialog() {
+  await flushSave();
+  wk.files = await listFiles();
+  wk.suggested = suggestedWeek(new Date());
+  wk.leave = await readLeave();
+  wk.missing = missingWeeks(wk.files, wk.suggested, wk.leave.weeks);
+  showMissingCount(wk.files, wk.leave.weeks);
+  const start = wk.missing[0] || wk.suggested;
+  $('wk-year').value = start.year;
+  $('wk-first').value = start.week;
+  renderMissing();
+  renderWeekDialog();
+  $('weekview').classList.add('open');
+  $('wk-first').focus();
+}
+
+const openNewWeek = () => openWeekDialog().catch(e => setStatus('New week failed: ' + e.message));
+for (const id of ['wk-year', 'wk-first']) {
+  $(id).addEventListener('input', renderWeekDialog);
+}
+$('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
+/* marks a week as a Leave week, or takes the mark back */
+async function toggleLeave(key) {
+  const { text, weeks } = await readLeave();
+  await writeFile(LEAVE_FILE, weeks.has(key)
+    ? text.split('\n').filter(line => line.trim() !== key).join('\n')
+    : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}\n`);
+  return readLeave();
+}
+
+$('wk-leave').addEventListener('click', async () => {
+  const p = selectedPeriod();
+  const key = leaveKey(p.year, p.first);
   try {
-    await flushSave();
-    const { year, week } = isoWeek(new Date());
-    const name = `${year}-W${String(week).padStart(2, '0')}.md`;
-    if (await fileExists(name)) {
-      alert(`${name} already exists`);
-      return;
-    }
-    const files = await listFiles();
-    const previous = files.length ? await readFile(files[0]) : null;
-    await writeFile(name, scaffold(previous, week));
-    await loadList(name);
-    /* the first placeholder is selected, so typing replaces it */
-    const ed = $('editor');
-    const at = ed.value.indexOf(NO_ACTIVITY);
-    if (at >= 0) {
-      ed.focus();
-      ed.setSelectionRange(at + 2, at + NO_ACTIVITY.length);
-    }
-  } catch (e) { alert(e.message); }
+    wk.leave = await toggleLeave(key);
+  } catch (e) {
+    $('wk-msg').textContent = `Leave failed: ${e.message}`;
+    return;
+  }
+  wk.missing = missingWeeks(wk.files, wk.suggested, wk.leave.weeks);
+  showMissingCount(wk.files, wk.leave.weeks);
+  renderMissing();
+  renderWeekDialog();
 });
-$('editor').addEventListener('paste', e => {
+$('wk-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  renderWeekDialog();
+  if ($('wk-create').disabled) return;
+  const { year, first, last } = selectedPeriod();
+  $('weekview').classList.remove('open');
+  try {
+    await createReport({ year, first, last });
+  } catch (err) {
+    setStatus('New week failed: ' + err.message);
+  }
+});
+/* where typed text and images go: the Markdown editor, or on the board the
+   field the author last wrote in */
+const textTarget = () => (bd.markdown ? null : boardField()) ?? $('editor');
+
+function pasteImage(e) {
   for (const item of e.clipboardData.items) {
     if (item.type.startsWith('image/')) {
       e.preventDefault();
@@ -2601,17 +3186,19 @@ $('editor').addEventListener('paste', e => {
       return;
     }
   }
-});
-$('editor').addEventListener('drop', e => {
+}
+function dropImage(e) {
   const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
   if (f) {
     e.preventDefault();
     upload(f).catch(err => setStatus('Upload failed: ' + err.message));
   }
-});
+}
+$('editor').addEventListener('paste', pasteImage);
+$('editor').addEventListener('drop', dropImage);
 
 function applySpell(on) {
-  $('editor').spellcheck = on;
+  $('editor').spellcheck = $('bfields').spellcheck = on;
   $('spell').textContent = on ? 'Spell ✓' : 'Spell ✗';
   localStorage.setItem('spellcheck', on ? 'on' : 'off');
 }
@@ -2633,11 +3220,454 @@ $('edfont').addEventListener('click', () => {
 });
 applyEditorFont(localStorage.getItem('edfont') === 'sans');
 
+/* ----------------------------------------------------------------- evidence */
+
+const CAPTURE_FILE = 'capture.txt';
+const ASSOCIATIONS_FILE = `${HIDDEN_DIR}/associations.json`;
+const snapshotPath = name => `${HIDDEN_DIR}/snapshots/${name.replace(/\.md$/, '')}.json`;
+const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
+
+/* snapshot: the open Report's Evidence snapshot, or null before its first
+   Refresh; associations: the repo and hint associations the author asked
+   to remember, for every Report; saved: the snapshot's text on disk as last
+   read or written here; ready: all of this was read for the open Report */
+const ev = {
+  snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, saved: null, ready: false,
+  unreadable: false,
+};
+
+/* a Report whose Evidence was never read */
+const NO_SNAPSHOT = () => ({
+  format: EVIDENCE_FORMAT, refreshed: null, records: [], origins: {}, machines: {}, bad: [],
+  added: [], decisions: NO_DECISIONS(), proposals: {},
+});
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function timeLabel(iso) {
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2, '0');
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function periodDays(file) {
+  const r = reportWeeks(file);
+  if (!r) return [];
+  const monday = isoMonday(r.year, r.first).getTime();
+  return Array.from({ length: (r.last - r.first + 1) * 7 },
+    (_, i) => new Date(monday + i * DAY_MS).toISOString().slice(0, 10));
+}
+
+async function readJsonAt(path, fallback) {
+  try {
+    return JSON.parse(await (await fileAt(path)).text());
+  } catch {
+    return fallback;
+  }
+}
+
+async function readEvidenceSources() {
+  let capture = null;
+  try {
+    const f = await fileAt(CAPTURE_FILE);
+    capture = { text: await f.text(), modified: new Date(f.lastModified).toISOString() };
+  } catch { /* no Capture entries yet */ }
+  const summaries = [];
+  let dir = null;
+  try {
+    dir = await (await state.dir.getDirectoryHandle(HIDDEN_DIR)).getDirectoryHandle('evidence');
+  } catch { /* no helper has run */ }
+  for await (const entry of dir ? dir.values() : []) {
+    /* the helper writes through a temporary file whose name starts with a dot */
+    if (entry.kind !== 'file' || entry.name.startsWith('.') || !entry.name.endsWith('.json')) {
+      continue;
+    }
+    try {
+      const summary = JSON.parse(await (await entry.getFile()).text());
+      if (summary.format === EVIDENCE_FORMAT) {
+        summaries.push({ machine: entry.name.slice(0, -5), summary });
+      }
+    } catch { /* half synced: the machine's earlier records are kept */ }
+  }
+  return { capture, summaries };
+}
+
+const readSnapshot = name => fileAt(snapshotPath(name)).then(f => f.text(), () => null);
+
+function parseSnapshot(text) {
+  try {
+    const snap = JSON.parse(text);
+    if (snap?.format !== EVIDENCE_FORMAT) return null;
+    /* an earlier release knew fewer decisions */
+    return { ...snap, decisions: { ...NO_DECISIONS(), ...snap.decisions } };
+  } catch {
+    return null; /* half synced: the next look at the folder reads it again */
+  }
+}
+
+/* adds lines to the Capture file and returns the entries they are; the
+   capture command may be adding its own, so only the end is written */
+const appendCapture = lines => inTurn(async () => {
+  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: true });
+  const file = await handle.getFile();
+  const last = file.size ? await file.slice(-1).text() : '\n';
+  const w = await handle.createWritable({ keepExistingData: true });
+  await w.write({ type: 'write', position: file.size, data: `${last === '\n' ? '' : '\n'}${lines.join('\n')}\n` });
+  await w.close();
+  return parseCapture(await (await handle.getFile()).text()).entries.slice(-lines.length);
+});
+
+/* takes lines out again; if one is gone, the file stays as it is */
+const removeCapture = lines => inTurn(async () => {
+  const kept = (await (await fileAt(CAPTURE_FILE)).text()).split('\n');
+  for (const line of lines) {
+    const at = kept.findLastIndex(l => l.trim().split(/\s+/).join(' ') === line);
+    if (at < 0) throw new Error(`"${line}" is no longer in ${CAPTURE_FILE}`);
+    kept.splice(at, 1);
+  }
+  await writePath(CAPTURE_FILE, kept.join('\n'));
+});
+
+async function loadEvidence(name) {
+  /* what was decided in the last Report can still be on its way to the folder */
+  while (evidencePending) await evidenceWrites;
+  const saved = reportWeeks(name) ? await readSnapshot(name) : null;
+  const associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  const aliases = await readAliases();
+  /* a slow read must not put one Report's snapshot under the next */
+  if (state.current !== name) return;
+  clearSteps();
+  const snapshot = parseSnapshot(saved);
+  Object.assign(ev, {
+    snapshot, saved, associations, aliases, ready: true,
+    unreadable: saved !== null && saved.trim() !== 'null' && !snapshot,
+  });
+  renderBoard();
+}
+
+const showNewEvidence = on => { $('evnew').hidden = !on; };
+
+/* takes over decisions another machine synced, and says when a Refresh
+   would add records; the helper rewrites its summary every hour, so a newer
+   file alone says nothing. Reads nothing in: only Refresh does. */
+async function checkNewEvidence() {
+  const name = state.current;
+  if (!name || !reportWeeks(name)) return;
+  await evidenceWrites;
+  const { saved } = ev;
+  const onDisk = await readSnapshot(name);
+  if (state.current !== name || ev.saved !== saved) return;
+  if (onDisk !== null && onDisk !== saved) await loadEvidence(name);
+  const snap = ev.snapshot;
+  if (!snap) return;
+  const sources = await readEvidenceSources();
+  if (ev.snapshot !== snap) return;
+  const next = readEvidence({ ...sources, dates: periodDays(name), previous: snap });
+  showNewEvidence(next.added.length > 0);
+}
+
+/* a Report's decisions follow it; an orphan snapshot left at the new name
+   by a deleted Report must not */
+async function moveSnapshot(from, to) {
+  await evidenceWrites;
+  const text = await readSnapshot(from);
+  if (text === null) {
+    await removePath(snapshotPath(to)).catch(() => {});
+    return;
+  }
+  await writePath(snapshotPath(to), text);
+  await removePath(snapshotPath(from));
+}
+
+/* decisions come faster than writes finish; two writes of one file in
+   flight could land oldest last, so they run one at a time in call order */
+let evidenceWrites = Promise.resolve();
+let evidencePending = 0;
+function inTurn(task) {
+  evidencePending++;
+  const run = evidenceWrites.then(task).finally(() => { evidencePending--; });
+  evidenceWrites = run.catch(() => {});
+  return run;
+}
+const queueWrite = (path, text) => inTurn(() => writePath(path, text));
+
+/* the Report first, so its headings on disk show the snapshot's proposals
+   and reopening knows which figures are still untouched; a Report that
+   cannot be saved never costs the author's decisions */
+async function saveEvidence(name, snap) {
+  try {
+    await flushSave();
+  } finally {
+    const text = JSON.stringify(snap, null, 1) + '\n';
+    if (ev.snapshot === snap) ev.saved = text;
+    await queueWrite(snapshotPath(name), text);
+  }
+}
+
+/* decisions about records and dates that are gone would only collect */
+function prunedDecisions(decisions, records, dates) {
+  const ids = new Set(records.map(r => r.id));
+  const keep = (obj, wanted) => Object.fromEntries(Object.entries(obj)
+    .filter(([key]) => wanted.has(key)));
+  return {
+    assign: keep(decisions.assign, ids),
+    ignore: decisions.ignore.filter(id => ids.has(id)),
+    same: decisions.same.filter(pair => pair.every(id => ids.has(id))),
+    links: keep(decisions.links, ids),
+    hours: keep(decisions.hours, new Set(dates)),
+    time: keep(decisions.time, new Set(dates)),
+    leave: keep(decisions.leave, new Set(dates)),
+    settled: decisions.settled,
+  };
+}
+
+async function refreshEvidence({ quiet = false } = {}) {
+  const name = state.current;
+  if (!name || !reportWeeks(name)) return;
+  /* the rest of a half synced file can be there by now; if not, the author
+     asked to start anew */
+  if (ev.unreadable) await loadEvidence(name);
+  const sources = await readEvidenceSources();
+  const dates = periodDays(name);
+  const read = readEvidence({ ...sources, dates, previous: ev.snapshot });
+  if (state.current !== name) return;
+  clearSteps();
+  ev.snapshot = {
+    format: EVIDENCE_FORMAT, refreshed: new Date().toISOString(), ...read,
+    decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records, dates),
+    proposals: ev.snapshot?.proposals ?? {},
+  };
+  ev.unreadable = false;
+  proposeDays();
+  showNewEvidence(false);
+  await saveEvidence(name, ev.snapshot);
+  if (!quiet) setStatus(`Evidence refreshed: ${plural(read.records.length, 'record')}`);
+}
+
+const sameDays = (a, b) => a !== null && b !== null && Math.abs(a - b) < 1e-9;
+
+/* the snapshot's proposal while the heading still shows it; otherwise the
+   heading was edited, or nothing proposed it, and its warning status is
+   unknown */
+function shownProposal(h) {
+  const p = ev.snapshot?.proposals?.[h.name];
+  if (!p || p.state !== h.state) return null;
+  return h.state === 'unknown' || sameDays(h.days, p.days) ? p : null;
+}
+
+/* the estimate from the snapshot's records and decisions and the
+   headings as they stand: {heads, per (dailyShares), proposals} */
+function currentEstimate() {
+  const snap = ev.snapshot ?? NO_SNAPSHOT();
+  const heads = splitSections($('editor').value).sections.map(s => parseHeading(s.name));
+  const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
+  const placed = placedEvidence();
+  const { same: sameWork, hours, time, leave } = snap.decisions;
+  return {
+    heads,
+    per: dailyShares({ placed, projects, sameWork, hours, time, leave, leaveTo: catchAll() }),
+    proposals: estimateOf({
+      heads, placed, confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
+    }),
+  };
+}
+
+function estimateOf({ heads, placed, confirmed }) {
+  const snap = ev.snapshot ?? NO_SNAPSHOT();
+  const { same: sameWork, hours, time, leave } = snap.decisions;
+  return estimateDays({
+    placed, confirmed, sameWork, hours, time, leave, leaveTo: catchAll(),
+    projects: heads.filter(h => h.state !== 'malformed').map(h => h.name),
+    helper: Object.keys(snap.machines || {}).length > 0,
+  });
+}
+
+/* rewrites only untouched figures: unfilled ones and those still showing
+   the snapshot's proposal; Confirmed Days and the author's edits stay */
+function proposeDays() {
+  const snap = ev.snapshot;
+  const { heads, proposals } = currentEstimate();
+  const untouched = heads.map(h => h.state === 'unfilled' || Boolean(shownProposal(h)));
+  snap.proposals = proposals;
+  const changes = [];
+  heads.forEach((h, i) => {
+    const next = snap.proposals[h.name];
+    if (!next || !untouched[i] || shownProposal(h)) return;
+    changes.push([i, next.state, next.days]);
+  });
+  if (changes.length) keepingCaret(() => writeDays(changes));
+  renderBoard();
+}
+
+/* proposals only rewrite headings, so the caret keeps its line and column
+   instead of following the edit while the author types */
+function keepingCaret(edit) {
+  const ed = $('editor');
+  const at = pos => {
+    const before = ed.value.slice(0, pos).split('\n');
+    return [before.length - 1, before.at(-1).length];
+  };
+  const marks = [at(ed.selectionStart), at(ed.selectionEnd)];
+  edit();
+  const lines = ed.value.split('\n');
+  const [start, end] = marks.map(([line, col]) =>
+    lineToChar(lines, line) + Math.min(col, lines[line]?.length ?? 0));
+  ed.setSelectionRange(start, end);
+}
+
+/* an undefined value forgets its key */
+function mergeAssociations(base, change) {
+  const next = { repos: {}, hints: {}, ...base };
+  for (const [field, value] of Object.entries(change)) {
+    next[field] = Object.fromEntries(Object.entries({ ...next[field], ...value })
+      .filter(([, v]) => v !== undefined));
+  }
+  return next;
+}
+
+/* each field merges into what is on disk: another Report or machine may have
+   remembered something since this one opened */
+const saveAssociations = change => inTurn(async () => {
+  const next = mergeAssociations(await readJsonAt(ASSOCIATIONS_FILE, {}), change);
+  await writePath(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
+  return next;
+});
+
+function placedEvidence() {
+  const snap = ev.snapshot;
+  if (!snap || !state.current) return [];
+  const projects = parseReport($('editor').value).projects.map(p => p.name);
+  return placeRecords(snap.records, projects, snap.decisions, ev.associations,
+    n => resolveAlias(n, ev.aliases))
+    .sort((a, b) => a.record.date.localeCompare(b.record.date) ||
+      KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind]);
+}
+
+/* the export status's tail: records without a Project warn, never block */
+function evidenceWarning() {
+  const n = placedEvidence().filter(p => !p.project && !p.ignored).length;
+  return n ? ` · ${plural(n, 'record')} without a Project` : '';
+}
+
+/* the records a missing or unreadable source gave before, and when */
+function staleNotes(origins) {
+  const notes = [];
+  const machines = new Map();
+  for (const [origin, info] of Object.entries(origins)) {
+    if (!info.available) continue;
+    const when = `as of ${timeLabel(info.available)}`;
+    if (origin === 'capture') {
+      if (info.missing) notes.push(`capture.txt is missing: its entries are ${when}`);
+      continue;
+    }
+    const [machine, , source] = origin.split(':');
+    if (info.unreadable) {
+      notes.push(info.records
+        ? `${machine} could not read all of ${source}: some of its records may be ${when}`
+        : `${machine} could not read ${source}: its records are ${when}`);
+    } else if (info.missing && !machines.has(machine)) {
+      machines.set(machine, when);
+    }
+  }
+  for (const [machine, when] of machines) {
+    notes.push(`${machine} has no summary: its records are ${when}`);
+  }
+  return notes;
+}
+
+/* two hourly runs missed: the helper is apparently not running */
+const STALLED_MS = 2 * 3600000;
+
+/* what each source gave at the last Refresh, told apart: a source that
+   could not be read is never shown as one without records */
+function freshnessLines(snap, dates) {
+  const lines = [];
+  const add = (text, cls) => lines.push({ text, cls });
+  const count = (n, what) => (n ? plural(n, what) : `no ${what}s in this period`);
+  const capture = snap.origins.capture;
+  if (!capture) add('capture.txt · not found');
+  else if (!capture.missing) {
+    add(`capture.txt · changed ${timeLabel(capture.available)} · ` +
+      (capture.records ? `${plural(capture.records, 'entry')} in this period`
+        .replace('entrys', 'entries') : 'no entries in this period'));
+  }
+  const machines = Object.entries(snap.machines || {}).sort(([a], [b]) => a.localeCompare(b));
+  if (!machines.length) {
+    add('No commits or sessions: no machine has written a summary into this folder. ' +
+      'Settings has the helper that does');
+  }
+  for (const [machine, info] of machines) {
+    const age = Date.parse(snap.refreshed) - Date.parse(info.written);
+    const stalled = age > STALLED_MS
+      ? ` · apparently not running: its summary is ${plural(Math.floor(age / 3600000), 'hour')} old`
+      : '';
+    add(`${machine} · written ${timeLabel(info.written)}${stalled}`, stalled ? 'warn' : '');
+    const sources = Object.entries(snap.origins)
+      .filter(([origin]) => originMachine(origin) === machine)
+      .map(([origin, o]) => {
+        const name = origin.split(':')[2];
+        if (!o.unreadable) return `${name}: ${count(o.records, 'record')}`;
+        return `${name}: ${o.records ? `${plural(o.records, 'record')}, but part ` : ''}` +
+          `could not be read (${o.unreadable})`;
+      });
+    if (sources.length) add(sources.join(' · '), 'evsources');
+    if (info.window?.first > dates[0]) {
+      add(`${machine} covers only from ${workDay(info.window.first).label}: the dates before ` +
+        'have no helper evidence, so complete them by hand', 'warn');
+    }
+  }
+  return lines;
+}
+
+/* the record the author marked as the same work, if any */
+function sameWorkAs(r) {
+  const pair = ev.snapshot.decisions.same.find(ids => ids.includes(r.id));
+  return pair && ev.snapshot.records.find(o => o.id !== r.id && pair.includes(o.id));
+}
+
+async function openPrompt() {
+  if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
+  if (!reportWeeks(state.current ?? '')) throw new Error('open a Report first');
+  /* the agent works on the file, so it must hold the Projects named here */
+  await flushSave();
+  const name = state.current;
+  const period = reportWeeks(name);
+  const weeks = period.last > period.first ? 'weeks' : 'week';
+  const snap = ev.snapshot;
+  $('prompt-text').value = agentPrompt({
+    file: name,
+    period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
+    projects: parseReport($('editor').value).projects.map(p => p.name),
+    labels: ROLES.map(role => settings.labels[role]),
+    evidence: snap?.refreshed && {
+      asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
+      links: snap.decisions.links, sameAs: sameWorkAs,
+    },
+  });
+  $('promptview').classList.add('open');
+  $('prompt-copy').focus();
+}
+
+$('prompt-close').addEventListener('click', () => $('promptview').classList.remove('open'));
+$('prompt-copy').addEventListener('click', () => {
+  navigator.clipboard.writeText($('prompt-text').value).then(() => {
+    setStatus('Agent prompt copied: paste it into your agent');
+    flashButton($('prompt-copy'), 'Copied ✓');
+  }, e => setStatus('Copy failed: ' + e.message));
+});
+$('evnew-refresh').addEventListener('click', refreshNow);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkNewEvidence().catch(() => {});
+});
+window.addEventListener('focus', () => checkNewEvidence().catch(() => {}));
+initBoard();
+
 /* offline + installable; service workers need https or localhost */
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-$('appver').textContent = APP_VERSION;
-console.log('weekly-report ' + APP_VERSION);
+$('appver').textContent = RELEASE.slice(0, 7);
+console.log('weekly-report ' + RELEASE);
 init().catch(e => { $('gate-err').textContent = e.message; });

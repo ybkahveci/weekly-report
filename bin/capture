@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# =============================================================================
+# capture — record one Capture entry for Off-repo work.
+#
+# Appends "YYYY-MM-DD TEXT" to capture.txt in the Reports folder that this
+# machine's setting file names, and prints the line. TEXT is the outcome,
+# optionally with an @project hint and a rough duration (30m, 3h, 1h30m,
+# 1.5h); a missing duration means unknown, not zero. The date is the day the
+# work happened: today unless -d names another day, such as 2026-12-18,
+# yesterday or "last fri". Nothing is asked and nothing waits for sync; fix
+# mistakes in the file by hand.
+#
+# Usage: capture [-d DATE] TEXT...
+#   The setting file, ${XDG_CONFIG_HOME:-~/.config}/weekly-report/config,
+#   holds one "key = value" per line; "reports" names the Reports folder.
+#
+# Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}/weekly-report/config
+when=today
+
+usage() {
+	echo 'usage: capture [-d DATE] OUTCOME [@project] [DURATION]' >&2
+	exit 2
+}
+
+while getopts ':d:' opt; do
+	case $opt in
+	d) when=$OPTARG ;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+(($#)) || usage
+# getopts stops at the first word of TEXT, so a later -d would be recorded
+# as text under the wrong day
+for a in "$@"; do
+	if [[ $a == -d ]]; then
+		echo 'capture: -d goes before the text' >&2
+		exit 2
+	fi
+done
+if [[ $* == *$'\n'* ]]; then
+	echo 'capture: one entry is one line' >&2
+	exit 1
+fi
+
+if ! day=$(date -d "$when" +%F 2>/dev/null); then
+	echo "capture: not a date: $when" >&2
+	exit 1
+fi
+if [[ $day > $(date +%F) ]]; then
+	echo "capture: $day is in the future" >&2
+	exit 1
+fi
+
+read -ra words <<<"$*"
+duration='^([0-9]+([.][0-9]+)?h|[0-9]+m|[0-9]+h[0-9]+m)$'
+outcome=false
+for w in "${words[@]}"; do
+	if [[ $w != @* && ! $w =~ $duration ]]; then
+		outcome=true
+		break
+	fi
+done
+if ! $outcome; then
+	echo 'capture: say what came out of the work, not only a hint or a duration' >&2
+	exit 1
+fi
+
+if [[ ! -f $config ]]; then
+	echo "capture: no setting file $config; add a line such as" \
+		'"reports = ~/OneDrive/Documents/weekly-reports"' >&2
+	exit 1
+fi
+reports=$(sed -n 's/^[[:space:]]*reports[[:space:]]*=[[:space:]]*//p' "$config" | tail -n 1)
+reports=${reports%"${reports##*[![:space:]]}"}
+reports=${reports/#\~/$HOME}
+if [[ -z $reports ]]; then
+	echo "capture: $config names no Reports folder; add a line such as" \
+		'"reports = ~/OneDrive/Documents/weekly-reports"' >&2
+	exit 1
+fi
+# sync creates the folder; creating it here would hide a wrong setting
+if [[ ! -d $reports ]]; then
+	echo "capture: Reports folder $reports does not exist; nothing recorded" >&2
+	exit 1
+fi
+line="$day ${words[*]}"
+file=$reports/capture.txt
+# a last line saved by hand without a newline would swallow this one
+if [[ -s $file && -n $(tail -c 1 -- "$file") ]]; then
+	printf '\n' >>"$file"
+fi
+printf '%s\n' "$line" >>"$file"
+printf '%s\n' "$line"

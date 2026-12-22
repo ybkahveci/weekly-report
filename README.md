@@ -1,108 +1,288 @@
 # weekly-report
 
 Editor that turns a Markdown weekly report into Outlook-safe HTML email.
-Write Markdown on the left, see the rendered email on the right, click
-**Copy email**, paste into your mail compose window, send.
 
-Two frontends over the same report format:
+**https://ybkahveci.github.io/weekly-report/**
 
-- `docs/`: static web version for GitHub Pages, and the one that gets new
-  features (settings, toolbar, history charts, `.eml` export, import/export).
-  Runs fully client-side (marked + highlight.js, vendored), so no report
-  content ever leaves your machine. Reports live either in a folder on disk
-  (File System Access API, Chrome/Edge) or in browser storage (any current
-  browser, including Firefox and Safari). Installable and works offline.
-- `app.py`: the original local Flask app; it keeps the default section
-  names and email style and ignores the web version's settings.
+Open it in Chrome or Edge, which can open a folder on disk: nothing to
+install or sign up for.
+Everything runs in the browser (marked + highlight.js, vendored), so no
+report content ever leaves your machine. It is installable and works
+offline.
 
-## Deploy the web version
+## Weekly loop
+
+1. Open your Reports folder in Chrome or Edge, the browsers that can open a
+   folder on disk (the browser remembers it; with Chrome's "allow on every
+   visit" it opens straight away). In an empty folder the first Report is
+   one click away.
+2. The board shows the week, a column a day, with what your commits, agent
+   sessions and Capture entries say about each. **Place N things** asks
+   where the rest belongs, one question per repo; the answer holds for
+   later weeks.
+3. Correct what is wrong and fill what is empty: drag the edge of a block,
+   or click an empty part and type what it was. For work that left no
+   trace, look through your calendar, sent mail and chats for those dates
+   in their own applications. The editor reads none of them and keeps
+   nothing from them.
+4. **Yes, that was my week** confirms the Days of every Project. Then the
+   text: write under **This week**, or put records in and reword them,
+   with the Email beside it. An AI agent can suggest wording
+   ([Agent prompt](#agent-prompt)).
+5. **Copy email** (Ctrl+Shift+C) and paste into your mail compose window.
+   Check it there and send.
+
+**Storage…**, in the menu at the top right, opens another folder, imports a folder or `.zip` into this
+one, and exports everything as a `.zip`, as a backup or to move it all.
+Reports an older version kept in the browser's own storage are offered
+once for copying into the folder; nothing there is overwritten or deleted.
+
+## Capture
+
+Off-repo work (lab time, meetings, reviews) leaves no trace in commits or
+agent sessions. At the next terminal after doing it, record one line per
+outcome:
+
+```sh
+capture fixed the bench rig
+capture -d "last fri" @alpha 3h bench test of the receiver
+```
+
+`bin/capture` appends `YYYY-MM-DD` and your text to `capture.txt` in the
+Reports folder, so folder sync carries it with the Reports, and prints the
+line. Only the outcome is required; an `@project` hint and a rough
+duration (`30m`, `3h`) are optional, and no duration means unknown, not
+zero. `-d` takes the day the work happened (`2026-12-18`, `yesterday`,
+`last fri`; never a future day). Put `bin/` on your `PATH` or link the
+script into `~/.local/bin`. Fix mistakes in the file by hand.
+
+Each machine names its Reports folder in one setting file,
+`~/.config/weekly-report/config` (or under `$XDG_CONFIG_HOME`), one
+`key = value` per line, `#` for comments:
+
+```ini
+reports = ~/OneDrive/Documents/weekly-reports
+```
+
+Without it `capture` refuses and records nothing. A `capture.txt` kept
+beside the Reports folder by an older version moves into it by hand.
+
+## Evidence helper
+
+Optional, once per machine: Settings offers `weekly-evidence.py` for
+download, from the same release as the editor. It needs Python 3.11 and
+`git`, nothing else. Each run writes this machine's summary to
+`.weekly-report/evidence/<hostname>.json` in the Reports folder, covering
+the last 30 days:
+
+- your own commits (repo, local date, short hash and subject, nothing
+  more) from every local branch of the repos in the work directory, by
+  each repo's `user.email`. Each directory there is one source holding
+  all the repos in it, three levels deep at most, and gets the name its
+  sessions get. Copies of a commit in clones, worktrees and rebased
+  branches count once;
+- your Claude Code, omp and pi sessions (tool, repo, the local dates you
+  wrote in it and your first message on one line, past any setup command
+  such as `/clear`, nothing more). Subagent and `claude -p` runs are left
+  out: a script or another agent wrote those prompts.
+
+A source it cannot read, or can read only in part, is listed as unreadable
+with the reason, never as an idle one. Each machine writes only its own
+file, and each run rewrites it from scratch.
+
+```sh
+python3 weekly-evidence.py install    # hourly and at login, from now on
+python3 weekly-evidence.py            # write the summary now
+python3 weekly-evidence.py sources    # what it reads, where, and what is off
+python3 weekly-evidence.py uninstall  # stop; written summaries stay
+```
+
+`install` copies the helper to `~/.local/share/weekly-report/`, so the
+download can go, and sets up a systemd user timer that also catches up a
+run missed while the machine was off. Installing again replaces it.
+
+It reads the same setting file as `capture`; two more keys apply:
+
+```ini
+work = ~/work                 # where the repos live (the default)
+off = secret-project, pi      # sources never read, as sources names them
+```
+
+## The week board
+
+**The week.** Each day holds one block per Project, as tall as its time.
+Solid blocks are time you recorded or set; pale ones with `≈` are
+estimates. Striped blocks have no Project yet. A block names its work:
+recorded entries first, then commits counted by the area in their subject
+(`lib: parser 11`).
+
+- Drag the edge between two blocks, or choose a block and press `+` / `-`,
+  to move time in quarter hours. Time you set is kept when new records
+  arrive.
+- Drag a block onto a Project below to give it that day's records.
+- The figure at the top of a day is how long you worked that day. Weekend
+  work without a duration asks how long it was, and does not count until
+  you say.
+- Click an empty part, or several, and type what it was, in the notation
+  of `capture`: `1h planning meeting`. Enter puts it under Others, or
+  under the Project an `@hint` names; a click on a Project puts it there.
+  The line goes to `capture.txt` and into the Report as a bullet.
+- The same place takes leave: Annual leave, Sick leave or any kind you
+  named before, also for days still to come. Leave counts under Others,
+  or under the Project you choose once, so the Report still adds up to
+  the working days, and it writes its line there.
+
+**The Projects.** The strip shows each Project's Days and what they rest
+on. Click a figure to type your own, a Project to see its text and
+records; its `⋯` renames, moves or removes it. A typed figure stays as
+typed, with the estimate beside it when they differ. After confirming,
+changing the time of a day or moving its records puts only the Projects
+it touches up for confirmation again. Records without a Project and unanswered time are
+named before you confirm, and never block it.
+
+**The text.** This week, Status and Upcoming are fields; text that does
+not split that way shows whole, in one field. **Markdown** is the same
+text as it is in the file. Nothing is rewritten unless you type in it.
+**Put in** adds a record to This week as a bullet to reword, and the
+record stays marked as used.
+
+**Undo** (Ctrl+Z, or `u`) goes back through everything done to the open
+Report, time and text alike; Ctrl+Y goes forward. `?` lists all keys: the
+whole loop works without a mouse.
+
+### Where records come from
+
+New week reads the records once when it creates the Draft; after that only
+**Refresh the records**, in the menu, reads them. So a backdated entry
+reaches its Report on the next Refresh, never just by opening it. When a
+Refresh would add records, the editor says so and reads nothing until you
+ask.
+
+- A Capture entry's `@hint` is matched ignoring case, spaces, `-` and
+  `_`: an exact Project name or a History alias first, then a prefix of
+  exactly one Project. Competing matches are never guessed, and an entry
+  without a hint is never credited to anything: it asks for its Project.
+- Commits and sessions follow their repo or working directory. Where you
+  said it belongs is kept for every Report; a record or a day moved
+  elsewhere is an exception in this Report only.
+- A record's menu marks it as the same work as another of that day, so
+  the two count once, or leaves it out of this Report.
+- **Records read …** under the board tells when the Capture file changed
+  and when each machine wrote its summary, with each source's records in
+  the period. A source the helper could not read never reads as one
+  without records; a summary more than two hours old means its helper is
+  apparently not running; dates before a summary's 30-day window are
+  completed by hand.
+- When the Capture file or a machine's summary goes missing, or a source
+  turns unreadable, its last records stay, and the same place says as of
+  when.
+- A Capture line without a readable date is shown there for you to fix in
+  the file.
+
+### How Days are estimated
+
+Each date's recorded and set time is reserved first, and the rest of the
+day is shared equally among the Projects with work without a duration;
+days without records get nothing. A weekday has eight hours unless you
+change it, and a weekend day none. The Report's figures are rounded once,
+to quarter days. An estimate is written as Proposed Days (`~N`) and
+follows the records until you confirm it; Confirmed Days are never
+rewritten by a Refresh.
+
+The records, the estimates and your decisions live in
+`.weekly-report/snapshots/<Report>.json`, and where repos belong, with
+each Project's color, in `.weekly-report/associations.json`, never in the
+Report. Decisions synced from another machine appear when you come back to
+the tab. Renaming a Report carries its snapshot, and the Storage `.zip`
+export and import include `.weekly-report/`.
+
+## Agent prompt
+
+Optional; the weekly loop works without it. **Agent prompt…** in the
+menu builds instructions for the open Report, to paste into an
+AI agent and model of your choice on this machine. The editor builds it
+offline and calls no AI itself. It carries:
+
+- the Report's name, Reporting period and Projects;
+- the Evidence as of the last Refresh with your decisions, without the
+  records you left out;
+- the text of `REPORT-FORMAT.md` from the same release as the editor.
+
+It holds no locations: the agent takes the Reports folder and the sources
+from this machine's setting file and the helper's `sources`, and a source
+turned off there is closed to it too. It never asks for calendar, mail or
+chat.
+
+The agent only adds bullets to the Report, for you to keep or remove in
+the editor. It leaves existing lines, headings and Days alone, and replies
+with what it would delete or rewrite, the records under no Project and
+what is left for you to do.
+
+## Deploy
 
 The repo must be public for free GitHub Pages; `weekly-reports/` is
 git-ignored so report content is never committed.
 
-```sh
-gh repo create weekly-report --public --source . --push
-```
+GitHub Actions publishes the editor: every push to `main` stages `docs/`
+with `scripts/stage.sh`, which stamps the staged copy with the commit ID
+(the list of shortcuts shows its first seven digits), runs the tests against that
+package and deploys it only if they pass and the commit is still the tip
+of `main`. Pull requests run the same tests without deploying. There is no
+version number to bump by hand.
 
-Then on GitHub: Settings → Pages → Deploy from a branch → `main`, folder
-`/docs`. The app appears at `https://<user>.github.io/weekly-report/`.
-On first visit, pick your `weekly-reports/` folder (the browser remembers
-it; with Chrome's "allow on every visit" it opens straight away) or choose
-browser storage. **Storage…** switches between the two, imports a folder
-or `.zip`, and exports everything as a `.zip` (the backup for browser
-storage, which lives in that one browser only).
+One-time setup: Settings → Pages → Build and deployment → Source:
+**GitHub Actions**. Until then Pages serves `docs/` unstamped from `main`,
+which works but caches nothing for offline use and has no Agent prompt.
 
-Bump the `?v=` on the script tags in `docs/index.html` together with
-`APP_VERSION` in `docs/app.js` on every change so Pages never serves a stale
-script.
+The service worker keeps each release complete in its own cache: an
+interrupted update leaves the previous release working offline, an open
+Draft is never reloaded, and a new release takes over on the next normal
+open or reload.
 
-## Setup
+## Tests
 
-```sh
-python3 -m venv .venv
-.venv/bin/pip install flask markdown pygments pillow
-```
-
-## Run
+One Playwright suite drives the real editor in Chromium, using invented
+Reports only. It runs on every pull request and push to `main`; locally:
 
 ```sh
-.venv/bin/python app.py            # http://127.0.0.1:8765
-.venv/bin/python app.py --dir PATH --port N
+npm ci
+npx playwright install chromium
+npm test
 ```
+
+`npm test` stages the current commit into `_site/` first and tests that
+package, as a release would.
+
+Chromium does not prove Outlook rendering: when Outlook-specific
+formatting changes, paste the test Email into Outlook and open its `.eml`
+by hand, without sending it.
 
 ## Report format
 
-One `.md` file per report in `weekly-reports/`:
+[`REPORT-FORMAT.md`](REPORT-FORMAT.md) defines saved Reports: file names,
+frontmatter, Project headings, section labels and the Days states
+(`_` unfilled, `?` unknown, `~N` proposed, `N` confirmed), with
+[examples](REPORT-FORMAT.md#examples). **Copy email** and **.eml** wait
+until every Project has Confirmed Days.
 
-```markdown
----
-week: 33
-productivity: high
----
+Writing in the editor:
 
-## Project name - 2 days
-> optional subtitle
-
-This week:
-- what happened
-    - a detail underneath
-        - and one level deeper
-
-Status:
-- Ongoing
-
-Upcoming:
-- what comes next
-
-## Others - 0.5 days
-- Weekly meeting
-```
-
-- ` - N days` ends each `##` heading (an em or en dash works too); the
-  total is summed automatically.
-  An optional `days:` in the frontmatter is checked against the sum;
-  without it the web version checks against the working days per week
-  from Settings (default 5).
-- `productivity:` is free text; the row is omitted when empty.
-- `This week:` / `Status:` / `Upcoming:` labels are styled automatically.
-  The web version can rename them in Settings; the English names keep
-  working, so older reports stay valid.
 - Bullets nest three levels: • then ◦ then ▪ (numbers go 1. then a. then i.).
   Press Tab to make a sub-bullet, Shift+Tab to come back out; Enter on an
   empty sub-bullet also steps out one level. Indent by four spaces if you
-  type it by hand: two nests in the web version but not in the Flask one.
+  type it by hand.
 - Emphasis: select a word and press Ctrl+B, Ctrl+I or Ctrl+U, which writes
   `**bold**`, `*italic*` and `<u>underline</u>`. Markdown has no underline
-  syntax, so that one is a literal HTML tag; both renderers pass it through
+  syntax, so that one is a literal HTML tag; the editor passes it through
   and Outlook honors it. Pressing the same key again removes the marks.
 - Paste or drag an image into the editor to attach it; fenced code blocks
   get inline syntax highlighting.
 - Images are shown 600 px wide but embedded at up to 1200, so they stay sharp
   on high-DPI screens; anything already under 1200 px goes in untouched. That
-  costs email size: the header warns past ~95 KB, where Gmail starts
+  costs email size: the preview warns past ~95 KB, where Gmail starts
   clipping. The file in `images/` is always the untouched original.
 
-## Settings (web)
+## Settings
 
 Name, greeting, signature, subject template (`{week}`, `{year}`, `{name}`),
 To/Cc for the `.eml` download, section names, email color theme, section
@@ -112,7 +292,7 @@ reports, so they sync with the folder.
 
 ## History
 
-The **History** button aggregates every report in the folder: a weekly
+**History**, in the menu, aggregates every report in the folder: a weekly
 stacked chart of days per project (click a column to open that report),
 days per project (totals, share, meter) and a chronological timeline of
 each project's *This week* entries, useful for quarterly summaries and
@@ -121,12 +301,12 @@ search all reports, download the days as CSV, or **Copy summary** for a
 per-project write-up of the period. Click a project row to see its
 timeline; Esc closes.
 
-Project identity ignores case and extra whitespace; for real renames,
-select the project and use **Same project as… → Merge**; mappings are
+Project identity ignores case and extra whitespace. A project renamed on
+the week board stays one project; for one renamed elsewhere, select it
+and use **Same project as… → Merge**. Mappings are
 stored in `.project-aliases.json` next to the reports (so they sync
 through git). Projects without This week/Status/Upcoming labels (like
-Others) show their whole content in the timeline. The pencil button
-next to the file selector renames the current report file.
+Others) show their whole content in the timeline.
 
 ## Sync reports between machines
 
@@ -144,44 +324,50 @@ On the other machine: clone it anywhere and point the web app at that
 folder. Routine: `git pull --rebase` before writing, commit and push
 after.
 
-## Weekly workflow
+## Weeks and files
 
-The outline sidebar lists projects in order with their day counts and a
-live total; hovering a project shows − / + (half a day) and arrows to
-move it (also Alt+Up/Down inside the editor), clicking a name jumps to
-it. The web editor has a toolbar (bold, italic, underline, lists, link,
-code, image, new project), continues bullet lists on Enter, indents with
-Tab/Shift+Tab, bolds/italicizes/underlines with Ctrl+B/I/U, and keeps all
-of it on the undo stack; press `?` (or the ? button) for the full
-shortcut list.
+The arrows beside the week's name step through the Reports, and the name
+opens the list of all weeks: every Report with its dates, the Missing
+weeks, and the files that are no Report, each with the reason. **Create**
+starts a Missing week, **Leave** marks it as not worked, in `leave.txt`
+(see `REPORT-FORMAT.md`). **Rename this file…** can combine weeks into one
+Report; a Report of several weeks shows one week of it at a time.
 
-The editor colors the report's structure (project headings, day counts,
-section labels) and switches between a monospace and a proportional font
-(Mono/Sans in the toolbar). **Tidy** gives the whole report one layout:
-blank lines around headings and labels, `-` bullets, four-space nesting,
-label names as in Settings; Ctrl+Z undoes it. The preview also lists
-writing checks: repeated words, empty bullets, and projects whose day
-count disagrees with their *This week* items.
+**New week…** and **Create** are the only ways to create a Report, and
+need no terminal, AI or network. New week suggests the previous ISO week
+from Monday to Wednesday and the current one from Thursday on, shows the
+dates, and lets you pick another week. Missing weeks, the weeks among the
+8 before the suggested one that no Report covers and that are not Leave
+weeks, come first, the oldest selected. A week belongs to at most one
+Report: if the selected week is already covered, it shows the covering
+Report (**Open existing**) and creates nothing. The Draft starts from the
+nearest Report that ends before the new period (not the latest file name):
+Projects, subtitles, *Status* and *Upcoming* carry over, while the
+period's work, Days (`_`, unfilled) and productivity start empty.
 
-**New week** scaffolds the next report from the latest one: projects and
-subtitles carry over, *This week* starts as "No activities this week" in
-every project (replace it where work happened), *Status* and *Upcoming*
-are kept, day counts reset to 0.
+The Markdown view has a toolbar (bold, italic, underline, lists, link,
+code, image, new project), colors the Report's structure and switches
+between a monospace and a proportional font (Mono/Sans). **Tidy** gives
+the whole Report one layout: blank lines around headings and labels, `-`
+bullets, four-space nesting, label names as in Settings; Ctrl+Z undoes it.
+The Email preview lists writing checks above the Email: repeated words,
+empty bullets, and Projects whose Days disagree with their *This week*
+items.
 
-**Copy email** (Ctrl+Shift+C) puts the rendered HTML on the clipboard with
-images embedded; the compose window converts them to proper inline
-attachments on paste. **Subject** copies the subject line. **.eml**
+When the open Report changes on disk (folder sync from another machine,
+or lines an agent added from the Agent prompt), the editor notices when
+you come back to the tab, before every save and before **Copy email** or
+**.eml**. Without unsaved edits it reloads in place ("Updated from
+disk"). If you and the file changed it differently, autosave pauses and
+the disk version appears read-only beside yours: copy across what you
+want, then **Use disk** or **Save my text**. A file that cannot be read
+pauses writes and keeps your text; **Retry** once it is back. Export
+stops after a reload so you can review first.
+
+**Copy email** puts the rendered HTML on the clipboard with images
+embedded; the compose window converts them to proper inline attachments on
+paste. When it refuses, it leads to the first Project whose Days are not
+confirmed. Beside the Email, **Subject** copies the subject line. **.eml**
 downloads the email with To/Cc/Subject filled in and images as inline
 attachments; classic Outlook opens it as a ready draft. Send one to
 yourself first to sanity-check rendering in your client.
-
-## Use it
-
-The hosted web version (no install, nothing to sign up for):
-
-**https://ybkahveci.github.io/weekly-report/**
-
-Open it in any current browser. In Chrome or Edge you can pick a folder for
-your reports; elsewhere they stay in the browser's own storage (export a
-`.zip` backup from **Storage…**). Everything runs in the browser and your
-reports stay on your own machine.
