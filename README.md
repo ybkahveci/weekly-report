@@ -104,6 +104,13 @@ off = secret-project, pi      # sources never read, as sources names them
 
 **Evidence** shows the Capture entries, commits and sessions of the
 Report's period under its Projects, by the local date the work happened.
+With the caret in a Project, or its name clicked in the sidebar, it shows
+that Project alone: one line per date with its share and how the date was
+split (`Beta · Tue · 3h · remaining 6h split between Beta and Gamma`), the
+records behind it and why they belong, and how rounding gave the figure
+(`9h = 1.13 days → ~1.25`). A Confirmed figure is only compared; only a
+plain zero that the Evidence contradicts warns. The sidebar adds each
+proposal's unrounded estimate and the unassigned records and hours.
 New week reads them once when it creates the Draft; after that only
 **Refresh** reads them, so a backdated entry reaches its Report on the
 next Refresh, never just by opening it.

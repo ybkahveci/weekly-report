@@ -250,50 +250,63 @@ function roundQuarters(values) {
   return whole.map(q => q / QUARTERS);
 }
 
-/* Proposed Days per Project not yet confirmed, from records already placed.
-   stale: origin -> why its records are kept from an earlier Refresh;
-   helper: whether any machine summary was read, without which no evidence
-   is not evidence of no work. {name: {state, days, unrounded, minutes, flags}} */
-function estimateDays({ placed, projects, confirmed, sameWork, stale, helper }) {
+/* each date's work per Project (null: unassigned): recorded durations are
+   reserved first, and the rest of an eight-hour weekday is shared equally
+   among the Projects with work without a duration. {project: {minutes,
+   records, unquantified, flags, dates: [{date, label, timed, share,
+   remaining, among, reserved, weekend, lone}]}} */
+function dailyShares({ placed, projects, sameWork }) {
   const counted = placed.filter(p => !p.ignored);
-  const per = new Map(projects.map(n => [n, { minutes: 0, records: 0, unquantified: false, flags: [] }]));
-  const dates = [...new Set(counted.map(p => p.record.date))].sort();
+  const per = new Map([...projects, null].map(n =>
+    [n, { minutes: 0, records: 0, unquantified: false, flags: [], dates: [] }]));
   const groups = workGroups(counted, sameWork);
-  for (const date of dates) {
+  for (const date of [...new Set(counted.map(p => p.record.date))].sort()) {
     const day = workDay(date);
     const today = groups.filter(g => g.date === date);
     const reserved = today.reduce((s, g) => s + (g.minutes ?? 0), 0);
-    const untimed = new Set(today.filter(g => g.minutes === null).map(g => g.project));
-    const share = day.weekday && untimed.size
-      ? Math.max(0, DAY_MINUTES - reserved) / untimed.size : 0;
+    const among = [...new Set(today.filter(g => g.minutes === null).map(g => g.project))];
+    const remaining = day.weekday ? Math.max(0, DAY_MINUTES - reserved) : 0;
     const lone = today.length === 1 && today[0].records.length === 1 &&
       today[0].records[0].kind === 'commit';
     for (const name of new Set(today.map(g => g.project))) {
       const p = per.get(name);
       if (!p) continue;
       const mine = today.filter(g => g.project === name);
+      const timed = mine.reduce((s, g) => s + (g.minutes ?? 0), 0);
+      const untimed = among.includes(name);
+      const share = untimed && remaining ? remaining / among.length : 0;
       p.records += mine.length;
-      p.minutes += mine.reduce((s, g) => s + (g.minutes ?? 0), 0);
-      if (!untimed.has(name)) {
-        if (reserved > DAY_MINUTES) {
-          p.flags.push(`${day.label} has ${hours(reserved)} recorded, more than a working day`);
-        }
-        continue;
+      p.minutes += timed + share;
+      p.dates.push({
+        date, label: day.label, timed, share, remaining, among, reserved,
+        weekend: untimed && !day.weekday, lone: lone && untimed,
+      });
+      if (timed && reserved > DAY_MINUTES) {
+        p.flags.push(`${day.label} has ${hours(reserved)} recorded, more than a working day`);
       }
+      if (!untimed) continue;
       if (!day.weekday) {
         p.unquantified = true;
         p.flags.push(`${day.label} has weekend work without a duration, which is not counted`);
       } else if (!share) {
         p.unquantified = true;
         p.flags.push(`${day.label} has no time left for its work without a duration`);
-      } else {
-        p.minutes += share;
-        if (lone) p.flags.push(`thin evidence: a lone commit on ${day.label}`);
+      } else if (lone) {
+        p.flags.push(`thin evidence: a lone commit on ${day.label}`);
       }
     }
   }
+  return per;
+}
 
-  const staleOf = name => counted.find(p => p.project === name && stale.has(p.record.origin));
+/* Proposed Days per Project not yet confirmed, from records already placed.
+   stale: origin -> why its records are kept from an earlier Refresh;
+   helper: whether any machine summary was read, without which no evidence
+   is not evidence of no work. {name: {state, days, unrounded, minutes, flags}} */
+function estimateDays({ placed, projects, confirmed, sameWork, stale, helper }) {
+  const per = dailyShares({ placed, projects, sameWork });
+  const staleOf = name => placed.find(p => !p.ignored && p.project === name &&
+    stale.has(p.record.origin));
   const proposals = {};
   const numeric = [];
   for (const name of projects) {
@@ -308,7 +321,9 @@ function estimateDays({ placed, projects, confirmed, sameWork, stale, helper }) 
       proposals[name] = { state: 'unknown', days: null, unrounded: 0, minutes: 0, flags };
       continue;
     }
-    proposals[name] = { state: 'proposed', days: 0, unrounded: p.minutes / DAY_MINUTES, minutes: p.minutes, flags };
+    proposals[name] = {
+      state: 'proposed', days: 0, unrounded: p.minutes / DAY_MINUTES, minutes: p.minutes, flags,
+    };
     numeric.push(name);
   }
   roundQuarters(numeric.map(n => proposals[n].unrounded)).forEach((days, i) => {

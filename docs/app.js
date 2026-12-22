@@ -2092,12 +2092,23 @@ function renderOutline() {
     const name = document.createElement('span');
     name.className = 'oname';
     name.textContent = h.name;
-    name.onclick = () => jumpTo(s.start, h.state === 'malformed');
+    name.onclick = () => {
+      jumpTo(s.start, h.state === 'malformed');
+      showProjectEvidence(h.name);
+    };
     const days = document.createElement('span');
     total += h.days ?? 0;
     if (h.state !== 'confirmed') pending++;
     days.className = h.state === 'malformed' ? 'obadge' : `odays ${h.state}`;
-    days.textContent = OUTLINE_DAYS[h.state](h.days);
+    const shown = h.state === 'proposed' && shownProposal(h);
+    if (shown) {
+      const unrounded = document.createElement('span');
+      unrounded.className = 'ounr';
+      unrounded.textContent = ` (${shown.unrounded.toFixed(2)})`;
+      days.append(`~${fmtNum(h.days)}`, unrounded);
+    } else {
+      days.textContent = OUTLINE_DAYS[h.state](h.days);
+    }
     days.title = h.state === 'confirmed' ? 'Confirmed Days (click to type a number)'
       : h.state === 'malformed' ? `Heading has ${DAYS_NEED.malformed}`
         : `${DAYS_NEED[h.state]} (click to type a number)`;
@@ -2152,6 +2163,7 @@ function renderOutline() {
     : '';
   t.classList.toggle('warn',
     Boolean(expected && !pending && Math.abs(total - expected) > 1e-9));
+  $('ounassigned').textContent = unassignedSummary();
 
   const box = $('opending');
   box.innerHTML = '';
@@ -3398,8 +3410,9 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
 
 /* snapshot: the open Report's Evidence snapshot, or null before its first
    Refresh; associations: the repo and hint associations the author asked
-   to remember, for every Report */
-const ev = { snapshot: null, associations: { repos: {}, hints: {} }, aliases: {} };
+   to remember, for every Report; view: the Project the pane shows, or null
+   for all of them */
+const ev = { snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, view: null };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -3470,6 +3483,7 @@ async function readEvidenceSources() {
 }
 
 async function loadEvidence(name) {
+  ev.view = null;
   ev.snapshot = reportWeeks(name) ? await readJsonAt(snapshotPath(name), null) : null;
   ev.associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
   ev.aliases = await readAliases();
@@ -3552,19 +3566,32 @@ function staleOrigins(snap) {
   return stale;
 }
 
+/* the estimate from the snapshot's records and decisions and the
+   headings as they stand: {heads, per (dailyShares), proposals} */
+function currentEstimate() {
+  const snap = ev.snapshot;
+  const heads = splitSections($('editor').value).sections.map(s => parseHeading(s.name));
+  const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
+  const placed = placedEvidence();
+  const sameWork = snap.decisions.same;
+  return {
+    heads,
+    per: dailyShares({ placed, projects, sameWork }),
+    proposals: estimateDays({
+      placed, projects, sameWork,
+      confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
+      stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
+    }),
+  };
+}
+
 /* rewrites only untouched figures: unfilled ones and those still showing
    the snapshot's proposal; Confirmed Days and the author's edits stay */
 function proposeDays() {
   const snap = ev.snapshot;
-  const { sections } = splitSections($('editor').value);
-  const heads = sections.map(s => parseHeading(s.name));
-  const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
+  const { heads, proposals } = currentEstimate();
   const untouched = heads.map(h => h.state === 'unfilled' || Boolean(shownProposal(h)));
-  snap.proposals = estimateDays({
-    placed: placedEvidence(), projects, sameWork: snap.decisions.same,
-    confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
-    stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
-  });
+  snap.proposals = proposals;
   const changes = [];
   heads.forEach((h, i) => {
     const next = snap.proposals[h.name];
@@ -3787,6 +3814,132 @@ function evidenceRow(p, { projects, items, partners, byId, dated }) {
   return row;
 }
 
+function unassignedSummary() {
+  if (!ev.snapshot || !reportWeeks(state.current ?? '')) return '';
+  const loose = unassignedRecords().length;
+  if (!loose) return '';
+  const { per } = currentEstimate();
+  return `Unassigned: ${plural(loose, 'record')}, ${durationText(per.get(null).minutes)}`;
+}
+
+const nameList = names => {
+  const words = names.map(n => n ?? 'unassigned work');
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];
+};
+
+/* "Beta · Tue · 3h · remaining 6h split between Beta and Gamma" */
+function basisLine(name, d, multiWeek) {
+  const parts = [];
+  if (d.timed) parts.push(d.share ? `${durationText(d.timed)} recorded` : 'recorded');
+  if (d.share) {
+    parts.push(d.among.length > 1
+      ? `remaining ${durationText(d.remaining)} split between ${nameList(d.among)}`
+      : d.reserved ? `remaining ${durationText(d.remaining)} to ${name} alone`
+        : 'the whole day, the only work that day');
+    if (d.lone) parts.push('thin evidence: a lone commit');
+  } else if (d.weekend) {
+    parts.push('weekend work without a duration, not counted');
+  } else if (d.among.includes(name)) {
+    parts.push('no time left for work without a duration');
+  }
+  if (d.timed && d.reserved > 8 * 60) {
+    parts.push(`${durationText(d.reserved)} recorded that day, more than a working day`);
+  }
+  const day = multiWeek ? d.label : d.label.slice(0, 3);
+  return `${name} · ${day} · ${durationText(d.timed + d.share)} · ${parts.join(', ')}`;
+}
+
+/* "9h = 1.13 days → ~1.25: Report-wide rounding gave this Project the last quarter" */
+function totalLine(h, minutes, proposal) {
+  const amount = `${durationText(minutes)} = ${(minutes / 480).toFixed(2)} days`;
+  if (h.state === 'confirmed') {
+    const contradicted = h.days === 0 && minutes > 0;
+    return {
+      text: `Evidence: ${amount} · confirmed: ${formatDays(h.days)}` +
+        (contradicted ? ', but the Evidence shows work' : ''),
+      warn: contradicted,
+    };
+  }
+  if (!proposal) return { text: 'No Evidence in this period', warn: false };
+  if (proposal.state === 'unknown') {
+    return { text: 'Work without a duration only, so no amount: ? days', warn: false };
+  }
+  const quarters = proposal.unrounded * 4;
+  const whole = Math.floor(quarters + 1e-9);
+  const given = proposal.days * 4;
+  let why = '';
+  if (!proposal.days && minutes) why = 'real work rounded to zero';
+  else if (given > whole + 1e-9) why = 'Report-wide rounding gave this Project the last quarter';
+  else if (quarters - whole > 1e-9) {
+    why = Math.floor(quarters + 0.5 + 1e-9) > whole
+      ? 'Report-wide rounding gave the last quarter to another Project'
+      : 'rounded down to a whole quarter';
+  }
+  return { text: `${amount} → ~${fmtNum(proposal.days)}${why ? `: ${why}` : ''}`, warn: false };
+}
+
+function projectView(project, placed, ctx) {
+  const h = parseHeading(project.head);
+  const box = document.createElement('div');
+  box.className = 'evproj evone';
+  box.dataset.project = project.name;
+  const title = document.createElement('h4');
+  title.textContent = `${project.name} · ${h.state === 'malformed' ? 'no Days' : daysSuffix(h.state, h.days)}`;
+  const all = document.createElement('button');
+  all.id = 'ev-all';
+  all.textContent = 'All Projects';
+  all.title = 'Show the Evidence of every Project';
+  all.onclick = () => {
+    ev.view = null;
+    renderEvidence();
+  };
+  title.append(all);
+  box.append(title);
+  const { per, proposals } = currentEstimate();
+  const days = per.get(project.name);
+  const mine = placed.filter(p => p.project === project.name);
+  const items = projectItems(project);
+  const multiWeek = periodDays(state.current).length > 7;
+  for (const d of days.dates) {
+    const block = document.createElement('div');
+    block.className = 'evdate';
+    const line = document.createElement('div');
+    line.className = 'evline';
+    line.textContent = basisLine(project.name, d, multiWeek);
+    block.append(line);
+    const same = mine.filter(p => p.record.date === d.date);
+    for (const p of same) {
+      const partners = same.map(o => o.record).filter(o => o.id !== p.record.id);
+      block.append(evidenceRow(p, { ...ctx, items, partners }));
+    }
+    box.append(block);
+  }
+  const total = totalLine(h, days.minutes, proposals[project.name]);
+  const line = document.createElement('div');
+  line.className = total.warn ? 'evtotal warn' : 'evtotal';
+  line.textContent = total.text;
+  box.append(line);
+  return box;
+}
+
+function showProjectEvidence(name) {
+  ev.view = { project: name };
+  renderEvidence();
+}
+
+/* the Project at the caret, as the author moves it; edits the editor makes
+   itself, such as writing proposals, do not move the pane */
+function viewAtCaret() {
+  const ed = $('editor');
+  const { sections } = splitSections(ed.value);
+  const line = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
+  const s = sections.find(x => line >= x.start && line < x.end);
+  const name = s ? parseHeading(s.name).name : null;
+  if (name === (ev.view?.project ?? null)) return;
+  ev.view = name ? { project: name } : null;
+  renderEvidence();
+}
+
 function renderEvidence() {
   if ($('evpane').hidden) return;
   const body = $('ev-body');
@@ -3828,6 +3981,11 @@ function renderEvidence() {
   const placed = placedEvidence().sort((a, b) => a.record.date.localeCompare(b.record.date) ||
     KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind]);
   const byId = new Map(snap.records.map(r => [r.id, r]));
+  const viewed = ev.view && report.projects.find(p => p.name === ev.view.project);
+  if (viewed) {
+    body.append(projectView(viewed, placed, { projects, byId }));
+    return;
+  }
   const heading = text => {
     const h = document.createElement('h4');
     h.textContent = text;
@@ -3902,6 +4060,8 @@ function showEvidence(on) {
 }
 
 $('evidence').addEventListener('click', () => showEvidence($('evpane').hidden));
+$('editor').addEventListener('click', viewAtCaret);
+$('editor').addEventListener('keyup', viewAtCaret);
 $('ev-refresh').addEventListener('click', () => {
   setStatus('Reading Evidence…');
   refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
