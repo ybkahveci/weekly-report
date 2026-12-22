@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, denseWeek, editor, openBoardWith, readStored, strip, summaryJson,
+  block, denseWeek, editor, openBoardWith, openWeek, readStored, refreshBoard, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, more = '') => `---\nweek: ${week}\n---\n\n${['Alpha', 'Beta', 'Others'].map(n =>
@@ -45,9 +45,8 @@ test('one answer files a whole repo, here and in the other Reports', async ({ pa
   await expect.poll(async () => (await json(page, 'associations.json'))?.repos).toEqual({ radio: 'Alpha' });
   await expect(editor(page)).toHaveValue(/## Alpha - ~2 days/);
 
-  await page.selectOption('#file', '2026-W50.md');
-  await expect(page.locator('#bname')).toHaveText('Week 50');
-  await page.click('#brefresh');
+  await openWeek(page, 50);
+  await refreshBoard(page);
   await expect(block(page, '08', 'Alpha')).toBeVisible();
 });
 

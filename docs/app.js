@@ -1677,7 +1677,7 @@ async function loadList(preferred) {
   $('editor').readOnly = !files.length;
   $('empty').hidden = files.length > 0;
   if (files.length) {
-    state.current = preferred && files.includes(preferred) ? preferred : files[0];
+    state.current = preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0];
     el.value = state.current;
     await openFile(state.current);
   } else {
@@ -1779,13 +1779,16 @@ function setPreviewZoom(z) {
 /* false when the disk check stopped the write */
 async function save() {
   if (!state.current) return true;
-  if (await checkDisk() !== 'same') return false;
-  const text = $('editor').value;
-  await writeFile(state.current, text);
-  state.base = text;
-  markSaved(text, 'Saved');
-  await refresh();
-  return true;
+  const saved = await diskTurn(async () => {
+    if (await compareWithDisk() !== 'same') return false;
+    const text = $('editor').value;
+    await writeFile(state.current, text);
+    state.base = text;
+    markSaved(text, 'Saved');
+    return true;
+  });
+  if (saved) await refresh();
+  return saved;
 }
 
 function markSaved(text, message) {
@@ -1881,11 +1884,14 @@ async function compareWithDisk() {
 
 /* one check at a time: focus and visibility often arrive together */
 let diskQueue = Promise.resolve();
-function checkDisk() {
-  const run = diskQueue.then(compareWithDisk);
+/* a comparison that met this editor's own write halfway would take it for
+   someone else's, so comparing and writing take turns */
+function diskTurn(task) {
+  const run = diskQueue.then(task);
   diskQueue = run.catch(() => {});
   return run;
 }
+const checkDisk = () => diskTurn(compareWithDisk);
 
 /* the author's choice applies only to the disk version they reviewed */
 async function resolveConflict(useDisk) {
@@ -3244,6 +3250,8 @@ function missingWeeks(files, suggested, leave) {
 function showMissingCount(files, leave) {
   const n = missingWeeks(files, suggestedWeek(new Date()), leave).length;
   $('new').textContent = n ? `New week · ${n} missing` : 'New week';
+  $('bmissing').textContent = `${n} missing`;
+  $('bmissing').hidden = !n;
 }
 
 const wk = { files: [], suggested: null, missing: [], leave: null };
@@ -3379,15 +3387,20 @@ for (const id of ['wk-year', 'wk-first']) {
   $(id).addEventListener('input', renderWeekDialog);
 }
 $('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
+/* marks a week as a Leave week, or takes the mark back */
+async function toggleLeave(key) {
+  const { text, weeks } = await readLeave();
+  await writeFile(LEAVE_FILE, weeks.has(key)
+    ? text.split('\n').filter(line => line.trim() !== key).join('\n')
+    : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}\n`);
+  return readLeave();
+}
+
 $('wk-leave').addEventListener('click', async () => {
   const p = selectedPeriod();
   const key = leaveKey(p.year, p.first);
   try {
-    const { text, weeks } = await readLeave();
-    await writeFile(LEAVE_FILE, weeks.has(key)
-      ? text.split('\n').filter(line => line.trim() !== key).join('\n')
-      : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}\n`);
-    wk.leave = await readLeave();
+    wk.leave = await toggleLeave(key);
   } catch (e) {
     $('wk-msg').textContent = `Leave failed: ${e.message}`;
     return;

@@ -464,8 +464,24 @@ body.board { font: 14.5px/1.45 Barlow, system-ui, sans-serif; background: var(--
 body.board #outline { display: none; }
 #board { padding: 0 22px; font-variant-numeric: tabular-nums; }
 #bhead { display: flex; align-items: center; gap: 12px; padding: 9px 0; }
-#bhead h1 { margin: 0; font: 600 28px/1 "Barlow Condensed", Barlow, sans-serif; }
-#bdates, #bfolder { color: var(--b-muted); font-size: 13.5px; }
+#bhead h1 { margin: 0; }
+body.board > header { display: none; }
+#bhead #bname { border: 0; background: none; padding: 0; font: 600 28px/1 "Barlow Condensed", Barlow, sans-serif; }
+#bname::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 2px 5px 9px; transform: rotate(45deg);
+                border-right: 2px solid var(--b-muted); border-bottom: 2px solid var(--b-muted); }
+#bhead .barrow { border: 0; background: none; font-size: 17px; padding: 2px 6px; }
+#bhead .barrow:disabled { opacity: .25; cursor: default; }
+#bhead #bmissing { border: 0; background: none; padding: 0; color: var(--b-warn); font-size: 13.5px; }
+#bhead #bmore { border: 0; background: none; padding: 4px 8px; }
+#bmore::before { content: "\00b7\00b7\00b7"; font-weight: 600; font-size: 20px; line-height: 1; letter-spacing: 1px; }
+#board #status { color: var(--b-muted); font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bhead .grow { flex: 1 0 0; }
+#board #bread { border: 0; background: none; padding: 0; color: var(--b-muted); }
+#board #bread.warn { color: var(--b-warn); }
+#board #bread:hover { text-decoration: underline; }
+#bdates, #bfolder { color: var(--b-muted); font-size: 13.5px; white-space: nowrap; }
+#bfolder { overflow: hidden; text-overflow: ellipsis; }
+#bhead button, #btotal { white-space: nowrap; }
 #bweek { display: grid; border-top: 2px solid var(--b-text); }
 .bcol { border-left: 1px solid var(--b-line); padding: 4px 5px 6px; min-width: 0; }
 .bcol:first-child { border-left: 0; }
@@ -570,13 +586,25 @@ button.bfree:hover small, .bfree.on small { opacity: 1; }
 .brec:hover button, .brec button:focus-visible, .brec button[data-restore] { opacity: 1; }
 .brec button[data-more]::before { content: "\00b7\00b7\00b7"; font-weight: 600; letter-spacing: 1px; }
 .brec button:hover { color: var(--b-text); }
-#bmenu { position: fixed; inset: auto; margin: 0; max-width: 340px; max-height: 70vh; overflow: auto; padding: 6px;
+.bpop { position: fixed; inset: auto; margin: 0; max-width: 340px; max-height: 70vh; overflow: auto; padding: 6px;
          font: 14px/1.4 Barlow, system-ui, sans-serif; color: var(--b-text); background: var(--b-panel);
          border: 1.5px solid var(--b-text); }
 #bmenu h4 { margin: 0; padding: 5px 9px 1px; font-size: 12px; font-weight: 400; color: var(--b-muted); }
 #bmenu button { display: block; width: 100%; font: inherit; color: inherit; text-align: left; border: 0; background: none;
                 padding: 4px 9px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #bmenu button:hover, #bmenu button:focus-visible { background: var(--b-sunk); outline: none; }
+#bmenu p { margin: 0; padding: 2px 9px; font-size: 13px; color: var(--b-text-2); }
+#bmenu p.warn { color: var(--b-warn); }
+#bweeks { width: 460px; max-width: 94vw; }
+.bpop button { font: inherit; color: inherit; cursor: pointer; }
+.bwtop { display: flex; gap: 6px; padding: 2px 4px 8px; }
+.bwtop button, .bwrow > button:not(.bwopen) { border: 1px solid var(--b-line-2); background: var(--b-panel); padding: 2px 10px; }
+.bwrow { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 0; }
+.bwopen { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; padding: 5px 8px; border: 0; background: none; text-align: left; }
+.bwopen b { font-weight: 600; white-space: nowrap; }
+.bwopen small { color: var(--b-muted); font-size: 13px; }
+.bwrow:hover, .bwrow.on { background: var(--b-sunk); }
+.bwrow.missing b, .bwrow.missing small { color: var(--b-warn); }
 #btoast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 25; display: flex; gap: 14px;
           align-items: center; padding: 7px 16px; background: var(--b-text); color: var(--b-bg);
           font: 14px Barlow, system-ui, sans-serif; box-shadow: var(--shadow); }
@@ -673,12 +701,15 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
 </header>
 <section id="board" aria-label="Week board" hidden>
   <div id="bhead">
-    <h1 id="bname"></h1><span id="bdates"></span><span id="bfolder" title="The folder this Report is in"></span>
+    <button id="bprev" class="barrow" title="Earlier Report" aria-label="Earlier Report">←</button>
+    <h1><button id="bname" title="Your Reports, missing weeks and New week" aria-haspopup="true"></button></h1>
+    <button id="bnext" class="barrow" title="Later Report" aria-label="Later Report">→</button>
+    <button id="bmissing" title="Weeks without a Report" hidden></button><span id="bdates"></span><span id="bfolder" title="The folder this Report is in"></span>
     <span class="grow"></span><span id="btotal"></span>
     <button id="bfold" hidden></button>
-    <button id="brefresh" title="Read the Capture file and the machine summaries into this Report">Refresh</button>
     <button id="bconfirm" title="Confirm the week although some of it has no Project" hidden>Confirm without them</button>
     <button id="bmain" class="bprimary" hidden></button>
+    <button id="bmore" title="More" aria-label="More" aria-haspopup="menu"></button>
   </div>
   <div id="bnote"></div>
   <div id="bweek"></div>
@@ -918,7 +949,8 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
   </form>
 </div>
 
-<div id="bmenu" popover role="menu"></div>
+<div id="bmenu" class="bpop" popover></div>
+<div id="bweeks" class="bpop" popover></div>
 <div id="btoast" role="status" hidden><span></span><button title="Take this back (Ctrl+Z)">Undo</button></div>
 
 <div id="promptview" class="modal">

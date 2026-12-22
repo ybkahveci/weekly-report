@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  blocks, editor, field, openBoardWith, readStored, remembered, strip, summaryJson,
+  blocks, boardMenu, editor, field, openBoardWith, readStored, remembered, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, others = 'Others', more = '') => `---\nweek: ${week}\n---\n\n## Alpha - _ days\nThis week:\n- Bench work\n
@@ -59,10 +59,8 @@ test('leave fills empty days, counts under Others and writes its line', async ({
   await page.keyboard.press('Control+z');
   expect(await text(page)).toContain('- Sick leave [1 day]\n');
 
-  await page.click('#evidence');
-  await page.click('#layout');
-  await page.click('#evidence');
-  await page.click('#ev-prompt');
+  await boardMenu(page, 'Agent prompt');
+  await expect(page.locator('#prompt-text')).toHaveValue(/## Evidence/);
   const prompt = await page.locator('#prompt-text').inputValue();
   expect(prompt.slice(prompt.indexOf('## Evidence'), prompt.indexOf('## Report format'))).not.toMatch(/leave/i);
 });

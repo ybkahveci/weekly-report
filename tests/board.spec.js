@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, denseWeek, openBoard, openBoardWith, openWith, readStored, remembered, strip,
-  summaryJson,
+  block, blocks, boardMenu, denseWeek, openBoard, openBoardWith, openWeek, openWith, readStored, remembered,
+  strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -34,7 +34,7 @@ const project = (page, name) => page.locator('#bstrip .bp', { hasText: name });
 test('the board stacks each day\'s time in the estimate\'s own figures', async ({ page }) => {
   await openBoardWith(page, FILES);
   await expect(page.locator('#bname')).toHaveText('Week 51');
-  await expect(page.locator('#bhead')).toContainText('Mon 14 Dec 2026 to Sun 20 Dec 2026');
+  await expect(page.locator('#bhead')).toContainText('14 to 20 Dec 2026');
   await expect(page.locator('#bfolder')).toHaveText('granted-folder');
 
   /* Tue: 2h recorded, the other 6h shared by two; Wed: 8h shared by two */
@@ -61,8 +61,7 @@ test('a Project keeps its color wherever a Report lists it', async ({ page }) =>
     seen[name] = await project(page, name).evaluate(b => getComputedStyle(b).borderTopColor);
   }
   expect(new Set(Object.values(seen)).size).toBe(3);
-  await page.selectOption('#file', '2026-W50.md');
-  await expect(page.locator('#bname')).toHaveText('Week 50');
+  await openWeek(page, 50);
   for (const [name, color] of Object.entries(seen)) {
     await expect(project(page, name)).toHaveCSS('border-top-color', color);
   }
@@ -77,7 +76,7 @@ test('switching layouts leaves the Report as it was', async ({ page }) => {
   await openWith(page, FILES);
   await openBoard(page);
   await expect(page.locator('#outline')).toBeHidden();
-  await page.click('#layout');
+  await boardMenu(page, 'Earlier layout');
   await expect(page.locator('#board')).toBeHidden();
   await expect(page.locator('#outline')).toBeVisible();
   expect(await readStored(page, '2026-W51.md')).toBe(FILES['2026-W51.md']);

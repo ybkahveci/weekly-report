@@ -7,7 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, editor, openBoardWith, readStored, remembered, strip, summaryJson, writeStored,
+  block, blocks, editor, openBoardWith, readStored, refreshBoard, remembered, strip, summaryJson,
+  writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n## Alpha receiver - _ days\nThis week:\n- \n\nStatus:\n- Ongoing\n
@@ -46,7 +47,7 @@ test('a typed note becomes a Capture entry, a block and a bullet', async ({ page
   await expect(editor(page)).toHaveValue(/This week:\n- Field test\n\nStatus:/);
 
   /* reading the file again adds nothing */
-  await page.click('#brefresh');
+  await refreshBoard(page);
   await expect(page.locator('#status')).toHaveText('Evidence refreshed: 4 records');
   expect(await blocks(page, '2026-12-16')).toEqual([['Others', '1h30m']]);
   expect(await blocks(page, '2026-12-17')).toEqual([['Alpha receiver', '8h']]);

@@ -69,13 +69,23 @@ export async function removeStored(page, path) {
   }, [path, FOLDER]);
 }
 
+/* a read can meet the editor's own write halfway, so it tries again */
 export async function readStored(page, path, folder = FOLDER) {
   return page.evaluate(async ([path, folder]) => {
-    const root = await navigator.storage.getDirectory();
-    let dir = await root.getDirectoryHandle(folder);
-    const parts = path.split('/');
-    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
-    return (await (await dir.getFileHandle(parts.at(-1))).getFile()).text();
+    const read = async () => {
+      let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(folder);
+      const parts = path.split('/');
+      for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
+      return (await (await dir.getFileHandle(parts.at(-1))).getFile()).text();
+    };
+    for (let left = 4; ; left--) {
+      try {
+        return await read();
+      } catch (e) {
+        if (!left) throw e;
+        await new Promise(ok => setTimeout(ok, 40));
+      }
+    }
   }, [path, folder]);
 }
 
@@ -174,6 +184,21 @@ export function denseWeek() {
   };
 }
 
+export async function boardMenu(page, item) {
+  await page.click('#bmore');
+  await page.locator('#bmenu button', { hasText: item }).click();
+}
+/* opens another Report from the board's list of weeks */
+export async function openWeek(page, week) {
+  await page.click('#bname');
+  await page.locator('#bweeks .bwrow', { hasText: `Week ${week}` }).locator('.bwopen').click();
+  await expect(page.locator('#bname')).toHaveText(`Week ${week}`);
+}
+/* reads the records again, from the board */
+export async function refreshBoard(page) {
+  await boardMenu(page, 'Refresh');
+  await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
+}
 /* a day's blocks as [name, time], top to bottom */
 export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .bk`)
   .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt').textContent]));

@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  editor, field, openBoard, openBoardWith, openWith, readStored, remembered, summaryJson,
+  editor, field, openBoard, openBoardWith, openWeek, openWith, readStored, remembered, summaryJson,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -79,7 +79,7 @@ test('a Report looked at in the fields and saved is the same to the byte', async
   await openWith(page, files);
   await openBoard(page);
   for (const [name, text] of Object.entries(files)) {
-    await page.selectOption('#file', name);
+    await openWeek(page, Number(name.slice(6, 8)));
     await expect(editor(page)).toHaveValue(text);
     const projects = page.locator('#bstrip .bpw');
     for (let i = 0; i < await projects.count(); i++) {

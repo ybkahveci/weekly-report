@@ -1100,7 +1100,12 @@ function lineHtml(asked, chosen, names, dates) {
       `<select data-move title="Give this day's records to another Project"><option value="">Move to…</option>${
         names.filter(n => n !== b.project).map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
   }
-  return KEY;
+  const { notices } = sourceNotes();
+  const read = ev.snapshot?.refreshed
+    ? `<button id="bread" class="${notices ? 'warn' : ''}" title="Where the records come from">Records read ${
+      timeLabel(ev.snapshot.refreshed)}${notices ? ` · ${plural(notices, 'notice')}` : ''}</button>`
+    : '<button id="bread">Records not read yet: read them</button>';
+  return `${KEY}<span class="grow"></span>${read}`;
 }
 
 function renderBoard() {
@@ -1110,8 +1115,13 @@ function renderBoard() {
   const weeks = file && reportWeeks(file);
   $('bname').textContent = weeks
     ? `Week${weeks.last > weeks.first ? 's' : ''} ${periodLabel(weeks)}` : file ?? 'No Report open';
-  $('bdates').textContent = weeks ? periodDates(weeks) : '';
+  $('bdates').textContent = weeks ? shortDates(weeks) : '';
+  $('bdates').title = weeks ? periodDates(weeks) : '';
   $('bfolder').textContent = state.dir?.name ?? '';
+  const order = reportsInOrder(state.files);
+  const here = order.findIndex(r => r.file === file);
+  $('bprev').disabled = here < 1;
+  $('bnext').disabled = here < 0 || here >= order.length - 1;
   if (!weeks) {
     for (const id of ['bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold']) $(id).hidden = true;
     $('bnote').textContent = '';
@@ -1187,6 +1197,147 @@ const bandHtml = (dates, colors) => dates.map(c => `<span><em>${workDay(c.date).
     `<u style="flex:${b.minutes};background:var(--c${colors[b.project] + 1})" title="${esc(b.project)}, ${timeText(b)}"></u>`)
     .join('')}</i></span>`).join('');
 
+/* ------------------------------------------------------------- the header */
+
+function popItem(label, act, title = '') {
+  const b = document.createElement('button');
+  Object.assign(b, { textContent: label, title, onclick: () => { $('bmenu').hidePopover(); act(); } });
+  return b;
+}
+const popHead = text => Object.assign(document.createElement('h4'), { textContent: text });
+
+/* shows the shared menu under what opened it, inside the window */
+function popUnder(anchor, items) {
+  $('bmenu').replaceChildren(...items);
+  $('bmenu').showPopover();
+  placeUnder($('bmenu'), anchor);
+  $('bmenu').querySelector('button')?.focus();
+}
+function placeUnder(pop, anchor, side = 'right') {
+  const at = anchor.getBoundingClientRect();
+  const box = pop.getBoundingClientRect();
+  const left = side === 'right' ? at.right - box.width : at.left;
+  pop.style.left = `${Math.max(8, Math.min(left, innerWidth - box.width - 8))}px`;
+  pop.style.top = `${Math.max(8, Math.min(at.bottom + 2, innerHeight - box.height - 8))}px`;
+}
+
+function refreshNow() {
+  setStatus('Reading Evidence…');
+  refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
+}
+
+const openMenu = () => popUnder($('bmore'), [
+  popItem('Refresh the records', refreshNow, 'Read the Capture file and the machine summaries into this Report'),
+  popItem('Where the records come from', () => openSources($('bmore'))),
+  popItem('Agent prompt…', () => openPrompt().catch(e => setStatus('No Agent prompt: ' + e.message)),
+    'Instructions for an AI agent of your choice to suggest wording'),
+  popItem('History', () => $('history').click()),
+  popItem('Settings…', openSettings),
+  popItem('Storage…', openStorage, 'Another folder, import and export'),
+  popItem(`Theme: ${localStorage.getItem('uitheme') ?? 'auto'}`, () => $('theme').click()),
+  popItem('Keyboard shortcuts', () => $('helpview').classList.add('open')),
+  popItem('Earlier layout', () => showBoard(false)),
+]);
+
+/* what the last Refresh read and could not read; notices are what the
+   author may want to act on */
+function sourceNotes() {
+  const snap = ev.snapshot;
+  if (!snap?.refreshed) return { lines: [], notices: 0 };
+  const lines = [
+    ...freshnessLines(snap, periodDays(state.current)),
+    ...staleNotes(snap.origins).map(text => ({ text, cls: 'warn' })),
+    ...(snap.bad ?? []).map(({ line, text }) => ({
+      text: `capture.txt line ${line} has no readable date: "${text}"; fix it in the file`, cls: 'warn',
+    })),
+  ];
+  return { lines, notices: lines.filter(l => l.cls === 'warn').length };
+}
+
+function openSources(anchor) {
+  const { lines } = sourceNotes();
+  popUnder(anchor, [
+    popHead(ev.snapshot?.refreshed ? `Read ${timeLabel(ev.snapshot.refreshed)}` : 'Not read yet'),
+    ...lines.map(({ text, cls }) => Object.assign(document.createElement('p'), { textContent: text, className: cls ?? '' })),
+    popItem('Refresh the records', refreshNow),
+  ]);
+}
+
+/* "14 to 20 Dec 2026"; the year or month is said once where it is the same */
+function shortDates({ year, first, last }) {
+  const [from, to] = [isoMonday(year, first), new Date(isoMonday(year, last).getTime() + 6 * DAY_MS)];
+  const text = (d, parts) => [d.getUTCDate(), MONTHS[d.getUTCMonth()], d.getUTCFullYear()].slice(0, parts).join(' ');
+  const same = from.getUTCFullYear() !== to.getUTCFullYear() ? 3 : from.getUTCMonth() !== to.getUTCMonth() ? 2 : 1;
+  return `${text(from, same)} to ${text(to, 3)}`;
+}
+
+/* the folder's Reports, earliest first */
+const reportsInOrder = files => files.filter(reportWeeks)
+  .map(file => ({ file, ...reportWeeks(file) }))
+  .sort((a, b) => a.year - b.year || a.first - b.first);
+
+function openReportFile(file) {
+  $('bweeks').hidePopover();
+  flushSave().then(() => {
+    $('file').value = file;
+    return openFile(file);
+  }).catch(e => setStatus('Open failed: ' + e.message));
+}
+
+function stepWeek(by) {
+  const all = reportsInOrder(state.files);
+  const next = all[all.findIndex(r => r.file === state.current) + by];
+  if (next) openReportFile(next.file);
+}
+
+/* every week the author has, owes or could start, latest first, then the
+   files that are no Reports */
+async function openWeekList() {
+  await flushSave();
+  const files = await listFiles();
+  state.files = files;
+  const leave = await readLeave();
+  const missing = missingWeeks(files, suggestedWeek(new Date()), leave.weeks);
+  showMissingCount(files, leave.weeks);
+  const button = (label, act, title = '') => Object.assign(document.createElement('button'),
+    { textContent: label, title, onclick: act });
+  const row = (title, note, cls, buttons, open) => {
+    const el = document.createElement('div');
+    el.className = `bwrow ${cls}`;
+    const main = document.createElement(open ? 'button' : 'span');
+    main.className = 'bwopen';
+    if (open) main.onclick = open;
+    main.append(Object.assign(document.createElement('b'), { textContent: title }),
+      Object.assign(document.createElement('small'), { textContent: note }));
+    el.append(main, ...buttons);
+    return el;
+  };
+  const failed = what => e => setStatus(`${what} failed: ${e.message}`);
+  const weeks = [
+    ...reportsInOrder(files).map(r => ({ ...r, el: row(`Week ${periodLabel(r)}`,
+      [shortDates(r), ...overlapProblems(r.file, files)].join(' · '), r.file === state.current ? 'on' : '', [],
+      () => openReportFile(r.file)) })),
+    ...missing.map(({ year, week }) => ({ year, first: week, el: row(`Week ${week}`,
+      `${shortDates({ year, first: week, last: week })} · missing`, 'missing', [
+        button('Create', () => {
+          $('bweeks').hidePopover();
+          createReport({ year, first: week, last: week }).catch(failed('New week'));
+        }),
+        button('Leave', () => toggleLeave(leaveKey(year, week)).then(openWeekList).catch(failed('Leave')),
+          'You were off that week: no Report is due'),
+      ]) })),
+  ].sort((a, b) => b.year - a.year || b.first - a.first);
+  const top = document.createElement('div');
+  top.className = 'bwtop';
+  top.append(button('New week…', () => { $('bweeks').hidePopover(); $('new').click(); }),
+    ...(state.current ? [button('Rename this file…', () => { $('bweeks').hidePopover(); $('rename').click(); })] : []));
+  $('bweeks').replaceChildren(top, ...weeks.map(w => w.el), ...files.filter(f => !reportWeeks(f))
+    .map(f => row(f, notReportReason(f), f === state.current ? 'on other' : 'other', [], () => openReportFile(f))));
+  if (!$('bweeks').matches(':popover-open')) $('bweeks').showPopover();
+  placeUnder($('bweeks'), $('bname'), 'left');
+  $('bweeks').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}
+
 /* a block leads to its Project and, in the list, to its day */
 function chooseBlock(id) {
   bd.sel = bd.sel === id ? null : id;
@@ -1250,15 +1401,9 @@ function openRecordMenu(anchor, record) {
   const names = [...new Set(currentEstimate().heads.map(h => h.name))].filter(n => n !== project);
   const others = sameWorkAs(record) ? [] : placed.filter(p => p.project === project &&
     p.record.date === record.date && p.record.id !== record.id).map(p => p.record);
-  const item = (label, act) => {
-    const b = document.createElement('button');
-    b.textContent = label;
-    b.onclick = () => { $('bmenu').hidePopover(); act(); };
-    return b;
-  };
-  const head = text => Object.assign(document.createElement('h4'), { textContent: text });
+  const [item, head] = [popItem, popHead];
   const used = ev.snapshot.decisions.links[record.id];
-  $('bmenu').replaceChildren(
+  popUnder(anchor, [
     head('Move to'), ...names.map(n => item(n, () => moveRecords([record], n))),
     ...(others.length ? [head('Same work as'), ...others.map(o => item(o.text,
       () => takeStep('Counted once', d => { d.same.push([record.id, o.id]); })))] : []),
@@ -1271,13 +1416,8 @@ function openRecordMenu(anchor, record) {
       d.same = d.same.filter(ids => !ids.includes(record.id));
       d.ignore.push(record.id);
     })), ...(record.kind === 'capture'
-      ? [item('Remove it from capture.txt', () => removeNote(record))] : []));
-  $('bmenu').showPopover();
-  const at = anchor.getBoundingClientRect();
-  const box = $('bmenu').getBoundingClientRect();
-  $('bmenu').style.left = `${Math.max(8, at.right - box.width)}px`;
-  $('bmenu').style.top = `${Math.max(8, Math.min(at.bottom + 2, innerHeight - box.height - 8))}px`;
-  $('bmenu').querySelector('button')?.focus();
+      ? [item('Remove it from capture.txt', () => removeNote(record))] : []),
+  ]);
 }
 
 /* a block dropped on a Project of the strip goes there */
@@ -1388,6 +1528,8 @@ function showBoard(on) {
   if (!on) document.body.classList.remove('fields');
   applyLayout();
   $('board').hidden = !on;
+  /* one status line and one unsaved mark, wherever the header is */
+  (on ? $('bfolder') : $('evidence')).after($('dirty'), $('status'));
   $('layout').classList.toggle('on', on);
   try {
     localStorage.setItem('layout', on ? 'board' : '');
@@ -1422,7 +1564,10 @@ function initBoard() {
   $('bline').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if ('out' in b.dataset) leaveOutPlaces();
+    if (b.id === 'bread') {
+      if (ev.snapshot?.refreshed) openSources(b);
+      else refreshNow();
+    } else if ('out' in b.dataset) leaveOutPlaces();
     else if (b.dataset.by) nudge(Number(b.dataset.by));
     else if ('amount' in b.dataset) {
       bd.amount = Number(b.dataset.amount) || null;
@@ -1473,7 +1618,12 @@ function initBoard() {
   fields.addEventListener('paste', pasteImage);
   fields.addEventListener('drop', dropImage);
   $('btoast').lastElementChild.addEventListener('click', undoStep);
-  $('brefresh').addEventListener('click', () => $('ev-refresh').click());
+  $('bmore').addEventListener('click', openMenu);
+  for (const id of ['bname', 'bmissing']) {
+    $(id).addEventListener('click', () => openWeekList().catch(e => setStatus('Week list failed: ' + e.message)));
+  }
+  $('bprev').addEventListener('click', () => stepWeek(-1));
+  $('bnext').addEventListener('click', () => stepWeek(1));
   $('editor').addEventListener('beforeinput', textWillChange);
   $('editor').addEventListener('input', noteTyping);
   document.addEventListener('keydown', boardKeydown);

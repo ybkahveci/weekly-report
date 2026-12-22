@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, openBoardWith, readStored, remembered, strip, summaryJson, writeStored,
+  block, blocks, openBoardWith, readStored, refreshBoard, remembered, strip, summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n${['Alpha', 'Beta', 'Gamma'].map(n =>
@@ -82,7 +82,7 @@ test('set time stays when a Refresh brings new records, which share the rest', a
     '.weekly-report/evidence/pc1.json': summary([...COMMITS,
       commit('gamma', '14', 'c1c1c1c'), commit('gamma', '15', 'c2c2c2c')]),
   });
-  await page.click('#brefresh');
+  await refreshBoard(page);
   await expect(block(page, '15', 'Gamma')).toBeVisible();
   expect(await blocks(page, '2026-12-15')).toEqual([['Alpha', '5h'], ['Gamma', '≈3h']]);
   /* nothing is left of Monday, so Gamma's block asks */
@@ -114,6 +114,6 @@ test('a shortened day shares less and lowers the Days due', async ({ page }) => 
 
 test('a day with more than its hours recorded says so', async ({ page }) => {
   await writeStored(page, { 'capture.txt': '2026-12-15 @gamma 10h long test\n' });
-  await page.click('#brefresh');
+  await refreshBoard(page);
   await expect(page.locator('.bcol[data-date="2026-12-15"] .bover')).toHaveText('10h');
 });

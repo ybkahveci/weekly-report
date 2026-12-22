@@ -7,7 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, clipboard, editor, openBoard, openBoardWith, openWith, readStored, remembered, strip, summaryJson,
+  block, clipboard, editor, openBoard, openBoardWith, openWith, readStored, refreshBoard, remembered, strip,
+  summaryJson,
 } from './helpers.js';
 
 const report = days => `---\nweek: 51\n---\n\n${['Alpha', 'Beta', 'Others'].map((n, i) =>
@@ -62,7 +63,7 @@ test('changing time after confirming reopens only the Projects it touches', asyn
   expect(await heads(page)).toEqual(['Alpha - ~1.25 days', 'Beta - 1.5 days', 'Others - 0 days']);
   await expect(main(page)).toHaveText('Yes, that was my week');
 
-  await page.click('#copy');
+  await page.keyboard.press('Control+Shift+c');
   await expect(page.locator('#status')).toHaveText('Not copied: Alpha: Proposed Days need review');
   await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Alpha');
   await main(page).click();
@@ -89,7 +90,7 @@ test('an older Report opens folded, with its own figures beside the estimate', a
   await openBoard(page);
   await expect(page.locator('#bweek')).toBeHidden();
   await expect(main(page)).toHaveText('Copy email');
-  await page.click('#brefresh');
+  await refreshBoard(page);
   await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
   await page.locator('#bfold').click();
   await expect(block(page, '15', 'Alpha')).toBeVisible();
