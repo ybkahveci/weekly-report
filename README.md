@@ -180,11 +180,14 @@ writing checks: repeated words, empty bullets, and projects whose day
 count disagrees with their *This week* items.
 
 **New week** is the only way to create a Report, and needs no terminal,
-AI or network. It suggests the previous ISO week from Monday to Wednesday
-and the current one from Thursday on, shows the dates, and lets you pick
-another week or several consecutive ones. A week belongs to at most one
-Report: if the selection touches a week that is already covered, it shows
-the covering Reports (**Open existing**) and creates nothing. The Draft
+AI or network. It creates one week at a time. It suggests the previous ISO
+week from Monday to Wednesday and the current one from Thursday on, shows
+the dates, and lets you pick another week. Missing weeks, the weeks among
+the 8 before the suggested one that no Report covers, come first: the
+button counts them (`New week · 2 missing`) and the dialog lists them and
+selects the oldest. A week belongs to at most one Report: if the selected
+week is already covered, it shows the covering Report (**Open existing**)
+and creates nothing. Rename can still combine weeks into one Report. The Draft
 starts from the nearest Report that ends before the new period (not the
 latest file name): Projects, subtitles, *Status* and *Upcoming* carry
 over, while the period's work, Days (`_`, unfilled) and productivity start

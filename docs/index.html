@@ -256,6 +256,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .wkrow input { width: 76px !important; margin: 0 !important; }
 .wkdates { font-size: 13px; font-weight: 600; margin: 12px 0 8px; }
 #wk-cover p { font-size: 12.5px; margin: 6px 0; }
+#wk-missing { margin: 0 0 12px; }
+#wk-missing p { font-size: 12.5px; margin: 0 0 6px; }
+.wkmiss { display: block; width: 100%; text-align: left; margin: 0 0 4px; }
 .wkopen { display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0; }
 .wkopen code { flex: 1; }
 .dialog button { font: 13px system-ui; padding: 6px 14px; border-radius: 4px;
@@ -395,7 +398,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
   <select id="file" title="Open a report"></select>
   <button id="rename" title="Rename report file">✎</button>
   <span id="dirty" hidden title="Unsaved changes">●</span>
-  <button id="new" title="Create a Report for a week or several">New week</button>
+  <button id="new" title="Create a Report for one week">New week</button>
   <button id="history" title="Days per project, timeline, search and export">History</button>
   <span id="status"></span>
   <span class="grow"></span>
@@ -588,10 +591,10 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <h3>New week</h3>
     <p class="dhint">A Report covers whole ISO weeks, Monday to Sunday, and a
       week belongs to at most one Report.</p>
+    <div id="wk-missing"></div>
     <div class="wkrow">
       <label class="inline">Year<input id="wk-year" type="number" min="2000" max="2100"></label>
       <label class="inline">Week<input id="wk-first" type="number" min="1" max="53"></label>
-      <label class="inline">Weeks<input id="wk-count" type="number" min="1" max="8"></label>
     </div>
     <p id="wk-dates" class="wkdates"></p>
     <div id="wk-cover"></div>

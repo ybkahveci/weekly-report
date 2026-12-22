@@ -78,7 +78,8 @@ test('a name for a week its year lacks never seeds the next Draft', async ({ pag
   await page.clock.setFixedTime(new Date('2026-01-01T09:00:00Z'));
   await openWith(page, { '2025-W52.md': ALPHA, '2025-W53.md': GAMMA });
   await page.click('#new');
-  await expect(page.locator('#wk-first')).toHaveValue('1');
+  await page.fill('#wk-year', '2026');
+  await page.fill('#wk-first', '1');
   await page.locator('#wk-create').click();
   await expect(page.locator('#file')).toHaveValue('2026-W01.md');
   const text = await readStored(page, '2026-W01.md');
@@ -90,7 +91,7 @@ test('a copy covers no week, and New week names it', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-08T09:00:00Z'));
   await openWith(page, { '2026-W41-pc-conflict.md': ALPHA });
   await page.click('#new');
-  await expect(page.locator('#wk-first')).toHaveValue('41');
+  await page.fill('#wk-first', '41');
   await expect(page.locator('#wk-create')).toBeEnabled();
   await expect(page.locator('#wk-cover')).toHaveText(
     '2026-W41-pc-conflict.md: not a Report: looks like a copy of 2026-W41.md');
@@ -121,7 +122,7 @@ test('overlapping Reports name each other and refuse export', async ({ page }) =
   await page.click('#copy');
   await expect(status(page)).toHaveText('Not copied: week 42 is also covered by 2026-W41-42.md');
   await page.click('#new');
-  await expect(page.locator('#wk-first')).toHaveValue('42');
+  await page.fill('#wk-first', '42');
   await expect(page.locator('#wk-create')).toBeDisabled();
   await expect(page.locator('#wk-cover'))
     .toContainText('Week 42 is covered by 2026-W41-42.md and 2026-W42.md: remove or rename one');

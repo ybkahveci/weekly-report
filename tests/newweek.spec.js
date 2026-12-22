@@ -47,6 +47,7 @@ const create = page => page.locator('#wk-create');
 
 async function newWeek(page) {
   await page.click('#new');
+  await page.fill('#wk-first', '41');
   await create(page).click();
   await expect(page.locator('#file')).toHaveValue(/W41/);
 }
@@ -106,6 +107,7 @@ test('the first Report starts from an empty structure', async ({ page }) => {
   await page.clock.setFixedTime(THU_W41);
   await openWith(page, {});
   await page.click('#empty-new');
+  await page.fill('#wk-first', '41');
   await create(page).click();
   await expect(page.locator('#file')).toHaveValue('2026-W41.md');
   const text = await readStored(page, '2026-W41.md');
@@ -115,7 +117,7 @@ test('the first Report starts from an empty structure', async ({ page }) => {
 
 test('Wednesday suggests the previous week, Thursday the current one', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-10-07T21:00:00Z'));
-  await openWith(page, { '2026-W38.md': W40 });
+  await openWith(page, { '2026-W32-40.md': W40 });
   await page.click('#new');
   await expect(page.locator('#wk-first')).toHaveValue('40');
   await expect(dates(page)).toHaveText('Mon 28 Sep 2026 to Sun 4 Oct 2026');
@@ -128,7 +130,7 @@ test('Wednesday suggests the previous week, Thursday the current one', async ({ 
 
 test('early January suggests the last ISO week of the previous year', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2027-01-06T10:00:00Z'));
-  await openWith(page, { '2026-W51.md': W40 });
+  await openWith(page, { '2026-W45-52.md': W40 });
   await page.click('#new');
   await expect(page.locator('#wk-year')).toHaveValue('2026');
   await expect(page.locator('#wk-first')).toHaveValue('53');
@@ -138,29 +140,15 @@ test('early January suggests the last ISO week of the previous year', async ({ p
   expect(await readStored(page, '2026-W53.md')).toMatch(/^---\nweek: 53\n/);
 });
 
-test('two weeks make one Report named and labelled for both', async ({ page }) => {
-  await page.clock.setFixedTime(THU_W41);
-  await openWith(page, { '2026-W40.md': W40 });
-  await page.click('#new');
-  await page.fill('#wk-first', '41');
-  await page.fill('#wk-count', '2');
-  await expect(dates(page)).toHaveText('Mon 5 Oct 2026 to Sun 18 Oct 2026');
-  await create(page).click();
-  await expect(page.locator('#file')).toHaveValue('2026-W41-42.md');
-  expect(await readStored(page, '2026-W41-42.md')).toMatch(/^---\nweek: 41 & 42\n/);
-});
 
-test('a selection touching Covered weeks creates nothing', async ({ page }) => {
+test('a Covered week creates nothing', async ({ page }) => {
   await page.clock.setFixedTime(THU_W41);
   await openWith(page, { '2026-W41.md': W40, '2026-W44-45.md': W42 });
   await page.click('#new');
-  await page.fill('#wk-first', '40');
-  await page.fill('#wk-count', '3');
+  await page.fill('#wk-first', '41');
   await expect(create(page)).toBeDisabled();
   await expect(page.locator('#wk-cover .wkopen code')).toHaveText(['2026-W41.md']);
-  await expect(page.locator('#wk-cover')).toContainText('Not yet covered: weeks 40, 42');
   await page.fill('#wk-first', '45');
-  await page.fill('#wk-count', '1');
   await expect(page.locator('#wk-cover .wkopen code')).toHaveText(['2026-W44-45.md']);
   await page.keyboard.press('Enter');
   expect(await listStored(page)).toEqual(['2026-W41.md', '2026-W44-45.md']);
@@ -170,6 +158,7 @@ test('a Report synced in while the dialog is open blocks Create', async ({ page 
   await page.clock.setFixedTime(THU_W41);
   await openWith(page, { '2026-W40.md': W40 });
   await page.click('#new');
+  await page.fill('#wk-first', '41');
   await expect(create(page)).toBeEnabled();
   await writeStored(page, { '2026-W41-42.md': W42 });
   await create(page).click();
@@ -198,6 +187,7 @@ test('Open existing opens the covering Report unchanged', async ({ page }) => {
   await openWith(page, { '2026-W41.md': W40, '2026-W42.md': W42 });
   await expect(page.locator('#file')).toHaveValue('2026-W42.md');
   await page.click('#new');
+  await page.fill('#wk-first', '41');
   const open = page.getByRole('button', { name: 'Open existing' });
   await expect(open).toHaveClass(/primary/);
   await open.click();
@@ -206,12 +196,3 @@ test('Open existing opens the covering Report unchanged', async ({ page }) => {
   expect(await readStored(page, '2026-W41.md')).toBe(W40);
 });
 
-test('a period spanning two ISO week-years is refused', async ({ page }) => {
-  await page.clock.setFixedTime(THU_W41);
-  await openWith(page, { '2026-W40.md': W40 });
-  await page.click('#new');
-  await page.fill('#wk-first', '52');
-  await page.fill('#wk-count', '3');
-  await expect(page.locator('#wk-msg')).toHaveText('A Report\'s weeks must be in one ISO week-year');
-  await expect(create(page)).toBeDisabled();
-});

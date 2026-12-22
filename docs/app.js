@@ -1659,6 +1659,7 @@ const setStatus = t => { $('status').textContent = t; };
 async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
+  showMissingCount(files);
   const el = $('file');
   el.innerHTML = '';
   for (const f of files) {
@@ -3132,23 +3133,59 @@ function suggestedWeek(today) {
   return isoWeek(ref);
 }
 
-const wk = { files: [], suggested: null };
+/* of the 8 ISO weeks before the suggested one, those no Report covers, oldest
+   first; older gaps are history, not a Report still owed */
+function missingWeeks(files, suggested) {
+  const thursday = isoMonday(suggested.year, suggested.week).getTime() + 3 * DAY_MS;
+  const missing = [];
+  for (let back = 8; back >= 1; back--) {
+    /* read in local time, a Thursday stays in its ISO week at any UTC offset */
+    const w = isoWeek(new Date(thursday - back * 7 * DAY_MS));
+    if (!coveredBy(files, w.year, w.week)) missing.push(w);
+  }
+  return missing;
+}
+
+function showMissingCount(files) {
+  const n = missingWeeks(files, suggestedWeek(new Date())).length;
+  $('new').textContent = n ? `New week · ${n} missing` : 'New week';
+}
+
+const wk = { files: [], suggested: null, missing: [] };
 
 function selectedPeriod() {
   const year = Number($('wk-year').value);
   const first = Number($('wk-first').value);
-  const count = Number($('wk-count').value);
-  return { year, first, last: first + count - 1, count };
+  return { year, first, last: first };
 }
 
 function periodProblem(p) {
-  if (![p.year, p.first, p.count].every(Number.isInteger) || p.count < 1) {
-    return 'Enter a year, a week and a number of weeks';
-  }
+  if (![p.year, p.first].every(Number.isInteger)) return 'Enter a year and a week';
   const max = weeksInYear(p.year);
   if (p.first < 1 || p.first > max) return `${p.year} has weeks 1 to ${max}`;
-  if (p.last > max) return 'A Report\'s weeks must be in one ISO week-year';
   return null;
+}
+
+function renderMissing() {
+  const box = $('wk-missing');
+  box.innerHTML = '';
+  if (!wk.missing.length) return;
+  const head = document.createElement('p');
+  head.textContent = `No Report yet for ${wk.missing.length === 1 ? 'this week' : 'these weeks'}:`;
+  box.append(head);
+  for (const w of wk.missing) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'wkmiss';
+    row.dataset.week = `${w.year}-${w.week}`;
+    row.textContent = `Week ${w.week} · ${periodDates({ year: w.year, first: w.week, last: w.week })}`;
+    row.onclick = () => {
+      $('wk-year').value = w.year;
+      $('wk-first').value = w.week;
+      renderWeekDialog();
+    };
+    box.append(row);
+  }
 }
 
 function renderWeekDialog() {
@@ -3158,23 +3195,16 @@ function renderWeekDialog() {
   cover.innerHTML = '';
   $('wk-msg').textContent = problem || '';
   $('wk-dates').textContent = '';
+  for (const row of $('wk-missing').children) {
+    row.classList.toggle('primary', row.dataset.week === `${p.year}-${p.first}`);
+  }
   if (problem) {
     $('wk-create').disabled = true;
     return;
   }
   $('wk-dates').textContent = periodDates(p);
 
-  const covering = [];
-  const uncovered = [];
-  const overlaps = [];
-  for (let w = p.first; w <= p.last; w++) {
-    const by = coveringAll(wk.files, p.year, w);
-    if (!by.length) uncovered.push(w);
-    for (const f of by) if (!covering.includes(f)) covering.push(f);
-    if (by.length > 1) {
-      overlaps.push(`Week ${w} is covered by ${by.join(' and ')}: remove or rename one`);
-    }
-  }
+  const covering = coveringAll(wk.files, p.year, p.first);
   $('wk-create').disabled = covering.length > 0;
   for (const f of wk.files) {
     const r = reportWeeks(copiedReport(f) || '');
@@ -3187,7 +3217,7 @@ function renderWeekDialog() {
 
   const note = document.createElement('p');
   note.textContent = 'Already covered, so nothing will be created. Open the ' +
-    'Report or choose weeks that are not covered.';
+    'Report or choose a week that is not covered.';
   cover.append(note);
   const s = wk.suggested;
   for (const f of covering) {
@@ -3207,25 +3237,24 @@ function renderWeekDialog() {
     line.append(code, open);
     cover.append(line);
   }
-  for (const text of overlaps) {
-    const line = document.createElement('p');
-    line.textContent = text;
-    cover.append(line);
+  if (covering.length > 1) {
+    const overlap = document.createElement('p');
+    overlap.textContent = `Week ${p.first} is covered by ${covering.join(' and ')}: ` +
+      'remove or rename one';
+    cover.append(overlap);
   }
-  const free = document.createElement('p');
-  free.textContent = uncovered.length
-    ? `Not yet covered: week${uncovered.length === 1 ? '' : 's'} ${uncovered.join(', ')}`
-    : 'Every selected week is covered.';
-  cover.append(free);
 }
 
 async function openWeekDialog() {
   await flushSave();
   wk.files = await listFiles();
   wk.suggested = suggestedWeek(new Date());
-  $('wk-year').value = wk.suggested.year;
-  $('wk-first').value = wk.suggested.week;
-  $('wk-count').value = 1;
+  wk.missing = missingWeeks(wk.files, wk.suggested);
+  showMissingCount(wk.files);
+  const start = wk.missing[0] || wk.suggested;
+  $('wk-year').value = start.year;
+  $('wk-first').value = start.week;
+  renderMissing();
   renderWeekDialog();
   $('weekview').classList.add('open');
   $('wk-first').focus();
@@ -3235,7 +3264,7 @@ $('new').addEventListener('click', () => {
   if (!state.dir) return;
   openWeekDialog().catch(e => setStatus('New week failed: ' + e.message));
 });
-for (const id of ['wk-year', 'wk-first', 'wk-count']) {
+for (const id of ['wk-year', 'wk-first']) {
   $(id).addEventListener('input', renderWeekDialog);
 }
 $('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
