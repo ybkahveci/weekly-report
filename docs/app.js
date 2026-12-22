@@ -3543,18 +3543,20 @@ function evidenceWarning() {
   return n ? ` · ${plural(n, 'Evidence record')} unassigned` : '';
 }
 
+/* the records a missing or unreadable source gave before, and when */
 function staleNotes(origins) {
   const notes = [];
   const machines = new Map();
   for (const [origin, info] of Object.entries(origins)) {
-    const when = info.available ? `as of ${timeLabel(info.available)}` : 'not available yet';
+    if (!info.available) continue;
+    const when = `as of ${timeLabel(info.available)}`;
     if (origin === 'capture') {
       if (info.missing) notes.push(`capture.txt is missing: its entries are ${when}`);
       continue;
     }
     const [machine, , source] = origin.split(':');
     if (info.unreadable) {
-      notes.push(`${machine} could not read ${source} (${info.unreadable}): its records are ${when}`);
+      notes.push(`${machine} could not read ${source}: its records are ${when}`);
     } else if (info.missing && !machines.has(machine)) {
       machines.set(machine, when);
     }
@@ -3563,6 +3565,49 @@ function staleNotes(origins) {
     notes.push(`${machine} has no summary: its records are ${when}`);
   }
   return notes;
+}
+
+/* two hourly runs missed: the helper is apparently not running */
+const STALLED_MS = 2 * 3600000;
+
+/* what each source gave at the last Refresh, told apart: a source that
+   could not be read is never shown as one without records */
+function freshnessLines(snap, dates) {
+  const lines = [];
+  const add = (text, cls) => lines.push({ text, cls });
+  const count = (n, what) => (n ? plural(n, what) : `no ${what}s in this period`);
+  const capture = snap.origins.capture;
+  if (!capture) add('capture.txt · not found');
+  else if (!capture.missing) {
+    add(`capture.txt · changed ${timeLabel(capture.available)} · ` +
+      (capture.records ? `${plural(capture.records, 'entry')} in this period`
+        .replace('entrys', 'entries') : 'no entries in this period'));
+  }
+  const machines = Object.entries(snap.machines || {}).sort(([a], [b]) => a.localeCompare(b));
+  if (!machines.length) {
+    add('No helper evidence: no machine has written a summary into this folder, ' +
+      'so commits and sessions are completed by hand', 'warn');
+  }
+  for (const [machine, info] of machines) {
+    const age = Date.parse(snap.refreshed) - Date.parse(info.written);
+    const stalled = age > STALLED_MS
+      ? ` · apparently not running: its summary is ${plural(Math.floor(age / 3600000), 'hour')} old`
+      : '';
+    add(`${machine} · written ${timeLabel(info.written)}${stalled}`, stalled ? 'warn' : '');
+    const sources = Object.entries(snap.origins)
+      .filter(([origin]) => originMachine(origin) === machine)
+      .map(([origin, o]) => {
+        const name = origin.split(':')[2];
+        return o.unreadable ? `${name}: could not be read (${o.unreadable})`
+          : `${name}: ${count(o.records, 'record')}`;
+      });
+    if (sources.length) add(sources.join(' · '), 'evsources');
+    if (info.window?.first > dates[0]) {
+      add(`${machine} covers only from ${dayLabel(info.window.first)}: the dates before ` +
+        'have no helper evidence, so complete them by hand', 'warn');
+    }
+  }
+  return lines;
 }
 
 function recordLabel(r) {
@@ -3666,6 +3711,7 @@ function renderEvidence() {
   if ($('evpane').hidden) return;
   const body = $('ev-body');
   body.innerHTML = '';
+  $('ev-fresh').innerHTML = '';
   $('ev-stale').innerHTML = '';
   $('ev-bad').innerHTML = '';
   $('ev-count').textContent = '';
@@ -3685,12 +3731,17 @@ function renderEvidence() {
     return;
   }
   $('ev-when').textContent = `Evidence as of ${timeLabel(snap.refreshed)}`;
-  const note = (box, text) => {
+  const note = (box, text, cls = '') => {
     const d = document.createElement('div');
     d.textContent = text;
+    d.className = cls;
     $(box).append(d);
   };
+  for (const { text, cls } of freshnessLines(snap, periodDays(name))) note('ev-fresh', text, cls);
   for (const text of staleNotes(snap.origins)) note('ev-stale', text);
+  for (const { line, text } of snap.bad || []) {
+    note('ev-bad', `capture.txt line ${line} has no readable date: "${text}"; fix it in the file`);
+  }
 
   const report = parseReport($('editor').value);
   const projects = report.projects.map(p => p.name);

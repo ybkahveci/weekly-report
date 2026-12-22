@@ -92,21 +92,24 @@ function readEvidence({ capture, summaries, dates, previous }) {
   const kept = origin => before.filter(r => r.origin === origin);
   const records = [];
   const origins = {};
+  const machines = {};
+  let bad = [];
   const keep = (origin, how) => {
     records.push(...kept(origin));
     origins[origin] = { ...previous?.origins?.[origin], ...how };
   };
 
   if (capture) {
-    records.push(...parseCapture(capture.text).entries.filter(r => period.has(r.date)));
+    const parsed = parseCapture(capture.text);
+    records.push(...parsed.entries.filter(r => period.has(r.date)));
+    bad = parsed.bad;
     origins.capture = { available: capture.modified };
   } else if (previous?.origins?.capture) {
     keep('capture', { missing: true });
   }
 
-  const machines = new Set();
   for (const { machine, summary } of summaries) {
-    machines.add(machine);
+    machines[machine] = { written: summary.written, window: summary.window };
     const all = summaryRecords(machine, summary);
     const start = summary.window?.first ?? '';
     for (const source of summary.sources || []) {
@@ -122,7 +125,7 @@ function readEvidence({ capture, summaries, dates, previous }) {
     }
   }
   for (const origin of Object.keys(previous?.origins || {})) {
-    if (origin !== 'capture' && !machines.has(originMachine(origin))) {
+    if (origin !== 'capture' && !(originMachine(origin) in machines)) {
       keep(origin, { missing: true });
     }
   }
@@ -135,9 +138,14 @@ function readEvidence({ capture, summaries, dates, previous }) {
   }
   const known = new Set(before.map(r => r.id));
   const list = [...unique.values()].sort((a, b) => a.date.localeCompare(b.date));
+  for (const [origin, info] of Object.entries(origins)) {
+    if (!info.unreadable) info.records = list.filter(r => r.origin === origin).length;
+  }
   return {
     records: list,
     origins,
+    machines,
+    bad,
     added: previous ? list.filter(r => !known.has(r.id)).map(r => r.id) : [],
   };
 }

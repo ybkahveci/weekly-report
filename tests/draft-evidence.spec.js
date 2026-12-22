@@ -238,3 +238,54 @@ test('New week reads the Evidence once, when it creates the Draft', async ({ pag
   await expect(project(page, 'Beta').locator('.evrec')).toHaveText([/reviewed the plan · 2h · hint @beta/]);
   expect((await snapshot(page)).records.map(r => r.text)).toEqual(['reviewed the plan']);
 });
+
+const fresh = page => page.locator('#ev-fresh');
+const written = (json, at) => JSON.stringify({ ...JSON.parse(json), written: at });
+
+test('Refresh tells when each machine and source last wrote, and flags a stalled helper', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T12:00:00Z'));
+  await openWith(page, {
+    '2026-W51.md': report(),
+    'capture.txt': '2026-12-15 @beta reviewed the plan\nlast tuesday fixed the rig\n',
+    '.weekly-report/evidence/pc1.json': written(summary('pc1', {
+      commits: [{ repo: 'alpha', date: '2026-12-16', hash: 'a1a1a1a', subject: 'Tune the AGC' }],
+      sources: [
+        { name: 'alpha', kind: 'repo', status: 'ok', records: 1 },
+        { name: 'beta', kind: 'repo', status: 'ok', records: 0 },
+        { name: 'claude', kind: 'sessions', status: 'unreadable', reason: 'Permission denied: /home/x/.claude/projects' },
+      ],
+    }), '2026-12-21T11:55:00+00:00'),
+    '.weekly-report/evidence/pc2.json': summary('pc2'),
+  });
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await expect(fresh(page).locator('div')).toHaveText([
+    /^capture\.txt · changed .* · 1 entry in this period$/,
+    'pc1 · written Mon 21 Dec 11:55',
+    'alpha: 1 record · beta: no records in this period · claude: could not be read (Permission denied: /home/x/.claude/projects)',
+    'pc2 · written Mon 21 Dec 09:00 · apparently not running: its summary is 3 hours old',
+    'claude: no records in this period',
+  ]);
+  await expect(page.locator('#ev-bad')).toHaveText(
+    'capture.txt line 2 has no readable date: "last tuesday fixed the rig"; fix it in the file');
+});
+
+test('a period starting before a summary\'s window says so for that machine', async ({ page }) => {
+  const w47 = report().replace('week: 51', 'week: 47');
+  await openWith(page, { '2026-W47.md': w47, '.weekly-report/evidence/pc1.json': summary('pc1') });
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await expect(fresh(page)).toContainText(
+    'pc1 covers only from Sun 22 Nov: the dates before have no helper evidence, so complete them by hand');
+});
+
+test('without any summary the Draft says so and still exports', async ({ page }) => {
+  await openWith(page, { '2026-W51.md': report('1') });
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await expect(fresh(page)).toContainText(
+    'No helper evidence: no machine has written a summary into this folder, so commits and sessions are completed by hand');
+  await expect(fresh(page)).toContainText('capture.txt · not found');
+  await page.click('#copy');
+  await expect(page.locator('#status')).toHaveText(/^Copied/);
+});

@@ -119,9 +119,16 @@ next Refresh, never just by opening it.
   of a date as the same work and ignoring a record apply to this Report
   only; **Remember** turns an assignment into an association for every
   Report. Records new since the last Refresh are highlighted.
+- Refresh shows when the Capture file changed and when each machine
+  wrote its summary, with each source's records in the period. A source
+  the helper could not read never reads as one without records; a
+  summary more than two hours old means its helper is apparently not
+  running; dates before a summary's 30-day window are completed by hand.
 - When the Capture file or a machine's summary goes missing, or a source
   turns unreadable, its last records stay, marked with when they were
   last available. Unassigned records warn on export but never block it.
+- A Capture line without a readable date is shown for you to fix in the
+  file.
 
 The decisions live in `.weekly-report/snapshots/<Report>.json` and the
 remembered associations in `.weekly-report/associations.json`, never in
