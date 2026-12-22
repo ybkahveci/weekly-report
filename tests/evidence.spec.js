@@ -352,3 +352,12 @@ test('install without the setting refuses and installs nothing', async () => {
   expect(existsSync(unitDir())).toBe(false);
   expect(await calls()).toEqual([]);
 });
+
+test('a subject holding a line separator is one record, not the end of the run', async () => {
+  const hash = commit(await repo('alpha'), 'before\u2028between\fafter', noon(1));
+  const run = helper();
+  expect(run.stderr).toBe('');
+  expect(run.status).toBe(0);
+  expect((await summary()).commits).toEqual([
+    { repo: 'alpha', date: ago(1), hash, subject: 'before\u2028between\fafter' }]);
+});

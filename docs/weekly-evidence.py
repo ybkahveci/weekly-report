@@ -159,12 +159,14 @@ def commits(repo: Path, first: date, last: date) -> list[dict]:
         repo,
         "log",
         "--branches",
+        "--no-show-signature",
         f"--since={first - timedelta(days=1)}",
         "--date=format-local:%Y-%m-%d",
         "--format=%h%x00%ae%x00%ad%x00%s",
     )
     found = []
-    for line in reversed(log.splitlines()):
+    # not splitlines(): a subject may hold a form feed or U+2028
+    for line in reversed(log.split("\n")[:-1]):
         short, author, day, subject = line.split("\0", 3)
         if author.lower() == email and str(first) <= day <= str(last):
             found.append(
