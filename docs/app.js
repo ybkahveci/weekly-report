@@ -1592,7 +1592,7 @@ async function saveSettings(raw) {
 /* .git and other dot entries stay out of exports */
 const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE]);
 const IMPORTABLE =
-  /^(?:[^/]+\.md|leave\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif))$/i;
+  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif))$/i;
 
 async function collectFiles(dir, prefix = '') {
   const out = [];

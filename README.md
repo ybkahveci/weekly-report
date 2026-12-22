@@ -41,14 +41,24 @@ capture fixed the bench rig
 capture -d "last fri" @alpha 3h bench test of the receiver
 ```
 
-`bin/capture` appends `YYYY-MM-DD` and your text to `capture.txt` in
-OneDrive Documents, beside `weekly-reports/` and outside this repo, and
-prints the line. Only the outcome is required; an `@project` hint and a
-rough duration (`30m`, `3h`) are optional, and no duration means unknown,
-not zero. `-d` takes the day the work happened (`2026-12-18`,
-`yesterday`, `last fri`; never a future day). Put `bin/` on your `PATH`
-or link the script into `~/.local/bin`; `WEEKLY_CAPTURE_FILE` points it
-elsewhere. Fix mistakes in the file by hand.
+`bin/capture` appends `YYYY-MM-DD` and your text to `capture.txt` in the
+Reports folder, so folder sync carries it with the Reports, and prints the
+line. Only the outcome is required; an `@project` hint and a rough
+duration (`30m`, `3h`) are optional, and no duration means unknown, not
+zero. `-d` takes the day the work happened (`2026-12-18`, `yesterday`,
+`last fri`; never a future day). Put `bin/` on your `PATH` or link the
+script into `~/.local/bin`. Fix mistakes in the file by hand.
+
+Each machine names its Reports folder in one setting file,
+`~/.config/weekly-report/config` (or under `$XDG_CONFIG_HOME`), one
+`key = value` per line, `#` for comments:
+
+```ini
+reports = ~/OneDrive/Documents/weekly-reports
+```
+
+Without it `capture` refuses and records nothing. A `capture.txt` kept
+beside the Reports folder by an older version moves into it by hand.
 
 ## Deploy
 
