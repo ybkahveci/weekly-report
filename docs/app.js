@@ -3146,9 +3146,6 @@ document.addEventListener('keydown', e => {
 /* new week dialog */
 
 const DAY_MS = 86400000;
-/* spelled out here: locale formatting varies between browsers */
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function weeksInYear(year) {
   return isoWeek(new Date(year, 11, 28)).week;
@@ -3441,11 +3438,6 @@ const ev = {
 };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function dayLabel(date) {
-  const d = new Date(`${date}T00:00:00Z`);
-  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
-}
 
 function timeLabel(iso) {
   const d = new Date(iso);
@@ -3819,7 +3811,7 @@ function freshnessLines(snap, dates) {
       });
     if (sources.length) add(sources.join(' · '), 'evsources');
     if (info.window?.first > dates[0]) {
-      add(`${machine} covers only from ${dayLabel(info.window.first)}: the dates before ` +
+      add(`${machine} covers only from ${workDay(info.window.first).label}: the dates before ` +
         'have no helper evidence, so complete them by hand', 'warn');
     }
   }
@@ -3851,7 +3843,7 @@ function evidenceRow(p, { projects, items, targets, partners, dated, item }) {
   row.classList.toggle('stale', Boolean(origin.missing || origin.unreadable));
 
   const parts = [recordLabel(r)];
-  if (dated) parts.unshift(dayLabel(r.date));
+  if (dated) parts.unshift(workDay(r.date).label);
   if (p.reason) parts.push(p.reason);
   else if (r.kind === 'capture' && r.hint && !p.ignored) parts.push(`hint @${r.hint}`);
   if (p.candidates?.length) parts.push(`candidates: ${p.candidates.join(', ')}`);
@@ -3982,7 +3974,7 @@ function basisLine(name, d, multiWeek) {
 
 /* "9h = 1.13 days → ~1.25: Report-wide rounding gave this Project the last quarter" */
 function totalLine(h, minutes, proposal) {
-  const amount = `${durationText(minutes)} = ${(minutes / 480).toFixed(2)} days`;
+  const amount = `${durationText(minutes)} = ${(minutes / DAY_MINUTES).toFixed(2)} days`;
   if (h.state === 'confirmed') {
     const contradicted = h.days === 0 && minutes > 0;
     return {
@@ -4065,7 +4057,7 @@ const HOURS_CHOICES = [[480, '8h'], [360, '6h'], [240, '4h'], [120, '2h']];
 
 /* "Fri 18 Dec · short day: 4h · Beta 3h, unassigned 1h" */
 function periodLine(date, given, per, names) {
-  const parts = [dayLabel(date)];
+  const parts = [workDay(date).label];
   if (given === 0) parts.push('time off');
   else if (given !== undefined) {
     parts.push(`${workDay(date).weekday ? 'short day' : 'worked'}: ${durationText(given)}`);
@@ -4230,7 +4222,7 @@ function renderEvidence() {
       day.className = 'evdate';
       const label = document.createElement('div');
       label.className = 'evday';
-      label.textContent = dayLabel(date);
+      label.textContent = workDay(date).label;
       day.append(label);
       const same = mine.filter(p => p.record.date === date);
       for (const p of same) {
