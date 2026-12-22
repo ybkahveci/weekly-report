@@ -223,6 +223,94 @@ function leaveOutPlaces() {
 const projectIndex = name =>
   splitSections($('editor').value).sections.findIndex(s => parseHeading(s.name).name === name);
 
+/* ------------------------------------------------------------------ the time */
+
+const STEP = 15;
+
+/* the minutes a date's Projects get when one block gains or loses time: the
+   day keeps its length, so its neighbour gives or takes what the empty part
+   does not */
+function stretched(c, project, by) {
+  const mine = c.blocks.filter(b => b.project);
+  const i = mine.findIndex(b => b.project === project);
+  const near = [mine[i + 1], mine[i - 1]].find(b => b?.minutes);
+  const empty = emptyMinutes(c);
+  let to = Math.max(STEP, Math.round((mine[i].minutes + by) / STEP) * STEP);
+  const change = to - mine[i].minutes;
+  const gives = near && (change > empty || (change < 0 && !empty));
+  if (!gives) return { [project]: to };
+  let left = near.minutes - (change > 0 ? change - empty : change);
+  if (left < STEP) {
+    to -= STEP - left;
+    left = STEP;
+  }
+  return { [project]: to, [near.project]: left };
+}
+
+const boardNow = () => {
+  const { per } = currentEstimate();
+  return boardDates({ per, placed: placedEvidence() });
+};
+const columnOf = id => boardNow().find(c => c.date === id.split('|')[0]);
+
+const setTime = (d, date, minutes) => { d.time[date] = { ...d.time[date], ...minutes }; };
+
+function nudge(by) {
+  const project = projectOf(bd.sel);
+  if (!project) return;
+  const c = columnOf(bd.sel);
+  if (!c.blocks.some(b => b.id === bd.sel && b.minutes)) return;
+  takeStep(`${project} on ${workDay(c.date).label}`, d => setTime(d, c.date, stretched(c, project, by)));
+}
+
+/* a day's edge follows the pointer; the whole drag is one step */
+function startStretch(e) {
+  const id = e.target.closest('.bk').dataset.id;
+  const c = columnOf(id);
+  const project = projectOf(id);
+  if (!ev.snapshot) return;
+  e.preventDefault();
+  const before = momentNow(`${project} on ${workDay(c.date).label}`);
+  const from = structuredClone(ev.snapshot.decisions.time);
+  let last = 0;
+  Object.assign(bd, { sel: id, at: projectIndex(project) });
+  const move = m => {
+    const by = Math.round((m.clientY - e.clientY) / BLOCK_SCALE / STEP) * STEP;
+    if (by === last) return;
+    last = by;
+    ev.snapshot.decisions.time = structuredClone(from);
+    if (by) setTime(ev.snapshot.decisions, c.date, stretched(c, project, by));
+    acting(proposeDays);
+  };
+  const stop = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+    renderBoard();
+    if (!last) return;
+    steps.push(before);
+    undone.length = 0;
+    say(before.label);
+    keepStep();
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
+/* a Project's whole day goes to another, with the time it was given */
+function moveBlock(id, project) {
+  const [date] = id.split('|');
+  const records = boardRecords(id);
+  const from = projectOf(id);
+  takeStep(`${workDay(date).label} moved to ${project}`, d => {
+    for (const r of records) d.assign[r.id] = project;
+    const { [from]: given, ...rest } = d.time[date] ?? {};
+    if (given === undefined) return;
+    d.time[date] = { ...rest, [project]: (rest[project] ?? 0) + given };
+  });
+}
+
 const moveRecords = (records, project) => takeStep(
   records.length === 1 ? `Moved to ${project}` : `${plural(records.length, 'record')} moved to ${project}`,
   d => { for (const r of records) d.assign[r.id] = project; });
@@ -241,7 +329,7 @@ function boardDates({ per, placed }) {
       if (!d) continue;
       blocks.push({
         id: `${date}|p|${name}`, project: name, place: null, minutes: d.timed + d.share,
-        timed: d.timed, records: records.filter(p => p.project === name).map(p => p.record),
+        timed: d.timed, set: d.set, records: records.filter(p => p.project === name).map(p => p.record),
       });
     }
     const places = openPlaces(records)
@@ -325,20 +413,30 @@ function blockLines({ records, names }, room) {
   return html.map(l => `<span class="bkl">${l}</span>`).join('');
 }
 
+/* a Project's block whose work has no time: nothing was left of the day, or
+   it was a weekend, and only the author knows */
+const asksTime = b => b.project && !b.minutes;
+const ANSWERS = [60, 120, 240];
+
 function blockHtml(b, colors) {
   const name = b.project ?? placeName(b);
-  const height = Math.max(24, Math.round(b.minutes * BLOCK_SCALE));
+  const height = asksTime(b) ? 70 : Math.max(24, Math.round(b.minutes * BLOCK_SCALE));
   const tall = height >= 58;
   /* a long name takes a second line where there is one */
   const room = Math.max(0, Math.floor((height - (tall && name.length > 22 ? 42 : 24)) / LINE));
   const cls = ['bk', b.project ? '' : 'raw', isSure(b) ? 'sure' : '', tall ? 'tall' : '',
-    b.id === bd.sel ? 'on' : ''].filter(Boolean).join(' ');
-  return `<button class="${cls}" data-id="${esc(b.id)}" aria-pressed="${b.id === bd.sel}" ` +
-    `title="${esc(b.records.map(r => r.text).join('\n'))}" style="height:${height}px` +
+    asksTime(b) ? 'asks' : '', b.id === bd.sel ? 'on' : ''].filter(Boolean).join(' ');
+  return `<div class="${cls}" data-id="${esc(b.id)}" style="height:${height}px` +
     `${b.project ? `;--t:var(--c${colors[b.project] + 1})` : ''}">` +
+    `<button class="bhit" aria-pressed="${b.id === bd.sel}" title="${esc(b.records.map(r => r.text).join('\n'))}">` +
     `<span class="bkh"><span class="bkn">${esc(name)}</span><span class="bkt">${timeText(b)}</span></span>` +
-    `${blockLines(b, room)}</button>`;
+    `${asksTime(b) ? '' : blockLines(b, room)}</button>` +
+    (asksTime(b) ? `<div class="bask"><span>How long was it?</span>${ANSWERS.map(m =>
+      `<button data-took="${m}">${durationText(m)}</button>`).join('')}</div>`
+      : b.project ? '<i class="bgrip" title="Drag to give it more or less time"></i>' : '') + '</div>';
 }
+
+const DAY_LENGTHS = [480, 360, 240, 120];
 
 function columnHtml(c, colors) {
   const day = workDay(c.date);
@@ -348,8 +446,15 @@ function columnHtml(c, colors) {
   const free = late && !c.minutes ? '<div class="bfree late">Still to come</div>'
     : empty >= 15 ? `<div class="bfree" style="height:${Math.max(26, empty * BLOCK_SCALE)}px">` +
       `<b>${durationText(empty)}</b> empty</div>` : '';
+  const length = dayLength(c.date);
+  const lengths = [...new Set([...DAY_LENGTHS, length])].sort((a, b) => b - a);
+  const over = day.weekday && c.minutes > length + 0.5
+    ? `<span class="bover" title="More than the day's ${durationText(length)}">${durationText(c.minutes)}</span>` : '';
   return `<section class="bcol${day.weekday && !late ? '' : ' we'}" data-date="${c.date}">` +
-    `<h2><span>${weekday} <b>${number}</b></span></h2>` +
+    `<h2><span>${weekday} <b>${number}</b></span>${over}${day.weekday && !(late && !c.minutes)
+      ? `<select title="How long you worked that day" aria-label="Working time on ${day.label}">${lengths.map(m =>
+        `<option value="${m}"${m === length ? ' selected' : ''}>${m ? durationText(m) : 'off'}</option>`).join('')}</select>`
+      : ''}</h2>` +
     `<div class="bstack">${c.blocks.map(b => blockHtml(b, colors)).join('')}${free}</div></section>`;
 }
 
@@ -422,11 +527,13 @@ function renderSide(name, dates) {
 }
 
 /* while something waits for a Project, the strip is where it is answered */
-function stripHtml(heads, proposals, colors, asked) {
+function stripHtml(heads, proposals, colors, asked, per) {
   return heads.map((h, i) => {
+    const minutes = per.get(h.name)?.minutes;
     const days = h.state === 'malformed' ? null : daysOf(h, proposals);
     const note = asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
-      : h.state === 'confirmed' ? 'confirmed' : 'not confirmed';
+      : [minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed']
+        .filter(Boolean).join(' · ');
     return `<button class="bp${i === bd.at && !asked.length ? ' on' : ''}" data-at="${i}" ` +
       `style="--t:var(--c${colors[h.name] + 1})"><span class="bpd">${days === null ? '?' : fmtNum(days)}</span>` +
       `<span class="bpw">${asked.length && i < 9 ? `<kbd>${i + 1}</kbd>` : ''}<span class="bpn">${esc(h.name)}</span>` +
@@ -434,7 +541,7 @@ function stripHtml(heads, proposals, colors, asked) {
   }).join('');
 }
 
-const KEY = '<span class="bkey"><i class="sure"></i>recorded</span>' +
+const KEY = '<span class="bkey"><i class="sure"></i>recorded or set by you</span>' +
   '<span class="bkey"><i></i>≈ estimated from records</span><span class="bkey"><i class="raw"></i>no Project yet</span>';
 
 /* the line under the board: the question, what is chosen, or the key */
@@ -455,10 +562,12 @@ function lineHtml(asked, chosen, names) {
   if (chosen) {
     const { b, date } = chosen;
     const estimated = b.records.filter(r => r.minutes == null).length;
-    return `<b>${workDay(date).label}, ${esc(b.project)}: ${timeText(b) || 'no time'}</b><span>` +
-      [b.timed ? `${durationText(b.timed)} recorded` : '',
-        b.minutes > b.timed ? `${aboutText(b.minutes - b.timed)} estimated from ${plural(estimated, 'record')}` : '']
-        .filter(Boolean).join(', ') + '</span><span class="grow"></span>' +
+    const how = b.set ? 'set by you' : [b.timed ? `${durationText(b.timed)} recorded` : '',
+      b.minutes > b.timed ? `${aboutText(b.minutes - b.timed)} estimated from ${plural(estimated, 'record')}` : '']
+      .filter(Boolean).join(', ');
+    return `<b>${workDay(date).label}, ${esc(b.project)}: ${timeText(b) || 'no time yet'}</b>` +
+      `<span>${how}</span><span class="grow"></span>` +
+      '<button data-by="-15">− 15m</button><button data-by="15">+ 15m</button>' +
       `<select data-move title="Give this day's records to another Project"><option value="">Move to…</option>${
         names.filter(n => n !== b.project).map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
   }
@@ -496,7 +605,7 @@ function renderBoard() {
   $('bline').classList.toggle('ask', asked.length > 0);
   $('bline').innerHTML = lineHtml(asked, chosen, heads.map(h => h.name));
   $('bstrip').classList.toggle('ask', asked.length > 0);
-  $('bstrip').innerHTML = stripHtml(heads, proposals, colors, asked);
+  $('bstrip').innerHTML = stripHtml(heads, proposals, colors, asked, per);
   $('bmain').hidden = !places.length;
   $('bmain').textContent = `Place ${plural(places.length, 'thing')}`;
   renderSide(heads[bd.at]?.name, every);
@@ -565,8 +674,12 @@ function openRecordMenu(anchor, record) {
 
 /* a block dropped on a Project of the strip goes there */
 function startBlockDrag(e) {
+  if (e.target.closest('.bgrip')) {
+    startStretch(e);
+    return;
+  }
   const block = e.target.closest('.bk');
-  if (!block || e.button) return;
+  if (!block || e.button || e.target.closest('.bask')) return;
   const from = { x: e.clientX, y: e.clientY };
   let ghost = null;
   const under = m => document.elementsFromPoint(m.clientX, m.clientY)
@@ -599,7 +712,7 @@ function startBlockDrag(e) {
     if (!to) { renderBoard(); return; }
     const name = parseHeading(splitSections($('editor').value).sections[to.dataset.at].name).name;
     if (projectOf(block.dataset.id)) {
-      moveRecords(boardRecords(block.dataset.id), name);
+      moveBlock(block.dataset.id, name);
       bd.sel = null;
     } else {
       bd.sel = block.dataset.id;
@@ -655,6 +768,7 @@ function boardKeydown(e) {
   } else if (/^[1-9]$/.test(e.key)) chooseProject(e.key - 1);
   else if (e.key === 'x') leaveOutPlaces();
   else if (e.key === 'u') undoStep();
+  else if (/^[-+=]$/.test(e.key)) nudge(e.key === '-' ? -STEP : STEP);
   else if (MOVES[e.key]) moveChoice(...MOVES[e.key]);
   else return;
   e.preventDefault();
@@ -686,6 +800,7 @@ function initBoard() {
     const b = e.target.closest('button');
     if (!b) return;
     if ('out' in b.dataset) leaveOutPlaces();
+    else if (b.dataset.by) nudge(Number(b.dataset.by));
     else if (b.dataset.alone) {
       bd.alone.add(b.dataset.alone);
       const place = openPlaces(placedEvidence()).find(p => p.place === b.dataset.alone);
@@ -696,7 +811,7 @@ function initBoard() {
   $('bline').addEventListener('change', e => {
     if (!('move' in e.target.dataset) || !e.target.value) return;
     const { value } = e.target;
-    moveRecords(boardRecords(bd.sel), value);
+    moveBlock(bd.sel, value);
     bd.sel = null;
     renderBoard();
   });
@@ -707,7 +822,20 @@ function initBoard() {
   document.addEventListener('keydown', boardKeydown);
   $('bweek').addEventListener('click', e => {
     const b = e.target.closest('.bk');
-    if (b) chooseBlock(b.dataset.id);
+    const took = Number(e.target.closest('[data-took]')?.dataset.took);
+    if (took) {
+      const [date] = b.dataset.id.split('|');
+      const project = projectOf(b.dataset.id);
+      takeStep(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
+    } else if (b && !e.target.closest('.bgrip')) chooseBlock(b.dataset.id);
+  });
+  $('bweek').addEventListener('change', e => {
+    const date = e.target.closest('.bcol').dataset.date;
+    const minutes = Number(e.target.value);
+    takeStep(`${workDay(date).label}: ${durationText(minutes)}`, d => {
+      if (minutes === DAY_MINUTES) delete d.hours[date];
+      else d.hours[date] = minutes;
+    });
   });
   $('btabs').addEventListener('click', e => {
     const b = e.target.closest('[data-side]');

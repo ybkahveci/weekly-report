@@ -474,11 +474,25 @@ body.board #outline { display: none; }
            display: flex; justify-content: space-between; align-items: center; }
 .bcol h2 b { font: 600 19px/1 "Barlow Condensed", Barlow, sans-serif; color: var(--b-text); }
 .bstack { display: flex; flex-direction: column; gap: 2px; min-height: 242px; }
-.bk { flex: none; display: flex; flex-direction: column; justify-content: flex-start; width: 100%; padding: 1px 7px; overflow: hidden; border: 0; border-radius: 0;
-      font: inherit; font-size: 13.5px; line-height: 20px; color: inherit; text-align: left; cursor: pointer;
-      border-left: 5px solid var(--t); background: color-mix(in srgb, var(--t) 15%, var(--b-panel)); }
+.bk { position: relative; flex: none; border-left: 5px solid var(--t);
+      background: color-mix(in srgb, var(--t) 15%, var(--b-panel)); }
+.bhit { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; height: 100%; padding: 1px 7px;
+        overflow: hidden; border: 0; background: none; font: inherit; font-size: 13.5px; line-height: 20px;
+        color: inherit; text-align: left; cursor: pointer; }
+.bk.asks { background: var(--b-panel); outline: 1.5px dashed var(--t); outline-offset: -1.5px; }
+.bk.asks .bhit { height: auto; }
+.bask { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 7px; font-size: 13px; color: var(--b-warn); }
+.bask span { flex-basis: 100%; }
+#board .bask button { font-size: 12.5px; border: 1px solid var(--b-line-2); background: var(--b-panel); color: var(--b-text);
+                      padding: 0 7px; cursor: pointer; }
+.bgrip { position: absolute; left: 0; right: 0; bottom: -5px; height: 10px; z-index: 3; cursor: ns-resize; touch-action: none; }
+.bgrip::after { content: ""; position: absolute; left: calc(50% - 17px); top: 3px; width: 34px; height: 4px; border-radius: 2px;
+                background: var(--b-text); opacity: 0; }
+.bk:hover .bgrip::after, .bk.on .bgrip::after { opacity: .8; }
+.bcol select { border: 0; background: none; color: var(--b-muted); font-size: 12.5px; padding: 0; cursor: pointer; }
+.bover { margin-left: auto; padding-right: 6px; color: var(--b-warn); font-weight: 600; }
 .bk.sure { background: color-mix(in srgb, var(--t) 42%, var(--b-panel)); }
-.bk.on { outline: 2.5px solid var(--b-text); position: relative; z-index: 2; }
+.bk.on { outline: 2.5px solid var(--b-text); outline-offset: 0; z-index: 2; }
 .bkh { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
 .bkl { display: block; font-size: 12.5px; line-height: 17px; color: var(--b-text-2);
        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -506,7 +520,7 @@ body.board #outline { display: none; }
       background: var(--b-sunk); padding: 5px 10px 6px; }
 .bp.on { background: color-mix(in srgb, var(--t) 22%, var(--b-panel)); }
 .bpd { font: 600 28px/1 "Barlow Condensed", Barlow, sans-serif; }
-.bpw { min-width: 0; }
+.bpw { flex: 1; min-width: 0; }
 .bpn { display: block; font-weight: 600; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; }
 .bp small { color: var(--b-muted); font-size: 12px; }
 #board button, #board select, #btoast button, .brec button { font: inherit; }

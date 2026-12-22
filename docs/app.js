@@ -3065,7 +3065,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty) {
+  if (state.dirty || evidencePending) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -3523,7 +3523,9 @@ const readSnapshot = name => fileAt(snapshotPath(name)).then(f => f.text(), () =
 function parseSnapshot(text) {
   try {
     const snap = JSON.parse(text);
-    return snap?.format === EVIDENCE_FORMAT ? snap : null;
+    if (snap?.format !== EVIDENCE_FORMAT) return null;
+    /* an earlier release knew fewer decisions */
+    return { ...snap, decisions: { ...NO_DECISIONS(), ...snap.decisions } };
   } catch {
     return null; /* half synced: the next look at the folder reads it again */
   }
@@ -3581,8 +3583,10 @@ async function moveSnapshot(from, to) {
 /* decisions come faster than writes finish; two writes of one file in
    flight could land oldest last, so they run one at a time in call order */
 let evidenceWrites = Promise.resolve();
+let evidencePending = 0;
 function inTurn(task) {
-  const run = evidenceWrites.then(task);
+  evidencePending++;
+  const run = evidenceWrites.then(task).finally(() => { evidencePending--; });
   evidenceWrites = run.catch(() => {});
   return run;
 }
@@ -3612,6 +3616,7 @@ function prunedDecisions(decisions, records, dates) {
     same: decisions.same.filter(pair => pair.every(id => ids.has(id))),
     links: keep(decisions.links, ids),
     hours: keep(decisions.hours, new Set(dates)),
+    time: keep(decisions.time, new Set(dates)),
   };
 }
 
@@ -3680,12 +3685,12 @@ function currentEstimate() {
   const heads = splitSections($('editor').value).sections.map(s => parseHeading(s.name));
   const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
   const placed = placedEvidence();
-  const { same: sameWork, hours } = snap.decisions;
+  const { same: sameWork, hours, time } = snap.decisions;
   return {
     heads,
-    per: dailyShares({ placed, projects, sameWork, hours }),
+    per: dailyShares({ placed, projects, sameWork, hours, time }),
     proposals: estimateDays({
-      placed, projects, sameWork, hours,
+      placed, projects, sameWork, hours, time,
       confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
       stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
     }),
