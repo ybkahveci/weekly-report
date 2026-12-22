@@ -2457,7 +2457,7 @@ async function upload(file) {
 }
 
 function insertImageRef(name) {
-  const ed = $('editor');
+  const ed = textTarget();
   $('imgview').classList.remove('open');
   replaceRange(ed, ed.selectionStart, ed.selectionEnd, `![](images/${name})\n`);
 }
@@ -3390,7 +3390,11 @@ $('wk-form').addEventListener('submit', async e => {
     setStatus('New week failed: ' + err.message);
   }
 });
-$('editor').addEventListener('paste', e => {
+/* where typed text and images go: the Markdown editor, or on the board the
+   field the author last wrote in */
+const textTarget = () => (bd.on ? boardField() : null) ?? $('editor');
+
+function pasteImage(e) {
   for (const item of e.clipboardData.items) {
     if (item.type.startsWith('image/')) {
       e.preventDefault();
@@ -3398,17 +3402,19 @@ $('editor').addEventListener('paste', e => {
       return;
     }
   }
-});
-$('editor').addEventListener('drop', e => {
+}
+function dropImage(e) {
   const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
   if (f) {
     e.preventDefault();
     upload(f).catch(err => setStatus('Upload failed: ' + err.message));
   }
-});
+}
+$('editor').addEventListener('paste', pasteImage);
+$('editor').addEventListener('drop', dropImage);
 
 function applySpell(on) {
-  $('editor').spellcheck = on;
+  $('editor').spellcheck = $('bfields').spellcheck = on;
   $('spell').textContent = on ? 'Spell ✓' : 'Spell ✗';
   localStorage.setItem('spellcheck', on ? 'on' : 'off');
 }

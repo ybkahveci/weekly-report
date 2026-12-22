@@ -581,6 +581,22 @@ button.bfree:hover small, .bfree.on small { opacity: 1; }
           align-items: center; padding: 7px 16px; background: var(--b-text); color: var(--b-bg);
           font: 14px Barlow, system-ui, sans-serif; box-shadow: var(--shadow); }
 #btoast button { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+#bfields { display: none; }
+body.fields #toolbar, body.fields #edrow { display: none; }
+body.fields #ewrap { background: var(--b-bg); }
+body.fields #bfields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-content: start; flex: 1; min-height: 0;
+  overflow: auto; padding: 8px 14px 20px 22px; container-type: inline-size; }
+#bfields h2 { grid-column: 1 / -1; margin: 0; font-size: 16px; font-weight: 600; }
+#bfields h2 small { font-size: 14px; font-weight: 400; color: var(--b-muted); }
+.bf { display: block; margin-top: 8px; font-size: 12.5px; color: var(--b-muted); min-width: 0; }
+.bf.this-week, .bf.text { grid-column: 1 / -1; }
+.bf textarea { display: block; width: 100%; margin-top: 2px; padding: 7px 10px; min-height: 38px; resize: none; field-sizing: content;
+  font: 15px/1.5 Barlow, system-ui, sans-serif; tab-size: 4; color: var(--b-text); background: var(--b-sunk);
+  border: 1px solid transparent; border-radius: 0; outline: none; }
+.bf.this-week textarea, .bf.text textarea { min-height: 76px; }
+.bf textarea:hover { border-color: var(--b-line-2); }
+.bf textarea:focus { border-color: var(--b-text); }
+@container (max-width: 480px) { .bf { grid-column: 1 / -1; } }
 #btabs, #brecords { display: none; }
 body.board #pwrap { display: flex; flex-direction: column; background: var(--b-bg); padding: 0 22px 0 8px; }
 body.board #btabs { display: flex; gap: 14px; padding: 7px 6px 4px; }
@@ -695,6 +711,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
       <span class="grow"></span>
       <button id="evnew-refresh" title="Read the Capture file and the machine summaries">Refresh</button>
     </div>
+    <div id="bfields" lang="en"></div>
     <div id="edrow">
       <div id="edwrap">
         <pre id="edhl" aria-hidden="true"></pre>

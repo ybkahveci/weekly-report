@@ -114,11 +114,11 @@ test('the chosen Project\'s records are listed by date and folded by area', asyn
   await expect(page.locator('#btabs .on')).toHaveText('Records 43');
   await expect(list.locator('.bday').first().locator('h3')).toHaveText('Mon 14 Dec');
   await expect(list.locator('.bday').first().locator('.brec, .bfold')).toHaveText([
-    /^Bench test of the receiver\s*1h$/, /^lib: parser\s*11 commits$/, /^lib: settings\s*4 commits$/,
-    /^Rework step 1$/, /^Rework step 2$/, /^Rework step 3$/, /^Rework step 4$/, /^20 more$/]);
+    /^Bench test of the receiver\s*1h/, /^lib: parser\s*11 commits$/, /^lib: settings\s*4 commits$/,
+    /^Rework step 1/, /^Rework step 2/, /^Rework step 3/, /^Rework step 4/, /^20 more$/]);
   await list.locator('.bfold', { hasText: 'lib: parser' }).click();
   await expect(list.locator('.bin .brec')).toHaveCount(11);
-  await expect(list.locator('.bin .brec').first()).toHaveText('lib: parser: handle case 1');
+  await expect(list.locator('.bin .brec').first()).toHaveText(/^lib: parser: handle case 1Put in$/);
 
   /* a block leads to its Project and its day */
   await block(page, '17', 'Beta tooling').click();

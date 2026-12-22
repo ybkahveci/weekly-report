@@ -179,6 +179,9 @@ export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .
   .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt').textContent]));
 export const block = (page, day, name) => page.locator(`.bcol[data-date="2026-12-${day}"] .bk`)
   .filter({ has: page.locator('.bkn', { hasText: name }) });
+/* a field of the chosen Project's text: 'this week', 'status', 'upcoming' or,
+   for text without clean sections, 'text' */
+export const field = (page, role) => page.locator(`#bfields textarea[data-role="${role}"]`);
 /* each Project's figure on the strip */
 export const strip = page => page.locator('#bstrip .bp')
   .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));

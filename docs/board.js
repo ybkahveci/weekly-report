@@ -17,14 +17,15 @@
    the chosen block, or 'few' for the small places asked about together;
    free: the days whose empty time is asked about; amount: how many minutes
    of it, or null for all; leave: the kind of leave that waits for its
-   Project; kinds: the kinds of leave to offer; alone: small places the author wants to answer
+   Project; kinds: the kinds of leave to offer; role: the text field last
+   written in; alone: small places the author wants to answer
    one by one; open: the
    folds the author opened; folded: the board as the author left it, or null
    to fold once every Project is confirmed; before: the text an edit is about
    to replace;
    acting: a step is changing it */
 const bd = {
-  on: false, at: 0, sel: null, free: [], amount: null, leave: null, kinds: null, side: 'records', alone: new Set(), open: new Set(),
+  on: false, at: 0, sel: null, free: [], amount: null, leave: null, kinds: null, role: null, side: 'records', alone: new Set(), open: new Set(),
   folded: null, before: null, acting: false, toast: null,
 };
 
@@ -501,14 +502,136 @@ async function removeNote(record) {
 
 /* chooses an empty day, or takes it out of the days chosen together */
 function chooseFree(date) {
+
   bd.free = bd.free.includes(date) ? bd.free.filter(d => d !== date) : [...bd.free, date].sort();
   Object.assign(bd, { sel: null, leave: null });
-  readLeaveKinds().then(kinds => {
-    bd.kinds = kinds;
-    if (bd.free.length) renderBoard();
-  });
   renderBoard();
   $('bwhat')?.focus({ preventScroll: true });
+}
+
+/* ------------------------------------------------------------------- text */
+
+/* a Project's text as fields: {subtitle, fields: [{role, first, last}]}, the
+   lines each field stands for. Separate fields only when every line belongs
+   to exactly one of them or is blank or a label; otherwise one field, role
+   'text', holds all of it */
+function projectFields(lines, section) {
+  const blank = i => !lines[i].trim();
+  let top = section.start + 1;
+  while (top < section.end && blank(top)) top++;
+  let subtitle = null;
+  if (top < section.end && lines[top].trimStart().startsWith('>')) {
+    subtitle = lines[top].trimStart().slice(1).trim();
+    top++;
+  }
+  /* the lines from..to without the blank ones around them */
+  const span = (from, to) => {
+    let [first, last] = [from, to];
+    while (first < last && blank(first)) first++;
+    while (last > first && blank(last - 1)) last--;
+    return first === last ? { first: from, last: from } : { first, last };
+  };
+  const labels = [];
+  let fence = false;
+  for (let i = top; i < section.end; i++) {
+    if (FENCE_RE.test(lines[i])) fence = !fence;
+    const m = fence || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
+    if (m) labels.push({ at: i, role: labelRole(m[1]), inline: m[2].trim() });
+  }
+  const clean = labels.length && !labels.some(l => l.inline) &&
+    new Set(labels.map(l => l.role)).size === labels.length &&
+    lines.slice(top, labels[0].at).every(l => !l.trim());
+  if (!clean) return { subtitle, fields: [{ role: 'text', ...span(top, section.end) }] };
+  return {
+    subtitle,
+    fields: ROLES.map(role => {
+      const i = labels.findIndex(l => l.role === role);
+      if (i >= 0) return { role, ...span(labels[i].at + 1, labels[i + 1]?.at ?? section.end) };
+      /* a label the text lacks would go before the next one it has */
+      const next = labels.find(l => ROLES.indexOf(l.role) > ROLES.indexOf(role));
+      const at = next ? next.at : span(top, section.end).last;
+      return { role, first: at, last: at, missing: next ? 'before' : 'after' };
+    }),
+  };
+}
+
+const EMPTY_BULLET_RE = /^\s*[-*+]\s*$/;
+const fieldText = (lines, f) => {
+  const text = lines.slice(f.first, f.last).join('\n');
+  return EMPTY_BULLET_RE.test(text) ? '' : text;
+};
+
+const boardField = () => $('bfields').querySelector(`textarea[data-role="${bd.role}"]`) ??
+  $('bfields').querySelector('textarea');
+
+/* puts a field's new text in its lines' place; the rest of the file stays */
+function writeField(role, value) {
+  const ed = $('editor');
+  const { lines, sections } = splitSections(ed.value);
+  const f = projectFields(lines, sections[bd.at]).fields.find(x => x.role === role);
+  if (!f) return;
+  const text = value.trim() ? value.split('\n') : f.last > f.first ? ['- '] : [];
+  const put = !f.missing ? text
+    : f.missing === 'before' ? [`${settings.labels[role]}:`, ...text, '']
+      : ['', `${settings.labels[role]}:`, ...text];
+  if (f.missing && !text.length) return;
+  textWillChange();
+  lines.splice(f.first, f.last - f.first, ...put);
+  ed.value = lines.join('\n');
+  ed.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const FIELD_HINTS = {
+  'this week': 'What came out of it? Write it, or put in a record.',
+  status: 'Where does it stand?', upcoming: 'What is next?', text: 'What came out of it?',
+};
+
+/* changes a field from outside without losing the caret's place in it */
+function setFieldText(field, text) {
+  if (field.value === text || (!text && EMPTY_BULLET_RE.test(field.value))) return;
+  const old = field.value;
+  let end = 0;
+  while (end < old.length && end < text.length && old.at(-1 - end) === text.at(-1 - end)) end++;
+  field.value = text;
+  field.setSelectionRange(text.length - end, text.length - end);
+}
+
+function renderFields() {
+  const { lines, sections } = splitSections($('editor').value);
+  const section = sections[bd.at];
+  const box = $('bfields');
+  if (!section) {
+    box.innerHTML = '';
+    box.dataset.key = '';
+    return;
+  }
+  const { subtitle, fields } = projectFields(lines, section);
+  const name = parseHeading(section.name).name;
+  const key = `${bd.file}|${bd.at}|${fields.map(f => f.role).join()}`;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = '<h2></h2>' + fields.map(f =>
+      `<label class="bf ${f.role.replace(' ', '-')}"><span>${esc(settings.labels[f.role] ?? 'Text')}</span>` +
+      `<textarea data-role="${f.role}" rows="1" placeholder="${esc(FIELD_HINTS[f.role])}"></textarea></label>`).join('');
+  }
+  box.querySelector('h2').innerHTML = `${esc(name)}${subtitle ? ` <small>${esc(subtitle)}</small>` : ''}`;
+  for (const f of fields) setFieldText(box.querySelector(`[data-role="${f.role}"]`), fieldText(lines, f));
+}
+
+/* lines of work a Project's text holds; an empty bullet is none */
+function workCount(lines, section) {
+  const { first, last } = workLines(lines, section);
+  return lines.slice(first, last).filter(l => l.trim() && !EMPTY_BULLET_RE.test(l)).length;
+}
+
+/* a record's words become a bullet to reword; the record stays marked */
+function putIn(record) {
+  const project = placedEvidence().find(p => p.record.id === record.id)?.project;
+  if (!project) return;
+  takeStep('Put in the text: reword it as you like', d => {
+    d.links[record.id] = record.text;
+    addBullet(projectIndex(project), record.text);
+  });
 }
 
 /* ------------------------------------------------------------- confirming */
@@ -782,13 +905,15 @@ const RECORD_ICONS = {
 };
 
 function recordHtml(r, withPlace, out = false) {
-  const meta = [sameWorkAs(r) ? 'counted once' : '', r.minutes == null ? '' : durationText(r.minutes),
+  const used = Boolean(ev.snapshot.decisions.links[r.id]);
+  const meta = [used ? 'in the text' : '', sameWorkAs(r) ? 'counted once' : '', r.minutes == null ? '' : durationText(r.minutes),
     withPlace && r.repo ? r.repo : ''].filter(Boolean).join(' · ');
   return `<div class="brec" data-record="${esc(r.id)}">` +
     `<svg viewBox="0 0 16 16" aria-hidden="true">${RECORD_ICONS[r.kind]}</svg>` +
     `<span class="brt">${esc(r.text)}</span>${meta ? `<span class="brm">${esc(meta)}</span>` : ''}` +
     (out ? '<button data-restore>Count it again</button>'
-      : '<button data-more aria-haspopup="menu" aria-label="More" title="What else to do with this record"></button>') + '</div>';
+      : (used ? '' : '<button data-put title="Add it to This week as a bullet">Put in</button>') +
+        '<button data-more aria-haspopup="menu" aria-label="More" title="What else to do with this record"></button>') + '</div>';
 }
 
 /* the chosen Project's records by date, folded as in its blocks */
@@ -846,6 +971,7 @@ function renderSide(name, dates) {
 /* while something waits for a Project, the strip is where it is answered */
 function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
   const asking = asked.length || bd.free.length;
+  const { lines, sections } = splitSections($('editor').value);
   return heads.map((h, i) => {
     const minutes = per.get(h.name)?.minutes;
     const days = h.state === 'malformed' ? null : daysOf(h, proposals);
@@ -853,7 +979,8 @@ function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
     const note = bd.leave ? 'count it here' : bd.free.length ? 'it was this' : asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
       : h.state === 'malformed' ? 'its heading needs Days'
         : [estimate !== undefined && !sameDays(estimate, h.days) ? `estimate ${fmtNum(estimate)}`
-          : minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed']
+          : minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed',
+        workCount(lines, sections[i]) ? '' : 'no text yet']
           .filter(Boolean).join(' · ');
     return `<div class="bp${i === bd.at && !asking ? ' on' : ''}" data-at="${i}" ` +
       `style="--t:var(--c${colors[h.name] + 1})"><button class="bpd" title="Type the Days">${
@@ -936,10 +1063,21 @@ function renderBoard() {
     $('bnote').textContent = '';
     $('btotal').textContent = $('bstrip').innerHTML = $('btabs').innerHTML = $('brecords').innerHTML = '';
     $('pwrap').classList.remove('records');
+    document.body.classList.remove('fields');
     return;
   }
-  if (bd.file !== file) Object.assign(bd, { file, at: 0, sel: null, free: [], alone: new Set(), open: new Set(), folded: null });
+  if (bd.file !== file) {
+    Object.assign(bd, {
+      file, at: 0, sel: null, free: [], leave: null, kinds: null, alone: new Set(), open: new Set(), folded: null,
+    });
+    /* read ahead, so the choices do not move under the pointer later */
+    readLeaveKinds().then(kinds => {
+      bd.kinds = kinds;
+      if (bd.free.length) renderBoard();
+    });
+  }
   $('bfold').hidden = false;
+  document.body.classList.add('fields');
   const { heads, per, proposals } = currentEstimate();
   bd.at = Math.max(0, Math.min(bd.at, heads.length - 1));
   const colors = projectColors(heads.map(h => h.name));
@@ -957,6 +1095,7 @@ function renderBoard() {
   $('bline').classList.toggle('ask', asking);
   renderLine(lineHtml(asked, chosen, heads.map(h => h.name), dates));
   $('bstrip').classList.toggle('ask', asking);
+  renderFields();
   const estimates = estimateOf({ heads, placed, confirmed: new Set() });
   $('bstrip').innerHTML = stripHtml({ heads, proposals, per }, colors, asked, estimates);
   const settled = heads.every(h => h.state === 'confirmed' || h.state === 'malformed');
@@ -1044,12 +1183,15 @@ function openRecordMenu(anchor, record) {
     return b;
   };
   const head = text => Object.assign(document.createElement('h4'), { textContent: text });
+  const used = ev.snapshot.decisions.links[record.id];
   $('bmenu').replaceChildren(
     head('Move to'), ...names.map(n => item(n, () => moveRecords([record], n))),
     ...(others.length ? [head('Same work as'), ...others.map(o => item(o.text,
       () => takeStep('Counted once', d => { d.same.push([record.id, o.id]); })))] : []),
     ...(sameWorkAs(record) ? [item('Count it on its own',
       () => takeStep('Counted on its own', d => { d.same = d.same.filter(ids => !ids.includes(record.id)); }))] : []),
+    ...(used ? [item('Not in the text',
+      () => takeStep('Not in the text', d => { delete d.links[record.id]; }))] : []),
     item('Leave it out of this Report', () => takeStep('Left out of this Report', d => {
       delete d.assign[record.id];
       d.same = d.same.filter(ids => !ids.includes(record.id));
@@ -1169,6 +1311,7 @@ function boardKeydown(e) {
 function showBoard(on) {
   bd.on = on;
   document.body.classList.toggle('board', on);
+  if (!on) document.body.classList.remove('fields');
   $('board').hidden = !on;
   $('layout').classList.toggle('on', on);
   try {
@@ -1240,6 +1383,20 @@ function initBoard() {
     bd.sel = null;
     renderBoard();
   });
+  const fields = $('bfields');
+  fields.addEventListener('input', e => writeField(e.target.dataset.role, e.target.value));
+  fields.addEventListener('keydown', e => {
+    if (e.target.matches('textarea')) editorKeydown(e);
+  });
+  fields.addEventListener('focusin', e => {
+    bd.role = e.target.dataset.role ?? bd.role;
+    if (e.target.value === '') e.target.value = '- ';
+  });
+  fields.addEventListener('focusout', e => {
+    if (EMPTY_BULLET_RE.test(e.target.value ?? '')) e.target.value = '';
+  });
+  fields.addEventListener('paste', pasteImage);
+  fields.addEventListener('drop', dropImage);
   $('btoast').lastElementChild.addEventListener('click', undoStep);
   $('brefresh').addEventListener('click', () => $('ev-refresh').click());
   $('editor').addEventListener('beforeinput', textWillChange);
@@ -1280,7 +1437,8 @@ function initBoard() {
     if (b.dataset.fold) {
       if (!bd.open.delete(b.dataset.fold)) bd.open.add(b.dataset.fold);
       renderBoard();
-    } else if ('more' in b.dataset) openRecordMenu(b, record);
+    } else if ('put' in b.dataset) putIn(record);
+    else if ('more' in b.dataset) openRecordMenu(b, record);
     else if ('restore' in b.dataset) {
       takeStep('Counted again', d => { d.ignore = d.ignore.filter(id => id !== record.id); });
     }

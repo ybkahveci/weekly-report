@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  blocks, editor, openBoardWith, readStored, remembered, strip, summaryJson,
+  blocks, editor, field, openBoardWith, readStored, remembered, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, others = 'Others', more = '') => `---\nweek: ${week}\n---\n\n## Alpha - _ days\nThis week:\n- Bench work\n
@@ -71,7 +71,7 @@ test('a line the author reworded is left alone', async ({ page }) => {
   await openBoardWith(page, FILES);
   await free(page, '16').click();
   await kind(page, 'Sick leave').click();
-  await editor(page).fill((await text(page)).replace('- Sick leave [1 day]', '- Sick leave, with a doctor\'s note [1 day]'));
+  await field(page, 'text').fill('- Weekly meeting\n- Sick leave, with a doctor\'s note [1 day]');
   await free(page, '17').click();
   await kind(page, 'Sick leave').click();
   await expect.poll(() => strip(page)).toEqual([['Alpha', '2.5'], ['Others', '2']]);
