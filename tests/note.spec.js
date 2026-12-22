@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, editor, openBoardWith, openWeek, readStored, refreshBoard, remembered, strip, summaryJson,
-  writeStored,
+  block, blocks, editor, openBoardWith, openWeek, readStored, recordMenu, refreshBoard, remembered, strip,
+  summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n## Alpha receiver - _ days\nThis week:\n- \n\nStatus:\n- Ongoing\n
@@ -175,4 +175,20 @@ test('Ctrl+Z in what is being typed leaves the last note alone', async ({ page }
   await page.waitForTimeout(200);
   expect(await capture(page)).toBe(kept);
   await expect(block(page, '16', 'Others')).toBeVisible();
+});
+
+test('a note adds its time to a Project whose time was set', async ({ page }) => {
+  await block(page, '15', 'Alpha receiver').click();
+  for (let i = 0; i < 12; i++) await page.keyboard.press('-');
+  expect(await blocks(page, '2026-12-15')).toEqual([['Alpha receiver', '5h']]);
+  await free(page, '15').click();
+  await page.keyboard.type('2h design review');
+  await project(page, 'Alpha receiver').click();
+  await expect(free(page, '15')).toHaveText(/^1h empty/);
+  expect(await blocks(page, '2026-12-15')).toEqual([['Alpha receiver', '7h']]);
+
+  await block(page, '15', 'Alpha receiver').click();
+  await recordMenu(page, 'design review', 'Remove');
+  await expect(free(page, '15')).toHaveText(/^3h empty/);
+  expect(await blocks(page, '2026-12-15')).toEqual([['Alpha receiver', '5h']]);
 });

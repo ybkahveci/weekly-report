@@ -93,6 +93,17 @@ test('set time stays when a Refresh brings new records, which share the rest', a
   expect((await blocks(page, '2026-12-14')).slice(0, 2)).toEqual([['Alpha', '2h'], ['Beta', '6h']]);
 });
 
+test('a day given to another Project adds its time to what is there', async ({ page }) => {
+  await writeStored(page, { '.weekly-report/evidence/pc1.json': summary([...COMMITS, commit('gamma', '14', 'c1c1c1c')]) });
+  await refreshBoard(page);
+  await block(page, '14', 'Alpha').click();
+  await page.keyboard.press('+');
+  expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '3h'], ['Beta', '2h20m'], ['Gamma', '≈2h45m']]);
+  await line(page).locator('select').selectOption('Gamma');
+  await expect(block(page, '14', 'Alpha')).toHaveCount(0);
+  expect(await blocks(page, '2026-12-14')).toEqual([['Beta', '2h20m'], ['Gamma', '5h40m']]);
+});
+
 test('weekend work asks how long it took', async ({ page }) => {
   expect((await strip(page))[1]).toEqual(['Beta', '0.5']);
   const saturday = block(page, '19', 'Beta');

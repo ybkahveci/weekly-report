@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  blocks, boardMenu, editor, field, openBoardWith, readStored, remembered, strip, summaryJson,
+  blocks, boardMenu, editor, field, openBoardWith, readStored, remembered, showText, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, others = 'Others', more = '') => `---\nweek: ${week}\n---\n\n## Alpha - _ days\nThis week:\n- Bench work\n
@@ -98,4 +98,55 @@ test('without Others the author chooses once where leave counts', async ({ page 
   await free(page, '17').click();
   await kind(page, 'Sick leave').click();
   await expect.poll(() => text(page)).toContain('- Sick leave [2 days]\n');
+});
+
+const act = async (page, name, item) => {
+  const tile = page.locator('#bstrip .bp', { hasText: name });
+  await tile.hover();
+  await tile.locator('.bpmore').click();
+  await page.locator('#bmenu button', { hasText: item }).click();
+};
+
+test('leave stays with the Project it counts under when that is renamed', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await free(page, '16').click();
+  await kind(page, 'Sick leave').click();
+  await act(page, 'Others', 'Rename');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('General');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => strip(page)).toEqual([['Alpha', '2.5'], ['General', '1']]);
+  await page.locator('.bcol[data-date="2026-12-16"] .bk.away .bhit').click();
+  await page.locator('#bline button', { hasText: 'Remove the leave' }).click();
+  await expect(free(page, '16')).toBeVisible();
+  expect(await text(page)).not.toContain('Sick leave');
+  expect(await strip(page)).toEqual([['Alpha', '2.5'], ['General', '0']]);
+});
+
+test('removing the Project leave counts under says so and takes the leave along', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await free(page, '16').click();
+  await free(page, '17').click();
+  await kind(page, 'Sick leave').click();
+  let asked = '';
+  page.on('dialog', d => { asked = d.message(); d.accept(); });
+  await act(page, 'Others', 'Remove');
+  expect(asked).toContain('its text and the leave of 2 days');
+  await expect(free(page, '16')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  expect(await blocks(page, '2026-12-16')).toEqual([['Sick leave', '8h']]);
+  expect(await text(page)).toContain('- Sick leave [2 days]\n');
+});
+
+test('leave without a Project to count under can still be removed', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await free(page, '16').click();
+  await kind(page, 'Sick leave').click();
+  await showText(page);
+  await editor(page).fill((await text(page)).replace('## Others', '## General'));
+  await page.locator('.bcol[data-date="2026-12-16"] .bk.away .bhit').click();
+  await page.locator('#bline button', { hasText: 'Remove the leave' }).click();
+  await expect(free(page, '16')).toBeVisible();
+  await expect.poll(async () => JSON.parse(
+    await readStored(page, '.weekly-report/snapshots/2026-W51.json')).decisions.leave).toEqual({});
 });

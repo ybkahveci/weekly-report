@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, clipboard, copyEmail, editor, openBoardWith, openText, openWith, preview, readStored, refreshBoard,
-  remembered, setClipboard, strip, summaryJson,
+  block, clipboard, copyEmail, editor, leaveOut, openBoardWith, openText, openWith, preview, readStored,
+  refreshBoard, remembered, setClipboard, strip, summaryJson,
 } from './helpers.js';
 
 const report = days => `---\nweek: 51\n---\n\n${['Alpha', 'Beta', 'Others'].map((n, i) =>
@@ -68,6 +68,35 @@ test('changing time after confirming reopens only the Projects it touches', asyn
   await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Alpha');
   await main(page).click();
   expect(await heads(page)).toEqual(['Alpha - 1.25 days', 'Beta - 1.5 days', 'Others - 0 days']);
+});
+
+test('whatever moves work after confirming reopens the Projects it touches', async ({ page }) => {
+  await openBoardWith(page, { ...FILES, ...evidence([commit('stray', '16', 'c1c1c1c')]) });
+  await page.locator('#bconfirm').click();
+  const confirmed = ['Alpha - 1.5 days', 'Beta - 1 day', 'Others - 0 days'];
+  expect(await heads(page)).toEqual(confirmed);
+  await page.locator('#bfold').click();
+
+  /* a rule given late */
+  await block(page, '16', 'stray').click();
+  await page.keyboard.press('3');
+  await expect.poll(() => heads(page)).toEqual(['Alpha - 1.5 days', 'Beta - 1 day', 'Others - ~0.5 days']);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => heads(page)).toEqual(confirmed);
+
+  /* a day given to another Project */
+  await page.locator('#bfold').click();
+  await block(page, '16', 'Beta').click();
+  await page.locator('#bline select').selectOption('Alpha');
+  await expect.poll(() => heads(page)).toEqual(['Alpha - ~2 days', 'Beta - ~0.5 days', 'Others - 0 days']);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => heads(page)).toEqual(confirmed);
+
+  /* a record left out */
+  await page.locator('#bfold').click();
+  await block(page, '15', 'Alpha').click();
+  await leaveOut(page, 'Work a2a2a2a');
+  await expect.poll(() => heads(page)).toEqual(['Alpha - ~0.5 days', 'Beta - 1 day', 'Others - 0 days']);
 });
 
 test('a typed figure is the author\'s and stays', async ({ page }) => {

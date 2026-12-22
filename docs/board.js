@@ -115,30 +115,30 @@ async function takeStep(label, change, associations = null, capture = null) {
   steps.push({ ...momentNow(label), capture });
   undone.length = 0;
   acting(() => {
-    change(ev.snapshot.decisions);
-    if (associations) ev.associations = mergeAssociations(ev.associations, associations);
+    reopening(() => {
+      if (associations) ev.associations = mergeAssociations(ev.associations, associations);
+      change(ev.snapshot.decisions);
+    });
     proposeDays();
   });
   say(label);
   await keepStep(associations);
 }
 
-/* a change of time puts the Days that rest on it up for confirmation again;
-   a figure the author typed rests on nothing */
-const retime = change => d => {
-  const minutes = () => {
-    const { heads, per } = currentEstimate();
-    return heads.map(h => per.get(h.name)?.minutes ?? 0);
-  };
+/* Confirmed Days whose time a change moves go up for confirmation again; a
+   figure the author typed rests on no time */
+function reopening(change) {
+  const minutes = () => new Map([...currentEstimate().per].map(([name, p]) => [name, p.minutes]));
   const before = minutes();
-  change(d);
+  change();
   const after = minutes();
-  const reopened = currentEstimate().heads.flatMap((h, i) => (h.state === 'confirmed' &&
-    sameDays(h.days, d.settled[h.name] ?? null) && Math.abs(after[i] - before[i]) > 0.5 ? [[i, h.name]] : []));
-  for (const [, name] of reopened) delete d.settled[name];
+  const { settled } = ev.snapshot.decisions;
+  const reopened = currentEstimate().heads.flatMap((h, i) => (h.state === 'confirmed' && before.has(h.name) &&
+    sameDays(h.days, settled[h.name] ?? null) && Math.abs(after.get(h.name) - before.get(h.name)) > 0.5
+    ? [[i, h.name]] : []));
+  for (const [, name] of reopened) delete settled[name];
   if (reopened.length) writeDays(reopened.map(([i]) => [i, 'unfilled', null]));
-};
-const takeTime = (label, change) => takeStep(label, retime(change));
+}
 
 function acting(fn) {
   bd.acting = true;
@@ -329,15 +329,14 @@ function nudge(by) {
   if (!project) return;
   const c = columnOf(bd.sel);
   if (!c.blocks.some(b => b.id === bd.sel && b.minutes)) return;
-  takeTime(`${project} on ${workDay(c.date).label}`, d => setTime(d, c.date, stretched(c, project, by)));
+  takeStep(`${project} on ${workDay(c.date).label}`, d => setTime(d, c.date, stretched(c, project, by)));
 }
 
 /* ------------------------------------------------------------- empty time */
 
 /* where leave and work that fits no other Project count: Others, or the
    Project the author chose for it */
-function catchAll() {
-  const names = splitSections($('editor').value).sections.map(s => parseHeading(s.name).name);
+function catchAll(names = heads().map(h => h.name)) {
   return names.find(n => /^others?$/i.test(n)) ??
     names.find(n => n === ev.associations.home?.leave) ?? null;
 }
@@ -369,6 +368,7 @@ function writeLeaveLines(before, after) {
   };
   const [was, is] = [sums(before), sums(after)];
   const index = projectIndex(catchAll());
+  if (index < 0) return;
   for (const kind of new Set([...Object.keys(was), ...Object.keys(is)])) {
     if (was[kind] === is[kind]) continue;
     const { lines, sections } = splitSections($('editor').value);
@@ -386,11 +386,11 @@ function writeLeaveLines(before, after) {
   }
 }
 
-const changeLeave = (label, change, associations = null) => takeStep(label, retime(d => {
+const changeLeave = (label, change, associations = null) => takeStep(label, d => {
   const before = structuredClone(d.leave);
   change(d);
   writeLeaveLines(before, d.leave);
-}), associations);
+}, associations);
 
 function takeLeave(kind, project = null) {
   if (!project && !catchAll()) {
@@ -401,12 +401,10 @@ function takeLeave(kind, project = null) {
   const dates = boardNow().filter(c => bd.free.includes(c.date));
   const given = new Map(dates.map(c => [c.date, Math.min(bd.amount ?? Infinity, freeMinutes(c))]));
   Object.assign(bd, { free: [], amount: null, leave: null, sel: null });
-  const home = project && { home: { leave: project } };
-  if (home) ev.associations = mergeAssociations(ev.associations, home);
-  bd.at = projectIndex(catchAll());
+  bd.at = projectIndex(project ?? catchAll());
   changeLeave(`${dates.map(c => workDay(c.date).label).join(', ')}: ${kind}`, d => {
     for (const [date, m] of given) d.leave[date] = { ...d.leave[date], [kind]: (d.leave[date]?.[kind] ?? 0) + m };
-  }, home);
+  }, project && { home: { leave: project } });
 }
 
 function removeLeave(id) {
@@ -482,7 +480,7 @@ async function fillEmpty(typed, project) {
   const days = dates.map(c => workDay(c.date).label).join(', ');
   Object.assign(bd, { free: [], amount: null, sel: null, at: projectIndex(to), side: 'records' });
   if (!text) {
-    takeTime(`${days} went to ${to}`, d => {
+    takeStep(`${days} went to ${to}`, d => {
       for (const c of dates) {
         const had = c.blocks.find(b => b.project === to && !b.leave)?.minutes ?? 0;
         setTime(d, c.date, { [to]: had + given.get(c) });
@@ -500,7 +498,7 @@ async function fillEmpty(typed, project) {
     return;
   }
   if (!sameReport(file)) return;
-  takeStep(`${days}: ${text}, under ${to}`, retime(d => {
+  takeStep(`${days}: ${text}, under ${to}`, d => {
     const { origins, records } = ev.snapshot;
     /* a Refresh meanwhile has read the new lines itself */
     const known = new Set(records.map(r => r.id));
@@ -511,8 +509,12 @@ async function fillEmpty(typed, project) {
       records: ev.snapshot.records.filter(r => r.kind === 'capture').length,
     };
     for (const r of entries) d.links[r.id] = text;
+    /* set time replaces what is recorded, so it has to grow with it */
+    for (const [c, minutes] of given) {
+      if (to in (d.time[c.date] ?? {})) setTime(d, c.date, { [to]: d.time[c.date][to] + minutes });
+    }
     addBullet(projectIndex(to), text);
-  }), null, { added: lines });
+  }, null, { added: lines });
 }
 
 /* takes a Capture entry out of the file, the board and the text */
@@ -529,7 +531,7 @@ async function removeNote(record) {
   }
   if (!sameReport(file)) return;
   bd.sel = null;
-  takeStep('Note removed', retime(d => {
+  takeStep('Note removed', d => {
     const link = d.links[record.id];
     ev.snapshot.records = ev.snapshot.records.filter(r => r.id !== record.id);
     delete d.links[record.id];
@@ -537,7 +539,11 @@ async function removeNote(record) {
     d.same = d.same.filter(ids => !ids.includes(record.id));
     const used = Object.values(d.links).includes(link);
     if (link && project && !used) removeBullet(projectIndex(project), link);
-  }), null, { removed: [line] });
+    const day = d.time[record.date];
+    if (!(project in (day ?? {}))) return;
+    if (day[project] > (record.minutes ?? 0)) day[project] -= record.minutes ?? 0;
+    else delete day[project];
+  }, null, { removed: [line] });
 }
 
 /* chooses an empty day, or takes it out of the days chosen together */
@@ -786,7 +792,7 @@ function startStretch(e) {
     acting(() => {
       Object.assign(ev.snapshot, structuredClone({ decisions: before.decisions, proposals: before.proposals }));
       setText($('editor'), before.text);
-      if (by) retime(d => setTime(d, c.date, stretched(c, project, by)))(ev.snapshot.decisions);
+      if (by) reopening(() => setTime(ev.snapshot.decisions, c.date, stretched(c, project, by)));
       proposeDays();
     });
   };
@@ -806,16 +812,18 @@ function startStretch(e) {
   addEventListener('pointercancel', stop);
 }
 
-/* a Project's whole day goes to another, with the time it was given */
+/* a Project's whole day goes to another. Where the author set either time,
+   the other Project gets both as they were shown */
 function moveBlock(id, project) {
   const [date] = id.split('|');
   const records = boardRecords(id);
   const from = projectOf(id);
+  const both = columnOf(id).blocks.filter(b => !b.leave && [from, project].includes(b.project));
   takeStep(`${workDay(date).label} moved to ${project}`, d => {
     for (const r of records) d.assign[r.id] = project;
-    const { [from]: given, ...rest } = d.time[date] ?? {};
-    if (given === undefined) return;
-    d.time[date] = { ...rest, [project]: (rest[project] ?? 0) + given };
+    if (!both.some(b => b.set)) return;
+    const { [from]: moved, ...rest } = d.time[date];
+    d.time[date] = { ...rest, [project]: both.reduce((sum, b) => sum + b.minutes, 0) };
   });
 }
 
@@ -1228,7 +1236,7 @@ function renderBoard() {
   $('bweek').style.gridTemplateColumns = dates
     .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
   draw($('bweek'), dates.map(c => columnHtml(c, colors)).join(''));
-  const chosen = every.flatMap(c => c.blocks.filter(b => b.project && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
+  const chosen = every.flatMap(c => c.blocks.filter(b => (b.project || b.leave) && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
   bd.free = bd.free.filter(date => shown.some(c => c.date === date && freeMinutes(c)));
   const asking = asked.length > 0 || bd.free.length > 0;
   $('bline').classList.toggle('ask', asking);
@@ -1315,6 +1323,7 @@ async function renameProject(i, name) {
       if (to === old) (change[field] ??= {})[key] = name;
     }
   }
+  if (old === catchAll()) change.home = { leave: name };
   takeStep(`${old} is now ${name}`, d => {
     for (const [id, to] of Object.entries(d.assign)) if (to === old) d.assign[id] = name;
     for (const day of Object.values(d.time)) {
@@ -1367,8 +1376,11 @@ function removeProject(i) {
   const { lines, sections } = splitSections($('editor').value);
   const { name } = parseHeading(sections[i].name);
   const records = placedEvidence().filter(p => p.project === name).length;
-  const losing = [workCount(lines, sections[i]) ? 'its text' : '', records ? plural(records, 'record') : '']
-    .filter(Boolean).join(' and ');
+  const home = name === catchAll();
+  const left = catchAll(heads().filter((h, at) => at !== i).map(h => h.name));
+  const away = home && !left ? Object.keys(ev.snapshot?.decisions.leave ?? {}).length : 0;
+  const losing = [workCount(lines, sections[i]) ? 'its text' : '', records ? plural(records, 'record') : '',
+    away ? `the leave of ${plural(away, 'day')}` : ''].filter(Boolean).join(' and ');
   if (losing && !confirm(`Remove ${name} from this Report, with ${losing}? ` +
     'The records wait for another Project, and Undo brings it back.')) return;
   takeStep(`${name} removed`, d => {
@@ -1377,6 +1389,8 @@ function removeProject(i) {
     delete d.settled[name];
     lines.splice(sections[i].start, sections[i].end - sections[i].start);
     setText($('editor'), lines.join('\n'));
+    if (home && left) writeLeaveLines({}, d.leave);
+    else if (home) d.leave = {};
   });
   Object.assign(bd, { at: Math.max(0, i - 1), sel: null });
   renderBoard();
@@ -1840,13 +1854,13 @@ function initBoard() {
     if (took) {
       const [date] = b.dataset.id.split('|');
       const project = projectOf(b.dataset.id);
-      takeTime(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
+      takeStep(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
     } else if (b && !e.target.closest('.bgrip')) chooseBlock(b.dataset.id);
   });
   $('bweek').addEventListener('change', e => {
     const date = e.target.closest('.bcol').dataset.date;
     const minutes = Number(e.target.value);
-    takeTime(`${workDay(date).label}: ${durationText(minutes)}`, d => {
+    takeStep(`${workDay(date).label}: ${durationText(minutes)}`, d => {
       if (minutes === DAY_MINUTES) delete d.hours[date];
       else d.hours[date] = minutes;
     });
