@@ -78,6 +78,8 @@ test('declined, the offer does not come back', async ({ page }) => {
   page.on('dialog', d => { asked.push(d.message()); d.dismiss(); });
   await page.click('#open-folder');
   await expect(editor(page)).toHaveValue(MINE);
+  /* the Report is shown before the offer is made */
+  await expect.poll(() => asked).toHaveLength(1);
   expect(await listStored(page)).toEqual(['2026-W41.md']);
   await page.reload();
   await expect(editor(page)).toHaveValue(MINE);
