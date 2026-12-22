@@ -13,23 +13,23 @@
 
 'use strict';
 
-/* on: the board is the layout; at: the Project chosen on the strip; week:
-   which week of the Report shows, from 0; sel:
-   the chosen block, or 'few' for the small places asked about together;
-   free: the days whose empty time is asked about; amount: how many minutes
-   of it, or null for all; leave: the kind of leave that waits for its
-   Project; kinds: the kinds of leave to offer; role: the text field last
-   written in; alone: small places the author wants to answer
-   one by one; open: the
-   folds the author opened; markdown: the whole Report's text instead of the
-   fields; pane: what is on the right, 'records', 'email' or, once the week is
-   confirmed and folded, 'words'; folded: the board as the author left it, or null
-   to fold once every Project is confirmed; before: the text an edit is about
-   to replace;
-   acting: a step is changing it */
+/* what is chosen and how the board is shown
+   at: the Project chosen on the strip; week: which week of the Report, from 0
+   sel: the chosen block, or 'few' for the small places asked about together
+   free: the days whose empty time is asked about; amount: how many minutes of
+     it, or null for all; leave: the kind of leave that waits for its Project
+   kinds: the kinds of leave to offer; alone: small places to ask about singly
+   side: 'records' or 'email'; pane: what is on the right, one of these or,
+     once the week is confirmed and folded, 'words'
+   markdown: the whole Report's text instead of the fields; role: the field
+     last written in; open: the folds the author opened
+   folded: as the author left the board, or null to fold it once every
+     Project is confirmed
+   before: the text an edit is about to replace; acting: a step changes it */
 const bd = {
-  on: false, at: 0, week: 0, sel: null, free: [], amount: null, leave: null, kinds: null, role: null, side: 'records', markdown: false, pane: null, alone: new Set(), open: new Set(),
-  folded: null, before: null, acting: false, toast: null,
+  at: 0, week: 0, sel: null, free: [], amount: null, leave: null, kinds: null, alone: new Set(),
+  side: 'records', pane: null, markdown: false, role: null, open: new Set(), folded: null,
+  before: null, acting: false,
 };
 
 /* redraws a part only when it changed: the board is drawn on every edit, and
@@ -85,7 +85,7 @@ const momentNow = label => ({
 
 /* typing is one step until the author pauses */
 function noteTyping() {
-  if (!bd.on || bd.acting || bd.before === null) return;
+  if (bd.acting || bd.before === null) return;
   const last = steps.at(-1);
   undone.length = 0;
   if (!last?.typed || Date.now() - last.typed > TYPING_MS) {
@@ -182,7 +182,7 @@ async function moveInTime(from, to) {
     ev.associations = moment.associations;
     setText($('editor'), moment.text);
     bd.folded = null;
-    renderOutline();
+    renderBoard();
   });
   say(null);
   await keepStep(associations);
@@ -193,7 +193,6 @@ const redoStep = () => moveInTime(undone, steps);
 const TOAST_MS = 6000;
 let toastTimer = null;
 function say(text) {
-  bd.toast = text;
   clearTimeout(toastTimer);
   $('btoast').hidden = !text;
   $('btoast').firstElementChild.textContent = text ?? '';
@@ -514,7 +513,6 @@ async function removeNote(record) {
 
 /* chooses an empty day, or takes it out of the days chosen together */
 function chooseFree(date) {
-
   bd.free = bd.free.includes(date) ? bd.free.filter(d => d !== date) : [...bd.free, date].sort();
   Object.assign(bd, { sel: null, leave: null });
   renderBoard();
@@ -633,6 +631,11 @@ function renderFields() {
   for (const f of fields) setFieldText(box.querySelector(`[data-role="${f.role}"]`), fieldText(lines, f));
 }
 
+/* the caret goes into the chosen Project's text */
+function writeText() {
+  (bd.markdown ? $('editor') : $('bfields').querySelector('textarea'))?.focus({ preventScroll: true });
+}
+
 /* lines of work a Project's text holds; an empty bullet is none */
 function workCount(lines, section) {
   const { first, last } = workLines(lines, section);
@@ -674,35 +677,52 @@ function confirmWeek() {
 
 /* the author's own figure for one Project */
 function typeDays(cell, i) {
-  const h = parseHeading(splitSections($('editor').value).sections[i].name);
+  const h = heads()[i];
   if (h.state === 'malformed') return;
-  const input = document.createElement('input');
-  Object.assign(input, { className: 'bpd', inputMode: 'decimal', value: h.days === null ? '' : fmtNum(h.days) });
-  input.setAttribute('aria-label', `Days for ${h.name}: Enter confirms, Escape cancels`);
-  input.onkeydown = e => {
-    if (e.key !== 'Enter' && e.key !== 'Escape') return;
-    e.preventDefault();
-    e.stopPropagation();
-    const days = Number(input.value.trim().replace(',', '.'));
-    if (e.key === 'Enter' && input.value.trim() && Number.isFinite(days) && days >= 0) {
+  const shown = h.days === null ? '' : fmtNum(h.days);
+  typeOnTile(cell, { className: 'bpd', inputMode: 'decimal', value: shown },
+    `Days for ${h.name}: Enter confirms, Escape cancels`, text => {
+      const days = Number(text.replace(',', '.'));
+      if (!text || !Number.isFinite(days) || days < 0) return;
       takeStep(`${h.name}: ${formatDays(days)}`, d => {
         delete d.settled[h.name];
         writeDays([[i, 'confirmed', days]]);
       });
-    }
+    });
+}
+
+/* a value typed in place, on a tile of the strip. Leaving it keeps what was
+   changed, for whoever works with the mouse; only Escape drops it. */
+function typeOnTile(cell, attributes, label, keep) {
+  const input = Object.assign(document.createElement('input'), { autocomplete: 'off', ...attributes });
+  input.setAttribute('aria-label', label);
+  const end = kept => {
+    input.onblur = null;
+    drawn.delete($('bstrip'));
+    if (kept) keep(input.value.trim());
     renderBoard();
   };
-  input.onblur = () => { if (input.isConnected) renderBoard(); };
+  input.onkeydown = e => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = [...$('bstrip').children].indexOf(input.closest('#bstrip > *'));
+    end(e.key === 'Enter');
+    $('bstrip').children[at]?.querySelector('.bpw')?.focus();
+  };
+  input.onblur = () => { if (input.isConnected) end(input.value !== attributes.value); };
   cell.replaceWith(input);
-  drawn.delete($('bstrip'));
   input.focus();
   input.select();
 }
 
 /* the first Project the export waits for */
-function showPending(sections) {
-  bd.at = Math.max(0, sections.findIndex(s => parseHeading(s.name).state !== 'confirmed'));
+function showPending() {
+  const all = heads();
+  bd.at = Math.max(0, all.findIndex(h => h.state !== 'confirmed'));
   bd.sel = null;
+  /* only its text can mend a heading that says no Days */
+  if (all[bd.at].state === 'malformed') showMarkdown(true, true);
   renderBoard();
 }
 
@@ -1107,16 +1127,17 @@ function lineHtml(asked, chosen, names, dates) {
     ? `<button id="bread" class="${notices ? 'warn' : ''}" title="Where the records come from">Records read ${
       timeLabel(ev.snapshot.refreshed)}${notices ? ` · ${plural(notices, 'notice')}` : ''}</button>`
     : '<button id="bread">Records not read yet: read them</button>';
-  return `${KEY}<span class="grow"></span>${read}`;
+  const alone = ev.snapshot?.refreshed && !Object.keys(ev.snapshot.machines).length;
+  return `${KEY}<span class="grow"></span>${alone
+    ? '<span>Commits and sessions join in once the helper runs here</span><button data-helper>Set it up</button>' : ''}${read}`;
 }
 
 function renderBoard() {
   /* the last Report's associations must not color this one */
-  if (!bd.on || (state.current && !ev.ready)) return;
+  if (state.current && !ev.ready) return;
   const file = state.current;
   const weeks = file && reportWeeks(file);
-  $('bname').textContent = weeks
-    ? `Week${weeks.last > weeks.first ? 's' : ''} ${periodLabel(weeks)}` : file ?? 'No Report open';
+  $('bname').textContent = weeks ? weekName(weeks) : file ?? 'No Report open';
   $('bdates').textContent = weeks ? shortDates(weeks) : '';
   $('bdates').title = weeks ? periodDates(weeks) : '';
   $('bfolder').textContent = state.dir?.name ?? '';
@@ -1222,25 +1243,11 @@ const bandHtml = (dates, colors) => dates.map(c => `<span><em>${workDay(c.date).
 
 const heads = () => splitSections($('editor').value).sections.map(s => parseHeading(s.name));
 
-/* a name typed in place, on a tile of the strip */
 function typeName(cell, value, done) {
-  const input = document.createElement('input');
-  Object.assign(input, { className: 'bpname', value, autocomplete: 'off' });
-  input.setAttribute('aria-label', 'Name of the Project: Enter keeps it, Escape cancels');
-  input.onkeydown = e => {
-    if (e.key !== 'Enter' && e.key !== 'Escape') return;
-    e.preventDefault();
-    e.stopPropagation();
-    const name = input.value.trim().replace(/\s+/g, ' ');
-    drawn.delete($('bstrip'));
-    if (e.key === 'Enter' && name && name !== value) done(name);
-    renderBoard();
-  };
-  input.onblur = () => { if (input.isConnected) { drawn.delete($('bstrip')); renderBoard(); } };
-  cell.replaceWith(input);
-  drawn.delete($('bstrip'));
-  input.focus();
-  input.select();
+  typeOnTile(cell, { className: 'bpname', value }, 'Name of the Project: Enter keeps it, Escape cancels', text => {
+    const name = text.replace(/\s+/g, ' ');
+    if (name && name !== value) done(name);
+  });
 }
 
 /* the Project that has this name already, unless it is the i-th */
@@ -1375,12 +1382,11 @@ const openMenu = () => popUnder($('bmore'), [
   popItem('Where the records come from', () => openSources($('bmore'))),
   popItem('Agent prompt…', () => openPrompt().catch(e => setStatus('No Agent prompt: ' + e.message)),
     'Instructions for an AI agent of your choice to suggest wording'),
-  popItem('History', () => $('history').click()),
+  popItem('History', openHistory),
   popItem('Settings…', openSettings),
   popItem('Storage…', openStorage, 'Another folder, import and export'),
-  popItem(`Theme: ${localStorage.getItem('uitheme') ?? 'auto'}`, () => $('theme').click()),
+  popItem(`Theme: ${uiTheme()}`, nextUiTheme, 'Follow the system, light or dark'),
   popItem('Keyboard shortcuts', () => $('helpview').classList.add('open')),
-  popItem('Earlier layout', () => showBoard(false)),
 ]);
 
 /* what the last Refresh read and could not read; notices are what the
@@ -1415,6 +1421,8 @@ function shortDates({ year, first, last }) {
   return `${text(from, same)} to ${text(to, 3)}`;
 }
 
+const weekName = weeks => `Week${weeks.last > weeks.first ? 's' : ''} ${periodLabel(weeks)}`;
+
 /* the folder's Reports, earliest first */
 const reportsInOrder = files => files.filter(reportWeeks)
   .map(file => ({ file, ...reportWeeks(file) }))
@@ -1422,10 +1430,7 @@ const reportsInOrder = files => files.filter(reportWeeks)
 
 function openReportFile(file) {
   $('bweeks').hidePopover();
-  flushSave().then(() => {
-    $('file').value = file;
-    return openFile(file);
-  }).catch(e => setStatus('Open failed: ' + e.message));
+  openReport(file).catch(e => setStatus('Open failed: ' + e.message));
 }
 
 function stepWeek(by) {
@@ -1437,7 +1442,6 @@ function stepWeek(by) {
 /* every week the author has, owes or could start, latest first, then the
    files that are no Reports */
 async function openWeekList() {
-  await flushSave();
   const files = await listFiles();
   state.files = files;
   const leave = await readLeave();
@@ -1458,7 +1462,7 @@ async function openWeekList() {
   };
   const failed = what => e => setStatus(`${what} failed: ${e.message}`);
   const weeks = [
-    ...reportsInOrder(files).map(r => ({ ...r, el: row(`Week ${periodLabel(r)}`,
+    ...reportsInOrder(files).map(r => ({ ...r, el: row(weekName(r),
       [shortDates(r), ...overlapProblems(r.file, files)].join(' · '), r.file === state.current ? 'on' : '', [],
       () => openReportFile(r.file)) })),
     ...missing.map(({ year, week }) => ({ year, first: week, el: row(`Week ${week}`,
@@ -1473,8 +1477,8 @@ async function openWeekList() {
   ].sort((a, b) => b.year - a.year || b.first - a.first);
   const top = document.createElement('div');
   top.className = 'bwtop';
-  top.append(button('New week…', () => { $('bweeks').hidePopover(); $('new').click(); }),
-    ...(state.current ? [button('Rename this file…', () => { $('bweeks').hidePopover(); $('rename').click(); })] : []));
+  top.append(button('New week…', () => { $('bweeks').hidePopover(); openNewWeek(); }),
+    ...(state.current ? [button('Rename this file…', () => { $('bweeks').hidePopover(); renameReport(); })] : []));
   $('bweeks').replaceChildren(top, ...weeks.map(w => w.el), ...files.filter(f => !reportWeeks(f))
     .map(f => row(f, notReportReason(f), f === state.current ? 'on other' : 'other', [], () => openReportFile(f))));
   if (!$('bweeks').matches(':popover-open')) $('bweeks').showPopover();
@@ -1518,7 +1522,7 @@ function chooseProject(i) {
 
 /* in the Markdown view the Project at the caret is the chosen one */
 function followCaret() {
-  if (!bd.on || !bd.markdown) return;
+  if (!bd.markdown) return;
   const ed = $('editor');
   const line = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
   const at = splitSections(ed.value).sections.findIndex(s => line >= s.start && line < s.end);
@@ -1527,13 +1531,13 @@ function followCaret() {
   renderBoard();
 }
 
-function showMarkdown(on) {
+function showMarkdown(on, select = false) {
   bd.markdown = on;
   try {
     localStorage.setItem('boardmarkdown', on ? '1' : '');
   } catch { /* storage blocked: the choice just does not stay */ }
   renderBoard();
-  if (on) jumpTo(splitSections($('editor').value).sections[bd.at]?.start ?? 0);
+  if (on) jumpTo(splitSections($('editor').value).sections[bd.at]?.start ?? 0, select);
 }
 
 const recordById = id => ev.snapshot?.records.find(r => r.id === id);
@@ -1645,7 +1649,7 @@ const MOVES = {
 };
 
 function boardKeydown(e) {
-  if (!bd.on || e.defaultPrevented || document.querySelector('.modal.open, #histview.open')) return;
+  if (e.defaultPrevented || document.querySelector('.modal.open, #histview.open')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && /^[zy]$/i.test(e.key)) {
     e.preventDefault();
@@ -1662,32 +1666,18 @@ function boardKeydown(e) {
   if (e.key === 'Escape') {
     Object.assign(bd, { sel: null, free: [], leave: null });
     renderBoard();
+    $('bmain').focus();
   } else if (/^[1-9]$/.test(e.key)) chooseProject(e.key - 1);
   else if (e.key === 'x') leaveOutPlaces();
   else if (e.key === 'u') undoStep();
+  else if (e.key === 'i') writeText();
   else if (/^[-+=]$/.test(e.key)) nudge(e.key === '-' ? -STEP : STEP);
   else if (MOVES[e.key]) moveChoice(...MOVES[e.key]);
   else return;
   e.preventDefault();
 }
 
-function showBoard(on) {
-  bd.on = on;
-  document.body.classList.toggle('board', on);
-  if (!on) document.body.classList.remove('fields');
-  applyLayout();
-  $('board').hidden = !on;
-  /* one status line and one unsaved mark, wherever the header is */
-  (on ? $('bfolder') : $('evidence')).after($('dirty'), $('status'));
-  $('layout').classList.toggle('on', on);
-  try {
-    localStorage.setItem('layout', on ? 'board' : '');
-  } catch { /* storage blocked: the choice just does not stay */ }
-  renderBoard();
-}
-
 function initBoard() {
-  $('layout').addEventListener('click', () => showBoard(!bd.on));
   $('bstrip').addEventListener('click', e => {
     const b = e.target.closest('[data-at]');
     if (!b) return;
@@ -1704,7 +1694,7 @@ function initBoard() {
   });
   $('bweek').addEventListener('pointerdown', startBlockDrag);
   $('bmain').addEventListener('click', () => {
-    if ($('bmain').dataset.does === 'copy') $('copy').click();
+    if ($('bmain').dataset.does === 'copy') copyNow();
     else if ($('bmain').dataset.does === 'confirm') confirmWeek();
     else {
       askNext();
@@ -1723,7 +1713,8 @@ function initBoard() {
     if (b.id === 'bread') {
       if (ev.snapshot?.refreshed) openSources(b);
       else refreshNow();
-    } else if ('out' in b.dataset) leaveOutPlaces();
+    } else if ('helper' in b.dataset) openSettings();
+    else if ('out' in b.dataset) leaveOutPlaces();
     else if (b.dataset.by) nudge(Number(b.dataset.by));
     else if ('amount' in b.dataset) {
       bd.amount = Number(b.dataset.amount) || null;
@@ -1815,8 +1806,8 @@ function initBoard() {
     if (b?.dataset.side) {
       bd.side = b.dataset.side;
       renderBoard();
-    } else if (b?.id === 'bsubject') $('subject').click();
-    else if (b?.id === 'beml') $('eml').click();
+    } else if (b?.id === 'bsubject') copySubject();
+    else if (b?.id === 'beml') downloadEmail();
   });
   $('bviews').addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -1838,5 +1829,5 @@ function initBoard() {
     }
   });
   bd.markdown = localStorage.getItem('boardmarkdown') === '1';
-  showBoard(localStorage.getItem('layout') === 'board');
+  applySides();
 }

@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  clipboard, downloadEml, field, openBoard, openBoardWith, openWith, preview, remembered, setClipboard, summaryJson,
+  clipboard, downloadEml, field, openBoardWith, openWith, preview, remembered, summaryJson,
 } from './helpers.js';
 
 const report = days => `---\nweek: 51\nproductivity: steady\n---\n\n## Alpha - ${days}\n> Bench prototype\n\nThis week:\n- Brought up the **front end**
@@ -82,19 +82,13 @@ test('the divider moves by pointer and keys, and each side remembers its place',
   expect(await width(page, '#pwrap')).toBeGreaterThan(280);
 });
 
-test('both layouts give the same Email', async ({ page }) => {
+test('a confirmed Report is copied, downloaded and named from the board', async ({ page }) => {
   await openWith(page, { ...FILES, '2026-W51.md': report('2.5 days') });
-  const both = [];
-  for (const click of ['#copy', '#bmain']) {
-    if (click === '#bmain') await openBoard(page);
-    await setClipboard(page, '');
-    await page.click(click);
-    await expect(page.locator('#status')).toHaveText(/^Copied/);
-    both.push({ copied: (await clipboard(page)).html, eml: await downloadEml(page, click === '#bmain' ? '#beml' : '#eml') });
-  }
-  expect(both[0].copied).toContain('front end');
-  expect(both[1].copied).toBe(both[0].copied);
-  expect(both[1].eml).toEqual(both[0].eml);
+  await page.click('#bmain');
+  await expect(page.locator('#status')).toHaveText(/^Copied/);
+  expect((await clipboard(page)).html).toContain('front end');
+  expect((await downloadEml(page)).html).toContain('front end');
   await page.click('#bsubject');
   await expect(page.locator('#status')).toHaveText(/^Subject copied/);
+  expect((await clipboard(page)).plain).toContain('51');
 });

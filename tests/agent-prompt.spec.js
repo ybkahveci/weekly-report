@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  clipboard, openEvidence, openWith, refreshEvidence, remembered, summaryJson,
+  boardMenu, clipboard, leaveOut, openBoardWith, openWith, record, recordMenu, remembered, summaryJson,
 } from './helpers.js';
 
 /* npm test stages the editor at HEAD, the release this prompt names */
@@ -42,23 +42,19 @@ const FILES = {
   '.weekly-report/associations.json': remembered({ alpha: 'Alpha', beta: 'Beta' }),
 };
 
-const record = (page, text) => page.locator('#evpane .evrec')
-  .filter({ has: page.locator('.evtext', { hasText: text }) });
-
 async function prompt(page) {
-  await page.click('#ev-prompt');
+  await boardMenu(page, 'Agent prompt');
   await expect(page.locator('#promptview')).toHaveClass(/open/);
   await expect(page.locator('#prompt-text')).not.toHaveValue('');
   return page.locator('#prompt-text').inputValue();
 }
 
 test('the Agent prompt carries the Report, its Evidence with the decisions, and its release\'s format', async ({ page }) => {
-  await openWith(page, FILES);
-  await openEvidence(page);
-  await refreshEvidence(page);
-  await record(page, 'bench bring-up').locator('select.ev-link').selectOption('Bench bring-up');
-  await record(page, 'Bring up the ADC').locator('select.ev-same').selectOption({ label: 'bench bring-up' });
-  await record(page, 'Tidy the notes').locator('button.ev-ignore').click();
+  await openBoardWith(page, FILES);
+  await record(page, 'bench bring-up').hover();
+  await record(page, 'bench bring-up').locator('[data-put]').click();
+  await recordMenu(page, 'Bring up the ADC', 'bench bring-up');
+  await leaveOut(page, 'Tidy the notes');
 
   const text = await prompt(page);
   expect(text).toContain('- Report: 2026-W51.md');
@@ -66,7 +62,7 @@ test('the Agent prompt carries the Report, its Evidence with the decisions, and 
   expect(text).toContain('- Projects, in Report order:\n  - Alpha\n  - Beta\n');
   expect(text).toContain([
     '### Alpha',
-    '- Tue 15 Dec · Capture entry: bench bring-up · 2h · same work as "Bring up the ADC" · supports "Bench bring-up"',
+    '- Tue 15 Dec · Capture entry: bench bring-up · 2h · same work as "Bring up the ADC" · already in the text',
     '- Tue 15 Dec · commit a1a1a1a in alpha, from pc1: Bring up the ADC · same work as "bench bring-up"',
     '',
     '### Beta',
@@ -86,7 +82,6 @@ test('the Agent prompt carries the Report, its Evidence with the decisions, and 
 
 test('the prompt adds lines only, names no paths of this machine and reads no calendar, mail or chat', async ({ page }) => {
   await openWith(page, { '2026-W51.md': REPORT });
-  await openEvidence(page);
   /* where the template's lines wrap means nothing */
   const text = (await prompt(page)).replace(/\s+/g, ' ');
   expect(text).toContain('No Evidence has been read for this Report yet');

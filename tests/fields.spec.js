@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  editor, field, openBoard, openBoardWith, openWeek, openWith, readStored, remembered, summaryJson,
+  editor, field, openBoardWith, openWeek, openWith, readStored, remembered, summaryJson,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -77,7 +77,6 @@ test('a Report looked at in the fields and saved is the same to the byte', async
   expect(EXAMPLES.length).toBeGreaterThan(3);
   const files = Object.fromEntries(texts.map((t, i) => [`2026-W${30 + i}.md`, t.replace(/^week: .*/m, `week: ${30 + i}`)]));
   await openWith(page, files);
-  await openBoard(page);
   for (const [name, text] of Object.entries(files)) {
     await openWeek(page, Number(name.slice(6, 8)));
     await expect(editor(page)).toHaveValue(text);
@@ -99,7 +98,6 @@ test('a Report looked at in the fields and saved is the same to the byte', async
 
 test('text that does not split cleanly shows in one field, all of it', async ({ page }) => {
   await openWith(page, { '2026-W45.md': ODD });
-  await openBoard(page);
   expect(await labels(page)).toEqual(['Text']);
   await expect(field(page, 'text')).toHaveValue('First a sentence before any label.\n\nThis week:\n- Work');
   await project(page, 'No labels').click();

@@ -8,8 +8,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  editor, openEvidence, openWith, readStored, refreshEvidence, remembered, removeStored,
-  summaryJson, writeStored,
+  boardMenu, editor, insertAfter, leaveOut, openBoardWith, openFile, openWith, readStored, record,
+  refreshBoard, remembered, removeStored, renameReport, summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---
@@ -34,32 +34,28 @@ const FILES = {
 };
 const SNAPSHOT = '.weekly-report/snapshots/2026-W51.json';
 
-const pane = page => page.locator('#evpane');
-const record = (page, text) => pane(page).locator('.evrec')
-  .filter({ has: page.locator('.evtext', { hasText: text }) });
+const list = page => page.locator('#brecords');
+const leftOut = page => list(page).locator('.bfold', { hasText: 'Left out' });
 /* a read can meet the snapshot mid-write */
 const stored = (page, path) => readStored(page, path).then(JSON.parse).catch(() => null);
 
 async function refreshedWithADecision(page) {
-  await openWith(page, FILES);
-  await openEvidence(page);
-  await refreshEvidence(page);
-  await record(page, 'Bring up the ADC').locator('button.ev-ignore').click();
+  await openBoardWith(page, FILES);
+  await leaveOut(page, 'Bring up the ADC');
   await expect.poll(async () => (await stored(page, SNAPSHOT))?.decisions.ignore).toHaveLength(1);
 }
 
-test('reopened, the pane shows the last Refresh at once, and newer Evidence waits for one', async ({ page }) => {
+test('reopened, the board shows the last Refresh at once, and newer Evidence waits for one', async ({ page }) => {
   await refreshedWithADecision(page);
-  const when = await page.locator('#ev-when').textContent();
+  const when = await page.locator('#bread').textContent();
   expect((await readStored(page, '2026-W51.md')).replace(/ - ~[\d.]+ days?/g, ' - _ days')).toBe(REPORT);
 
   await removeStored(page, 'capture.txt');
   await removeStored(page, SUMMARY);
   await page.reload();
-  await expect(page.locator('#ev-when')).toHaveText(when);
+  await expect(page.locator('#bread')).toHaveText(when);
   await expect(record(page, 'bench bring-up')).toBeVisible();
-  await expect(page.locator('#ev-ignored summary')).toHaveText('Ignored (1)');
-  await expect(page.locator('#ev-stale')).toBeEmpty();
+  await expect(leftOut(page)).toHaveText('Left out1 record');
   await expect(page.locator('#evnew')).toBeHidden();
 
   const text = await editor(page).inputValue();
@@ -72,7 +68,7 @@ test('reopened, the pane shows the last Refresh at once, and newer Evidence wait
   });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('#evnew')).toHaveText(/New Evidence since last Refresh/);
-  await expect(pane(page)).not.toContainText('Tune the AGC');
+  await expect(list(page)).not.toContainText('Tune the AGC');
   await expect(editor(page)).toHaveValue(text);
   expect(await readStored(page, SNAPSHOT)).toBe(snapshot);
 
@@ -85,14 +81,14 @@ test('reopened, the pane shows the last Refresh at once, and newer Evidence wait
 test('a renamed Report keeps its snapshot, and so does a zip round trip', async ({ page }) => {
   await refreshedWithADecision(page);
   page.on('dialog', d => d.accept(d.type() === 'prompt' ? '2026-W51-52.md' : undefined));
-  await page.click('#rename');
+  await renameReport(page);
   await expect(page.locator('#status')).toHaveText(/^Renamed/);
-  await expect(page.locator('#ev-ignored summary')).toHaveText('Ignored (1)');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
   await expect(readStored(page, SNAPSHOT)).rejects.toThrow();
   const moved = await readStored(page, '.weekly-report/snapshots/2026-W51-52.json');
   expect(JSON.parse(moved).decisions.ignore).toHaveLength(1);
 
-  await page.click('#storage');
+  await boardMenu(page, 'Storage');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#st-export')]);
   const zip = await dl.path();
   await removeStored(page, '.weekly-report/snapshots/2026-W51-52.json');
@@ -124,13 +120,12 @@ test('a snapshot that loads slowly never lands under the Report opened after it'
     ...FILES, '2026-W50.md': REPORT.replace('week: 51', 'week: 50'),
     'capture.txt': '2026-12-15 @alpha 2h bench bring-up\n2026-12-08 @beta 1h older work\n',
   });
-  await openEvidence(page);
-  await page.selectOption('#file', '2026-W50.md');
+  await openFile(page, '2026-W50.md');
   await expect(editor(page)).toHaveValue(/week: 50/);
-  await refreshEvidence(page);
-  await page.selectOption('#file', '2026-W51.md');
+  await refreshBoard(page);
+  await openFile(page, '2026-W51.md');
   await expect(editor(page)).toHaveValue(/week: 51/);
-  await refreshEvidence(page);
+  await refreshBoard(page);
 
   await page.evaluate(() => {
     const original = FileSystemFileHandle.prototype.getFile;
@@ -139,50 +134,44 @@ test('a snapshot that loads slowly never lands under the Report opened after it'
       return original.call(this);
     };
   });
-  await page.selectOption('#file', '2026-W50.md');
+  await openFile(page, '2026-W50.md');
   await expect(editor(page)).toHaveValue(/week: 50/);
-  await page.selectOption('#file', '2026-W51.md');
+  await openFile(page, '2026-W51.md');
   await expect(editor(page)).toHaveValue(/week: 51/);
   await settle(page);
   /* the mix-up would not show until a decision writes it to disk */
-  await record(page, 'bench bring-up').locator('button.ev-ignore').click();
+  await leaveOut(page, 'bench bring-up');
   await expect.poll(async () => (await stored(page, SNAPSHOT))?.decisions.ignore).toHaveLength(1);
   expect((await stored(page, SNAPSHOT)).records.map(r => r.text)).toContain('bench bring-up');
-  await expect(pane(page)).not.toContainText('older work');
+  await expect(list(page)).not.toContainText('older work');
 });
 
 test('a decision is kept when its Report cannot be saved', async ({ page }) => {
-  await openWith(page, FILES);
-  await openEvidence(page);
-  await refreshEvidence(page);
-  await editor(page).fill((await editor(page).inputValue()).replace('- Integration', '- Integration run'));
+  await openBoardWith(page, FILES);
+  await insertAfter(page, '- Integration', ' run');
   await writeStored(page, { '2026-W51.md': REPORT.replace('- Integration', '- Changed elsewhere') });
-  await record(page, 'Bring up the ADC').locator('button.ev-ignore').click();
+  await leaveOut(page, 'Bring up the ADC');
   await expect(page.locator('#diskbar')).toBeVisible();
   await expect.poll(async () => (await stored(page, SNAPSHOT))?.decisions.ignore).toHaveLength(1);
   await expect(page.locator('#status')).toHaveText(/resolve the change on disk first/);
 });
 
 test('decisions another machine synced are shown, not overwritten', async ({ page }) => {
-  await openWith(page, FILES);
-  await openEvidence(page);
-  await refreshEvidence(page);
+  await openBoardWith(page, FILES);
   const theirs = await stored(page, SNAPSHOT);
   const adc = theirs.records.find(r => r.kind === 'commit').id;
   theirs.decisions.ignore.push(adc);
   await writeStored(page, { [SNAPSHOT]: JSON.stringify(theirs) });
   await focus(page);
-  await expect(page.locator('#ev-ignored summary')).toHaveText('Ignored (1)');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
 });
 
 test('a Report renamed to another week drops the old week\'s records on Refresh', async ({ page }) => {
-  await openWith(page, FILES);
-  await openEvidence(page);
-  await refreshEvidence(page);
+  await openBoardWith(page, FILES);
   page.on('dialog', d => d.accept('2026-W50.md'));
-  await page.click('#rename');
+  await renameReport(page);
   await expect(page.locator('#status')).toHaveText(/^Renamed/);
   await removeStored(page, 'capture.txt');
-  await refreshEvidence(page);
-  await expect(pane(page)).not.toContainText('bench bring-up');
+  await refreshBoard(page);
+  await expect(list(page)).not.toContainText('bench bring-up');
 });

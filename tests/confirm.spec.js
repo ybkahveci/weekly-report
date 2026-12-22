@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, clipboard, editor, openBoard, openBoardWith, openWith, readStored, refreshBoard, remembered, strip,
-  summaryJson,
+  block, clipboard, copyEmail, editor, openBoardWith, openText, openWith, preview, readStored, refreshBoard,
+  remembered, setClipboard, strip, summaryJson,
 } from './helpers.js';
 
 const report = days => `---\nweek: 51\n---\n\n${['Alpha', 'Beta', 'Others'].map((n, i) =>
@@ -84,10 +84,62 @@ test('a typed figure is the author\'s and stays', async ({ page }) => {
   await expect(page.locator('#bstrip .bp', { hasText: 'Beta' })).toContainText('estimate 1.25');
 });
 
+test('a figure is typed in place: leaving keeps it, Escape drops it', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  const days = name => page.locator('#bstrip .bp', { hasText: name }).locator('.bpd');
+  await days('Beta').click();
+  await page.keyboard.type('3');
+  await page.keyboard.press('Escape');
+  await days('Alpha').click();
+  await page.keyboard.type('2');
+  await page.locator('#bdates').click();
+  expect(await heads(page)).toEqual(['Alpha - 2 days', 'Beta - ~1.5 days', 'Others - ~0 days']);
+  /* looked at and left as it was, a figure is not confirmed */
+  await days('Beta').click();
+  await page.locator('#bdates').click();
+  expect((await heads(page))[1]).toBe('Beta - ~1.5 days');
+});
+
+test('a refused Email leads to the first Project it waits for', async ({ page }) => {
+  await openWith(page, { '2026-W51.md': report(['2 days', '~1 day', '? days']) });
+  await setClipboard(page, 'nothing copied');
+  await copyEmail(page);
+  await expect(page.locator('#status')).toHaveText('Not copied: Beta: Proposed Days need review (and 1 more)');
+  await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Beta');
+  expect((await clipboard(page)).plain).toBe('nothing copied');
+});
+
+test('a heading without Days is selected for repair', async ({ page }) => {
+  await openWith(page, { '2026-W51.md': report(['2 days', '1 day', '1 day']).replace('## Beta - 1 day', '## Beta') });
+  await copyEmail(page);
+  await expect(page.locator('#status')).toHaveText(/^Not copied: heading "## Beta" has no valid Days suffix/);
+  await expect(editor(page)).toBeFocused();
+  expect(await editor(page).evaluate(e => e.value.slice(e.selectionStart, e.selectionEnd))).toBe('## Beta');
+});
+
+test('Tidy and saving confirm nothing', async ({ page }) => {
+  await openText(page, { '2026-W51.md': report(['~2 days', '_ days', '0.125 days']) });
+  await page.click('[data-act="tidy"]');
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('#status')).toHaveText('Saved');
+  expect(await heads(page)).toEqual(['Alpha - ~2 days', 'Beta - _ days', 'Others - 0.125 days']);
+});
+
+test('records stay out of the Email', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await main(page).click();
+  await expect(preview(page).locator('body')).toContainText('Work on Alpha');
+  await expect(preview(page).locator('body')).not.toContainText('Work a1a1a1a');
+  await expect(page.locator('#dirty')).toBeHidden();
+  await main(page).click();
+  await expect(page.locator('#status')).toHaveText(/^Copied/);
+  const { html, plain } = await clipboard(page);
+  expect(html + plain).not.toContain('Work a1a1a1a');
+});
+
 test('an older Report opens folded, with its own figures beside the estimate', async ({ page }) => {
   const mine = report(['1 day', '2 days', '2 days']);
   await openWith(page, { ...FILES, '2026-W51.md': mine });
-  await openBoard(page);
   await expect(page.locator('#bweek')).toBeHidden();
   await expect(main(page)).toHaveText('Copy email');
   await refreshBoard(page);

@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  editor, listStored, OLD_BROWSER_STORAGE, openWith, PNG, readStored, removeStored,
+  boardMenu, editor, listStored, OLD_BROWSER_STORAGE, openWith, PNG, readStored, removeStored,
   stubFolderPicker, writeStored,
 } from './helpers.js';
 
@@ -18,7 +18,7 @@ test('reloading reopens the granted folder without asking', async ({ page }) => 
   await page.reload();
   await expect(page.locator('#gate')).toBeHidden();
   await expect(editor(page)).toHaveValue(REPORT);
-  await page.click('#storage');
+  await boardMenu(page, 'Storage');
   await expect(page.locator('#st-where')).toHaveText('Folder "granted-folder" on your disk.');
 });
 
@@ -27,7 +27,7 @@ test('the gate offers a folder only', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('#open-folder')).toBeVisible();
   await expect(page.locator('#use-browser')).toHaveCount(0);
-  await expect(page.locator('#gate')).toContainText('a folder on your disk');
+  await expect(page.locator('#gate')).toContainText('nothing is uploaded anywhere');
   await expect(page.locator('#gate')).not.toContainText('browser storage');
 });
 
@@ -86,7 +86,7 @@ test('declined, the offer does not come back', async ({ page }) => {
 
 test('a zip export imports back into the folder', async ({ page }) => {
   await openWith(page, { '2026-W40.md': OLD, '2026-W41.md': MINE });
-  await page.click('#storage');
+  await boardMenu(page, 'Storage');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#st-export')]);
   const zip = await dl.path();
   await removeStored(page, '2026-W40.md');

@@ -6,7 +6,9 @@
  */
 
 import { expect, test } from '@playwright/test';
-import { boardMenu, listStored, openBoard, openWith, readStored, summaryJson, writeStored } from './helpers.js';
+import {
+  boardMenu, listStored, openWith, readStored, summaryJson, writeStored,
+} from './helpers.js';
 
 const report = week => `---\nweek: ${week}\n---\n\n## Alpha - 5 days\nThis week:\n- Work of ${week}\n`;
 /* Tuesday of W52: W51 is due and there, W49 and W47 are missing */
@@ -21,11 +23,9 @@ const row = (page, text) => list(page).locator('.bwrow', { hasText: text });
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-22T09:00:00Z'));
   await openWith(page, FILES);
-  await openBoard(page);
 });
 
 test('the arrows step through the periods and stop at the ends', async ({ page }) => {
-  await expect(page.locator('body > header')).toBeHidden();
   await expect(name(page)).toHaveText('Week 51');
   await expect(page.locator('#bnext')).toBeDisabled();
   for (const w of ['50', '48', '46', '45', '44']) {
@@ -70,7 +70,7 @@ test('the list holds Reports, missing weeks and what is not a Report', async ({ 
   await expect(page.locator('#weekview')).toHaveClass(/open/);
 });
 
-test('every action of the old header is in the menu', async ({ page }) => {
+test('the menu opens what the board has no place for', async ({ page }) => {
   for (const [item, dialog] of [['History', '#histview'], ['Settings', '#setview'], ['Storage', '#storeview'],
     ['Agent prompt', '#promptview'], ['Keyboard shortcuts', '#helpview']]) {
     await boardMenu(page, item);
@@ -81,9 +81,6 @@ test('every action of the old header is in the menu', async ({ page }) => {
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? 'auto');
   await boardMenu(page, 'Theme');
   expect(await theme()).not.toBe('auto');
-  await boardMenu(page, 'Earlier layout');
-  await expect(page.locator('#board')).toBeHidden();
-  await expect(page.locator('body > header')).toBeVisible();
 });
 
 test('Refresh says what it read and where the records come from', async ({ page }) => {

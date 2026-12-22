@@ -14,20 +14,25 @@ offline.
 
 1. Open your Reports folder in Chrome or Edge, the browsers that can open a
    folder on disk (the browser remembers it; with Chrome's "allow on every
-   visit" it opens straight away).
-2. Optionally, recall Off-repo work you did not capture: the Report picker
-   shows the period's dates, so look through your calendar, sent mail and
-   chats for those dates in their own applications, and `capture` any
-   outcome you missed with `-d` for the day it happened. The editor reads
-   none of them and keeps nothing from them.
-3. Review the Report on the left and the Email preview on the right;
-   **Evidence** (Ctrl+Shift+E) shows the week's evidence in the preview's
-   place, and its **Agent prompt…** lets an AI agent suggest wording.
-4. Click **Copy email** (Ctrl+Shift+C) and paste into your mail compose
-   window.
-5. Check it there and send.
+   visit" it opens straight away). In an empty folder the first Report is
+   one click away.
+2. The board shows the week, a column a day, with what your commits, agent
+   sessions and Capture entries say about each. **Place N things** asks
+   where the rest belongs, one question per repo; the answer holds for
+   later weeks.
+3. Correct what is wrong and fill what is empty: drag the edge of a block,
+   or click an empty part and type what it was. For work that left no
+   trace, look through your calendar, sent mail and chats for those dates
+   in their own applications. The editor reads none of them and keeps
+   nothing from them.
+4. **Yes, that was my week** confirms the Days of every Project. Then the
+   text: write under **This week**, or put records in and reword them,
+   with the Email beside it. An AI agent can suggest wording
+   ([Agent prompt](#agent-prompt)).
+5. **Copy email** (Ctrl+Shift+C) and paste into your mail compose window.
+   Check it there and send.
 
-**Storage…** opens another folder, imports a folder or `.zip` into this
+**Storage…**, in the menu at the top right, opens another folder, imports a folder or `.zip` into this
 one, and exports everything as a `.zip`, as a backup or to move it all.
 Reports an older version kept in the browser's own storage are offered
 once for copying into the folder; nothing there is overwritten or deleted.
@@ -103,92 +108,104 @@ work = ~/work                 # where the repos live (the default)
 off = secret-project, pi      # sources never read, as sources names them
 ```
 
-## Evidence in the Draft
+## The week board
 
-**Evidence** shows the Capture entries, commits and sessions of the
-Report's period under its Projects, by the local date the work happened.
-New week reads them once when it creates the Draft; after that only
-**Refresh** reads them, so a backdated entry reaches its Report on the
-next Refresh, never just by opening it.
+**The week.** Each day holds one block per Project, as tall as its time.
+Solid blocks are time you recorded or set; pale ones with `≈` are
+estimates. Striped blocks have no Project yet. A block names its work:
+recorded entries first, then commits counted by the area in their subject
+(`lib: parser 11`).
 
-With the caret in a Project, or its name clicked in the sidebar, the
-pane shows that Project alone: one line per date with its share and how
-the date was split (`Beta · Tue · 3h · remaining 6h split between Beta
-and Gamma`), the records behind it and why they belong, and how rounding
-gave the figure (`9h = 1.13 days → ~1.25`). With the caret on a This
-week item, the records linked to it are highlighted. A Confirmed figure
-is only compared; only a plain zero that the Evidence contradicts warns.
-The sidebar adds each proposal's unrounded estimate and the unassigned
-records and hours. Clicking its total shows the whole Report by date:
-hours per Project, dates without evidence marked `empty`, and the
-unassigned records to resolve.
+- Drag the edge between two blocks, or choose a block and press `+` / `-`,
+  to move time in quarter hours. Time you set is kept when new records
+  arrive.
+- Drag a block onto a Project below to give it that day's records.
+- The figure at the top of a day is how long you worked that day. Weekend
+  work without a duration asks how long it was, and does not count until
+  you say.
+- Click an empty part, or several, and type what it was, in the notation
+  of `capture`: `1h planning meeting`. Enter puts it under Others, or
+  under the Project an `@hint` names; a click on a Project puts it there.
+  The line goes to `capture.txt` and into the Report as a bullet.
+- The same place takes leave: Annual leave, Sick leave or any kind you
+  named before, also for days still to come. Leave counts under Others,
+  or under the Project you choose once, so the Report still adds up to
+  the working days, and it writes its line there.
+
+**The Projects.** The strip shows each Project's Days and what they rest
+on. Click a figure to type your own, a Project to see its text and
+records; its `⋯` renames, moves or removes it. A typed figure stays as
+typed, with the estimate beside it when they differ. After confirming,
+changing the time of a day puts only the Projects it touches up for
+confirmation again. Records without a Project and unanswered time are
+named before you confirm, and never block it.
+
+**The text.** This week, Status and Upcoming are fields; text that does
+not split that way shows whole, in one field. **Markdown** is the same
+text as it is in the file. Nothing is rewritten unless you type in it.
+**Put in** adds a record to This week as a bullet to reword, and the
+record stays marked as used.
+
+**Undo** (Ctrl+Z, or `u`) goes back through everything done to the open
+Report, time and text alike; Ctrl+Y goes forward. `?` lists all keys: the
+whole loop works without a mouse.
+
+### Where records come from
+
+New week reads the records once when it creates the Draft; after that only
+**Refresh the records**, in the menu, reads them. So a backdated entry
+reaches its Report on the next Refresh, never just by opening it. When a
+Refresh would add records, the editor says so and reads nothing until you
+ask.
 
 - A Capture entry's `@hint` is matched ignoring case, spaces, `-` and
-  `_`: an exact Project name or a History alias first, then a hint you
-  asked to remember, then a prefix of exactly one Project. Competing
-  matches are never guessed, and an entry without a hint is never
-  credited to anything: it waits under **Unassigned**.
-- Commits and sessions go under a Project only by a repo association
-  you asked to remember. A repo's name merely suggests a candidate.
-- Assigning a record, linking it to a This week item, marking two records
-  of a date as the same work and ignoring a record apply to this Report
-  only; **Remember** turns an assignment into an association for every
-  Report. Linking an unassigned record to an item also assigns it to the
-  item's Project. Records new since the last Refresh are highlighted.
-- A Capture entry linked to no item is marked `not in Report`: an
-  outcome you noted that the Report does not mention yet. Commits and
-  sessions are never marked, as they are only the means.
-- Refresh shows when the Capture file changed and when each machine
-  wrote its summary, with each source's records in the period. A source
-  the helper could not read never reads as one without records; a
-  summary more than two hours old means its helper is apparently not
-  running; dates before a summary's 30-day window are completed by hand.
+  `_`: an exact Project name or a History alias first, then a prefix of
+  exactly one Project. Competing matches are never guessed, and an entry
+  without a hint is never credited to anything: it asks for its Project.
+- Commits and sessions follow their repo or working directory. Where you
+  said it belongs is kept for every Report; a record or a day moved
+  elsewhere is an exception in this Report only.
+- A record's menu marks it as the same work as another of that day, so
+  the two count once, or leaves it out of this Report.
+- **Records read …** under the board tells when the Capture file changed
+  and when each machine wrote its summary, with each source's records in
+  the period. A source the helper could not read never reads as one
+  without records; a summary more than two hours old means its helper is
+  apparently not running; dates before a summary's 30-day window are
+  completed by hand.
 - When the Capture file or a machine's summary goes missing, or a source
-  turns unreadable, its last records stay, marked with when they were
-  last available. Unassigned records warn on export but never block it.
-- A Capture line without a readable date is shown for you to fix in the
-  file.
+  turns unreadable, its last records stay, and the same place says as of
+  when.
+- A Capture line without a readable date is shown there for you to fix in
+  the file.
 
-New week and Refresh also propose Days (`~N`) for every Project whose
-figure is still unfilled or still shows the last proposal; Confirmed Days
-and figures you edited are never rewritten. Each date's recorded
-durations are reserved first, and the rest of the date's working time
-is shared equally among the Projects with work without a duration; dates
-without evidence get nothing. A weekday has eight hours and a weekend
-day none, unless the whole-Report view gives the date a short day, time
-off or weekend hours. The Report's figures are rounded once, to quarter
-days. The sidebar says why a proposal needs review (thin evidence, more
-than a day recorded, uncounted weekend work, real work rounded to zero,
-stale evidence), and **Accept unflagged proposals** confirms only those
-with no warning whose heading still shows the proposal.
+### How Days are estimated
 
-Every decision in the pane re-estimates the untouched proposals at once,
-without reading new evidence, and the sidebar shows each figure it
-changed (`changed: ~1 → ~0.75`), including those that Report-wide
-rounding moved. A proposal you edited keeps your figure and is flagged
-with the new estimate (`your proposal differs: ~1.5 → ~0.75`). The
-pane's **Undo** takes back the last decision and the proposals it moved.
+Each date's recorded and set time is reserved first, and the rest of the
+day is shared equally among the Projects with work without a duration;
+days without records get nothing. A weekday has eight hours unless you
+change it, and a weekend day none. The Report's figures are rounded once,
+to quarter days. An estimate is written as Proposed Days (`~N`) and
+follows the records until you confirm it; Confirmed Days are never
+rewritten by a Refresh.
 
-The records, proposals and decisions live in
-`.weekly-report/snapshots/<Report>.json` and the remembered associations
-in `.weekly-report/associations.json`, never in the Report. Reopening a
-Report shows its pane as of the last Refresh at once, after the helper's
-window has moved on too, and knows which figures still show their
-proposal. When a Refresh would add records, the editor says there is new
-Evidence and reads nothing in until you refresh. Decisions synced from
-another machine appear when you come back to the tab. Renaming a Report carries its snapshot, and the Storage `.zip`
+The records, the estimates and your decisions live in
+`.weekly-report/snapshots/<Report>.json`, and where repos belong, with
+each Project's color, in `.weekly-report/associations.json`, never in the
+Report. Decisions synced from another machine appear when you come back to
+the tab. Renaming a Report carries its snapshot, and the Storage `.zip`
 export and import include `.weekly-report/`.
 
 ## Agent prompt
 
 Optional; the weekly loop works without it. **Agent prompt…** in the
-Evidence pane builds instructions for the open Report, to paste into an
+menu builds instructions for the open Report, to paste into an
 AI agent and model of your choice on this machine. The editor builds it
 offline and calls no AI itself. It carries:
 
 - the Report's name, Reporting period and Projects;
 - the Evidence as of the last Refresh with your decisions, without the
-  records you ignored;
+  records you left out;
 - the text of `REPORT-FORMAT.md` from the same release as the editor.
 
 It holds no locations: the agent takes the Reports folder and the sources
@@ -208,7 +225,7 @@ git-ignored so report content is never committed.
 
 GitHub Actions publishes the editor: every push to `main` stages `docs/`
 with `scripts/stage.sh`, which stamps the staged copy with the commit ID
-(the header shows its first seven digits), runs the tests against that
+(the list of shortcuts shows its first seven digits), runs the tests against that
 package and deploys it only if they pass and the commit is still the tip
 of `main`. Pull requests run the same tests without deploying. There is no
 version number to bump by hand.
@@ -262,7 +279,7 @@ Writing in the editor:
   get inline syntax highlighting.
 - Images are shown 600 px wide but embedded at up to 1200, so they stay sharp
   on high-DPI screens; anything already under 1200 px goes in untouched. That
-  costs email size: the header warns past ~95 KB, where Gmail starts
+  costs email size: the preview warns past ~95 KB, where Gmail starts
   clipping. The file in `images/` is always the untouched original.
 
 ## Settings
@@ -275,7 +292,7 @@ reports, so they sync with the folder.
 
 ## History
 
-The **History** button aggregates every report in the folder: a weekly
+**History**, in the menu, aggregates every report in the folder: a weekly
 stacked chart of days per project (click a column to open that report),
 days per project (totals, share, meter) and a chronological timeline of
 each project's *This week* entries, useful for quarterly summaries and
@@ -288,8 +305,7 @@ Project identity ignores case and extra whitespace; for real renames,
 select the project and use **Same project as… → Merge**; mappings are
 stored in `.project-aliases.json` next to the reports (so they sync
 through git). Projects without This week/Status/Upcoming labels (like
-Others) show their whole content in the timeline. The pencil button
-next to the file selector renames the current report file.
+Others) show their whole content in the timeline.
 
 ## Sync reports between machines
 
@@ -307,46 +323,35 @@ On the other machine: clone it anywhere and point the web app at that
 folder. Routine: `git pull --rebase` before writing, commit and push
 after.
 
-## Weekly workflow
+## Weeks and files
 
-The outline sidebar lists projects in order with their Days and a live
-total, and counts the Projects still waiting for Confirmed Days. A row
-that needs attention says why. **Accept** confirms a proposal as shown;
-hovering a row shows − / + (a quarter day, and the new value is
-confirmed) and arrows to move it (also Alt+Up/Down inside the editor);
-clicking a figure lets you type one; **Set selected to 0** confirms zero
-for the unfilled Projects you tick. When **Copy email** or **.eml** refuses,
-the editor jumps to the first outstanding Project and **Next** walks the
-rest. Clicking a name jumps to
-it. The editor has a toolbar (bold, italic, underline, lists, link,
-code, image, new project), continues bullet lists on Enter, indents with
-Tab/Shift+Tab, bolds/italicizes/underlines with Ctrl+B/I/U, and keeps all
-of it on the undo stack; press `?` (or the ? button) for the full
-shortcut list.
+The arrows beside the week's name step through the Reports, and the name
+opens the list of all weeks: every Report with its dates, the Missing
+weeks, and the files that are no Report, each with the reason. **Create**
+starts a Missing week, **Leave** marks it as not worked, in `leave.txt`
+(see `REPORT-FORMAT.md`). **Rename this file…** can combine weeks into one
+Report; a Report of several weeks shows one week of it at a time.
 
-The editor colors the report's structure (project headings, day counts,
-section labels) and switches between a monospace and a proportional font
-(Mono/Sans in the toolbar). **Tidy** gives the whole report one layout:
-blank lines around headings and labels, `-` bullets, four-space nesting,
-label names as in Settings; Ctrl+Z undoes it. The preview also lists
-writing checks: repeated words, empty bullets, and projects whose day
-count disagrees with their *This week* items.
+**New week…** and **Create** are the only ways to create a Report, and
+need no terminal, AI or network. New week suggests the previous ISO week
+from Monday to Wednesday and the current one from Thursday on, shows the
+dates, and lets you pick another week. Missing weeks, the weeks among the
+8 before the suggested one that no Report covers and that are not Leave
+weeks, come first, the oldest selected. A week belongs to at most one
+Report: if the selected week is already covered, it shows the covering
+Report (**Open existing**) and creates nothing. The Draft starts from the
+nearest Report that ends before the new period (not the latest file name):
+Projects, subtitles, *Status* and *Upcoming* carry over, while the
+period's work, Days (`_`, unfilled) and productivity start empty.
 
-**New week** is the only way to create a Report, and needs no terminal,
-AI or network. It creates one week at a time. It suggests the previous ISO
-week from Monday to Wednesday and the current one from Thursday on, shows
-the dates, and lets you pick another week. Missing weeks, the weeks among
-the 8 before the suggested one that no Report covers and that are not
-Leave weeks, come first: the button counts them (`New week · 2 missing`)
-and the dialog lists them and selects the oldest. **Leave** marks the
-selected week as not worked, in `leave.txt` (see `REPORT-FORMAT.md`), and
-**Unmark** takes the mark back. A week belongs to at most one Report: if the selected
-week is already covered, it shows the covering Report (**Open existing**)
-and creates nothing. Rename can still combine weeks into one Report. The Draft
-starts from the nearest Report that ends before the new period (not the
-latest file name): Projects, subtitles, *Status* and *Upcoming* carry
-over, while the period's work, Days (`_`, unfilled) and productivity start
-empty.
+The Markdown view has a toolbar (bold, italic, underline, lists, link,
+code, image, new project), colors the Report's structure and switches
+between a monospace and a proportional font (Mono/Sans). **Tidy** gives
+the whole Report one layout: blank lines around headings and labels, `-`
+bullets, four-space nesting, label names as in Settings; Ctrl+Z undoes it.
+The Email preview lists writing checks above the Email: repeated words,
+empty bullets, and Projects whose Days disagree with their *This week*
+items.
 
 When the open Report changes on disk (folder sync from another machine,
 or lines an agent added from the Agent prompt), the editor notices when
@@ -358,9 +363,10 @@ want, then **Use disk** or **Save my text**. A file that cannot be read
 pauses writes and keeps your text; **Retry** once it is back. Export
 stops after a reload so you can review first.
 
-**Copy email** (Ctrl+Shift+C) puts the rendered HTML on the clipboard with
-images embedded; the compose window converts them to proper inline
-attachments on paste. **Subject** copies the subject line. **.eml**
+**Copy email** puts the rendered HTML on the clipboard with images
+embedded; the compose window converts them to proper inline attachments on
+paste. When it refuses, it leads to the first Project whose Days are not
+confirmed. Beside the Email, **Subject** copies the subject line. **.eml**
 downloads the email with To/Cc/Subject filled in and images as inline
 attachments; classic Outlook opens it as a ready draft. Send one to
 yourself first to sanity-check rendering in your client.

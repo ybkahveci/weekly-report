@@ -10,8 +10,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAfter, clipboard, editor, insertAfter, listStored, openWith, preview, readStored,
-  removeStored, setClipboard, writeStored,
+  caretAfter, clickEml, clipboard, copyEmail, editor, expectOpen, insertAfter, listStored, openFile, openWith, preview,
+  readStored, removeStored, setClipboard, writeStored,
 } from './helpers.js';
 
 const MINE = '---\nweek: 47\n---\n\n## Alpha receiver - 5 days\n- Bench work\n';
@@ -111,9 +111,9 @@ test('switching Reports is refused while a conflict is open', async ({ page }) =
   await writeStored(page, { '2026-W47.md': THEIRS });
   await comeBack(page);
   await expect(bar(page)).toBeVisible();
-  await page.selectOption('#file', '2026-W46.md');
+  await openFile(page, '2026-W46.md');
   await expect(status(page)).toHaveText('Open failed: resolve the change on disk first');
-  await expect(page.locator('#file')).toHaveValue('2026-W47.md');
+  await expectOpen(page, '2026-W47.md');
   await expect(editor(page)).toHaveValue(/- My own line/);
 });
 
@@ -140,11 +140,11 @@ test('Copy email stops after a reload and while a conflict is open', async ({ pa
   await openWith(page, { '2026-W47.md': MINE });
   await setClipboard(page, 'nothing copied');
   await writeStored(page, { '2026-W47.md': THEIRS });
-  await page.click('#copy');
+  await copyEmail(page);
   await expect(status(page)).toHaveText('Updated from disk: review and try again');
   expect((await clipboard(page)).plain).toBe('nothing copied');
   await expect(editor(page)).toHaveValue(THEIRS);
-  await page.click('#copy');
+  await copyEmail(page);
   await expect(status(page)).toHaveText(/^Copied/);
   expect((await clipboard(page)).html).toContain('Synced from the laptop');
 
@@ -152,11 +152,11 @@ test('Copy email stops after a reload and while a conflict is open', async ({ pa
   await page.keyboard.type('\n- My own line');
   await writeStored(page, { '2026-W47.md': MINE });
   await setClipboard(page, 'nothing copied');
-  await page.click('#copy');
+  await copyEmail(page);
   await expect(status(page)).toHaveText('Not copied: resolve the change on disk first');
   let downloads = 0;
   page.on('download', () => downloads++);
-  await page.click('#eml');
+  await clickEml(page);
   await expect(status(page)).toHaveText('Not downloaded: resolve the change on disk first');
   expect(downloads).toBe(0);
   expect((await clipboard(page)).plain).toBe('nothing copied');

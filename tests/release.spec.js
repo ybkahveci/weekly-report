@@ -17,7 +17,9 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { fileFor, TYPES } from './serve.js';
-import { editor, openWith } from './helpers.js';
+import {
+  boardMenu, editor, openWith,
+} from './helpers.js';
 
 /* one server per worker, so repeated runs can share the machine */
 const PORT = 4174 + Number(process.env.TEST_PARALLEL_INDEX ?? 0);
@@ -98,7 +100,6 @@ test('an interrupted update keeps the last complete release', async ({ page }) =
   await expect(page.locator('#appver')).toHaveText('aaaaaaa');
   await expect(editor(page)).toHaveValue(REPORT);
   /* the board and its typefaces are part of the release */
-  await page.click('#layout');
   await expect(page.locator('#bstrip .bp')).toHaveCount(1);
   expect(await page.evaluate(async () => {
     const faces = await Promise.all(['400 14px Barlow', '600 14px Barlow', '600 28px "Barlow Condensed"']
@@ -146,8 +147,7 @@ test('offline, the Agent prompt embeds its own release\'s Report format', async 
   await expect.poll(() => caches(page)).toEqual([`weekly-report-${A}`]);
   net.offline = true;
   await page.reload();
-  await page.click('#evidence');
-  await page.click('#ev-prompt');
+  await boardMenu(page, 'Agent prompt');
   const format = await readFile(join(roots.a, 'REPORT-FORMAT.md'), 'utf8');
   await expect(page.locator('#prompt-text')).toHaveValue(/Report: 2026-W48\.md/);
   expect(await page.locator('#prompt-text').inputValue())
@@ -157,7 +157,7 @@ test('offline, the Agent prompt embeds its own release\'s Report format', async 
 test('Settings offers the evidence helper of its own release', async ({ page }) => {
   Object.assign(net, { root: roots.a, missing: null, stale: null, offline: false });
   await openWith(page, { '2026-W48.md': REPORT });
-  await page.click('#settings');
+  await boardMenu(page, 'Settings');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#set-helper')]);
   expect(download.suggestedFilename()).toBe('weekly-evidence.py');
   const helper = await readFile(await download.path(), 'utf8');

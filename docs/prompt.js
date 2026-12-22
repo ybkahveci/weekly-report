@@ -28,7 +28,7 @@ function promptRecord(p, { links, sameAs }) {
   if (r.minutes != null) parts.push(durationText(r.minutes));
   const same = sameAs(r);
   if (same) parts.push(`same work as "${same.text}"`);
-  if (links[r.id]) parts.push(`supports "${links[r.id]}"`);
+  if (links[r.id]) parts.push('already in the text');
   if (!p.project) parts.push(`candidates: ${p.candidates.join(', ') || 'none'}`);
   if (p.note) parts.push(p.note);
   return `- ${parts.join(' · ')}`;

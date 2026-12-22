@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  PNG, SETTINGS, caretAfter, clipboard, downloadEml, editor, inspectHtml,
-  openWith, preview, readStored, setClipboard,
+  caretAfter, clickEml, clipboard, copyEmail, downloadEml, editor, inspectHtml, openWith, PNG, preview,
+  readStored, setClipboard, SETTINGS, strip,
 } from './helpers.js';
 
 const REPORT = `---
@@ -92,19 +92,18 @@ function expectEmail(facts) {
   expect(facts.images).toHaveLength(1);
 }
 
-test('the outline and preview show the Report', async ({ page }) => {
+test('the board and the Email show the Report', async ({ page }) => {
   await openWith(page, FILES);
-  await expect(page.locator('#olist .oname'))
-    .toHaveText(['Alpha receiver', 'Beta tooling', 'Others']);
-  await expect(page.locator('#olist .odays')).toHaveText(['2.5d', '1.5d', '1d']);
-  await expect(page.locator('#ototal')).toHaveText('Total: 5 days of 5');
+  await expect.poll(() => strip(page))
+    .toEqual([['Alpha receiver', '2.5'], ['Beta tooling', '1.5'], ['Others', '1']]);
+  await expect(page.locator('#btotal')).toHaveText('5 of 5 days');
   await expect(preview(page).getByText('Bench prototype')).toBeVisible();
 });
 
 test('Copy email puts the rendered Email on the clipboard', async ({ page }) => {
   await openWith(page, FILES);
   await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
-  await page.click('#copy');
+  await copyEmail(page);
   await expect(page.locator('#status')).toHaveText(/^Copied/);
   const { html, plain } = await clipboard(page);
   const facts = await inspectHtml(page, html, emailFacts);
@@ -135,7 +134,7 @@ test('preview warnings stay out of both outputs', async ({ page }) => {
     '2026-W50.md': REPORT.replace('## Others - 1 day', '## Others - 0 days'),
   });
   await expect(preview(page).getByText(/Total is 4 days, expected 5 days/)).toBeVisible();
-  await page.click('#copy');
+  await copyEmail(page);
   await expect(page.locator('#status')).toHaveText(/^Copied/);
   const { html } = await clipboard(page);
   expect(html).not.toContain('expected');
@@ -150,7 +149,7 @@ test('a two-week Report expects two weeks of days', async ({ page }) => {
     'images/plot.png': PNG,
     '.weekly-report.json': SETTINGS,
   });
-  await expect(page.locator('#ototal')).toHaveText('Total: 10 days of 10');
+  await expect(page.locator('#btotal')).toHaveText('10 of 10 days');
   await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
   await expect(preview(page).getByText(/Total is/)).toHaveCount(0);
 });
@@ -169,7 +168,7 @@ test('Days changed while .eml waits for the save are checked again', async ({ pa
   });
   let downloads = 0;
   page.on('download', () => downloads++);
-  await page.click('#eml');
+  await clickEml(page);
   await expect(page.locator('#status')).toHaveText(/^Not downloaded: /);
   expect(downloads).toBe(0);
 });
@@ -180,11 +179,11 @@ test('an edit right before Copy email never yields a stale Email', async ({ page
   await setClipboard(page, 'nothing copied');
   await caretAfter(page, '- Weekly meeting');
   await page.keyboard.type('\n- Late addition');
-  await page.click('#copy');
+  await copyEmail(page);
   const first = await clipboard(page);
   if (first.plain !== 'nothing copied') expect(first.html).toContain('Late addition');
   await expect(page.locator('#status')).toHaveText(/click Copy email again|^Copied/);
-  await page.click('#copy');
+  await copyEmail(page);
   await expect(page.locator('#status')).toHaveText(/^Copied/);
   expect((await clipboard(page)).html).toContain('Late addition');
 });

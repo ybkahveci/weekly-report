@@ -835,12 +835,9 @@ async function createReport(period) {
     periodLabel(period)));
   await loadList(name);
   /* the first Project's work section, so typing starts there */
-  const ed = $('editor');
-  const at = ed.value.indexOf('\n- \n');
-  if (at >= 0) {
-    ed.focus();
-    ed.setSelectionRange(at + 3, at + 3);
-  }
+  const at = $('editor').value.indexOf('\n- \n');
+  if (at >= 0) $('editor').setSelectionRange(at + 3, at + 3);
+  writeText();
   /* evidence is prepared once at creation; after that only on Refresh */
   await refreshEvidence({ quiet: true });
 }
@@ -1663,22 +1660,14 @@ async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
   showMissingCount(files, (await readLeave()).weeks);
-  const el = $('file');
-  el.innerHTML = '';
-  for (const f of files) {
-    const o = document.createElement('option');
-    o.value = f;
-    const r = reportWeeks(f);
-    const notes = r ? [periodDates(r), ...overlapProblems(f, files)] : [notReportReason(f)];
-    o.textContent = [f, ...notes].join(' · ');
-    el.appendChild(o);
-  }
   /* typing with no file open would be silently lost */
   $('editor').readOnly = !files.length;
   $('empty').hidden = files.length > 0;
+  const due = suggestedWeek(new Date());
+  $('empty-new').textContent = `Start week ${due.week}: ${
+    shortDates({ year: due.year, first: due.week, last: due.week })}`;
   if (files.length) {
     state.current = preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0];
-    el.value = state.current;
     await openFile(state.current);
   } else {
     state.current = null;
@@ -1688,7 +1677,8 @@ async function loadList(preferred) {
     $('editor').value = '';
     renderHighlight();
     $('preview').srcdoc = '';
-    renderOutline();
+    renderBoard();
+    $('empty-new').focus();
     setStatus('');
   }
 }
@@ -1696,7 +1686,6 @@ async function loadList(preferred) {
 async function openReport(name) {
   await flushSave();
   $('histview').classList.remove('open');
-  $('file').value = name;
   await openFile(name);
 }
 
@@ -1705,17 +1694,16 @@ async function openFile(name) {
   state.current = name;
   state.base = text;
   clearDisk();
-  zeroPick.clear();
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
   $('dirty').hidden = true;
   setStatus('');
   /* until its own snapshot is read, the last Report's must not answer */
-  ev.snapshot = ev.view = null;
+  ev.snapshot = null;
   ev.ready = false;
   showNewEvidence(false);
-  renderOutline();
+  renderBoard();
   await loadEvidence(name);
   checkNewEvidence().catch(() => {});
   await refresh();
@@ -1733,10 +1721,13 @@ async function refresh() {
   if (sizeKb > 95) {
     warnings.push('Email exceeds ~100 KB; Gmail may clip the message');
   }
-  const banner = warnings.map(w =>
-    '<div style="background:#fff8e1;border:1px solid #f0dc9a;color:#6b5d1f;' +
-    'border-radius:4px;padding:7px 12px;margin:0 0 8px 0;' +
-    `font:12.5px system-ui;">${esc(w)}</div>`).join('');
+  const note = 'background:#fff8e1;border:1px solid #f0dc9a;color:#6b5d1f;padding:7px 12px;' +
+    'margin:0 0 8px 0;font:12.5px system-ui;';
+  /* a new Draft has many; folded they do not push the Email away */
+  const banner = warnings.length > 2
+    ? `<details style="${note}"><summary>${warnings.length} things to check before you send</summary>` +
+      `${warnings.map(w => `<div style="padding:3px 0 0 14px">${esc(w)}</div>`).join('')}</details>`
+    : warnings.map(w => `<div style="${note}">${esc(w)}</div>`).join('');
   const bg = getComputedStyle(document.documentElement)
     .getPropertyValue('--preview-bg').trim();
   const doc =
@@ -1840,7 +1831,7 @@ function loadText(text, message) {
   state.dirty = false;
   $('dirty').hidden = true;
   setStatus(message);
-  renderOutline();
+  renderBoard();
   checkNewEvidence().catch(() => {});
   return refresh();
 }
@@ -1948,14 +1939,13 @@ function scheduleSave() {
   state.dirty = true;
   $('dirty').hidden = false;
   setStatus('…');
-  renderOutline();
-  renderEvidence();
+  renderBoard();
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(
     () => save().catch(e => setStatus('Save failed: ' + e.message)), 600);
 }
 
-/* outline + reorder */
+/* Project headings */
 
 function splitSections(text) {
   const lines = text.split('\n');
@@ -2009,13 +1999,6 @@ function writeDays(changes) {
   }
   setText(ed, lines.join('\n'));
 }
-/* an actual change confirms the new value; unfilled and unknown Days have
-   no value to step from */
-function adjustDays(idx, delta) {
-  const h = parseHeading(splitSections($('editor').value).sections[idx].name);
-  if (h.days === null || h.days + delta < 0) return;
-  writeDays([[idx, 'confirmed', h.days + delta]]);
-}
 function jumpTo(startLine, selectLine = false) {
   const ed = $('editor');
   const { lines } = splitSections(ed.value);
@@ -2024,230 +2007,15 @@ function jumpTo(startLine, selectLine = false) {
   ed.setSelectionRange(pos, selectLine ? pos + lines[startLine].length : pos);
   ed.scrollTop = Math.max(0, (startLine / lines.length) * ed.scrollHeight - 40);
 }
-const OUTLINE_DAYS = {
-  confirmed: d => `${fmtNum(d)}d`,
-  proposed: d => `~${fmtNum(d)}d`,
-  unknown: () => '?d',
-  unfilled: () => '_d',
-  malformed: () => '!',
-};
-
-/* unfilled Projects ticked for "Set selected to 0", by name and which of
-   that name, so moving rows keeps the ticks and two "New project" rows
-   tick apart; never preselected, so a zero is always the author's
-   explicit statement */
-const zeroPick = new Set();
-
-/* takes the author to an outstanding Project; a malformed heading is
-   selected, since that text is what needs repair */
-function focusPending(after = -1) {
-  const { sections } = splitSections($('editor').value);
-  if (bd.on) {
-    showPending(sections);
-    return;
-  }
-  const pending = sections.map((s, i) => [s, i, parseHeading(s.name)])
-    .filter(([, , h]) => h.state !== 'confirmed');
-  if (!pending.length) return;
-  const [s, , h] = pending.find(([sec]) => sec.start > after) || pending[0];
-  jumpTo(s.start, h.state === 'malformed');
-  renderOutline();
-}
-
-function editDays(cell, idx, h) {
-  const input = document.createElement('input');
-  input.className = 'oinput';
-  input.inputMode = 'decimal';
-  input.value = h.days === null ? '' : fmtNum(h.days);
-  input.title = 'Days: Enter confirms, Escape cancels';
-  let done = false;
-  const finish = commit => {
-    if (done) return;
-    done = true;
-    const v = Number(input.value.trim().replace(',', '.'));
-    if (commit && input.value.trim() && Number.isFinite(v) && v >= 0) {
-      writeDays([[idx, 'confirmed', v]]);
-    } else {
-      renderOutline();
-    }
-  };
-  input.onkeydown = e => {
-    if (e.key === 'Enter') finish(true);
-    else if (e.key === 'Escape') finish(false);
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  input.onblur = () => finish(false);
-  cell.replaceWith(input);
-  input.focus();
-  input.select();
-}
-
-function renderOutline() {
-  const ed = $('editor');
-  const { sections } = splitSections(ed.value);
-  const caretLine = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
-  const el = $('olist');
-  el.innerHTML = '';
-  let total = 0;
-  let pending = 0;
-  const unfilled = [];
-  const seen = new Map();
-  const button = (text, title, onclick, cls = '') => {
-    const b = document.createElement('button');
-    b.textContent = text;
-    b.title = title;
-    b.className = cls;
-    b.onclick = onclick;
-    return b;
-  };
-  sections.forEach((s, i) => {
-    const row = document.createElement('div');
-    row.className = 'oitem';
-    const h = parseHeading(s.name);
-    if (document.activeElement === ed && caretLine >= s.start && caretLine < s.end) {
-      row.classList.add('ocur');
-    }
-    const name = document.createElement('span');
-    name.className = 'oname';
-    name.textContent = h.name;
-    name.onclick = () => {
-      jumpTo(s.start, h.state === 'malformed');
-      showProjectEvidence(h.name);
-    };
-    const days = document.createElement('span');
-    total += h.days ?? 0;
-    if (h.state !== 'confirmed') pending++;
-    days.className = h.state === 'malformed' ? 'obadge' : `odays ${h.state}`;
-    const shown = h.state === 'proposed' && shownProposal(h);
-    if (shown) {
-      const unrounded = document.createElement('span');
-      unrounded.className = 'ounr';
-      unrounded.textContent = ` (${shown.unrounded.toFixed(2)})`;
-      days.append(`~${fmtNum(h.days)}`, unrounded);
-    } else {
-      days.textContent = OUTLINE_DAYS[h.state](h.days);
-    }
-    days.title = h.state === 'confirmed' ? 'Confirmed Days (click to type a number)'
-      : h.state === 'malformed' ? `Heading has ${DAYS_NEED.malformed}`
-        : `${DAYS_NEED[h.state]} (click to type a number)`;
-    if (h.state !== 'malformed') days.onclick = () => editDays(days, i, h);
-    const up = button('↑', 'Move up (Alt+Up)', () => moveSection(i, -1));
-    up.disabled = i === 0;
-    const dn = button('↓', 'Move down (Alt+Down)', () => moveSection(i, 1));
-    dn.disabled = i === sections.length - 1;
-    const less = button('−', 'A quarter day less', () => adjustDays(i, -0.25), 'dbtn');
-    const more = button('+', 'A quarter day more', () => adjustDays(i, 0.25), 'dbtn');
-    less.disabled = more.disabled = h.days === null;
-    if (h.state === 'unfilled') {
-      const nth = (seen.get(h.name) || 0) + 1;
-      seen.set(h.name, nth);
-      const key = `${nth}:${h.name}`;
-      const pick = document.createElement('input');
-      pick.type = 'checkbox';
-      pick.className = 'opick';
-      pick.title = 'Select for "Set selected to 0"';
-      pick.checked = zeroPick.has(key);
-      pick.onchange = () => {
-        if (pick.checked) zeroPick.add(key);
-        else zeroPick.delete(key);
-        renderOutline();
-      };
-      row.append(pick);
-      unfilled.push([i, key]);
-    }
-    row.append(name, less, days, more);
-    if (h.state === 'proposed') {
-      row.append(button('Accept', `Accept ${formatDays(h.days)} as shown`,
-        () => writeDays([[i, 'confirmed', h.days]]), 'oaccept'));
-    }
-    row.append(up, dn);
-    el.appendChild(row);
-    if (h.state !== 'confirmed') {
-      const why = document.createElement('div');
-      why.className = 'oreason';
-      why.textContent = h.state === 'malformed' ? 'Heading needs a Days suffix' : proposalReason(h);
-      el.appendChild(why);
-    }
-    const was = ev.changed.get(h.name);
-    if (was && shownProposal(h)) {
-      const figure = x => (x.state === 'unknown' ? '?' : `~${fmtNum(x.days)}`);
-      const change = document.createElement('div');
-      change.className = 'ochange';
-      change.title = 'The last estimate rewrote this proposal';
-      change.textContent = `changed: ${figure(was)} → ${figure(h)}`;
-      el.appendChild(change);
-    }
-  });
-  for (const k of [...zeroPick]) {
-    if (!unfilled.some(([, key]) => key === k)) zeroPick.delete(k);
-  }
-  const expected = expectedDays();
-  const t = $('ototal');
-  t.textContent = sections.length
-    ? `Total: ${formatDays(total)}` +
-      (expected ? ` of ${fmtNum(expected)}` : '') +
-      (pending ? ' (not all confirmed)' : '')
-    : '';
-  t.classList.toggle('warn',
-    Boolean(expected && !pending && Math.abs(total - expected) > 1e-9));
-  $('ounassigned').textContent = unassignedSummary();
-  renderBoard();
-
-  const box = $('opending');
-  box.innerHTML = '';
-  if (!sections.length) return;
-  const count = document.createElement('div');
-  count.className = pending ? 'ocount warn' : 'ocount';
-  count.textContent = pending
-    ? `${pending} Project${pending === 1 ? '' : 's'} need${pending === 1 ? 's' : ''} ` +
-      'Confirmed Days'
-    : 'All Days confirmed';
-  box.append(count);
-  if (pending) {
-    box.append(button('Next', 'Go to the next Project without Confirmed Days',
-      () => focusPending(caretLine)));
-  }
-  const clear = sections.map((s, i) => [i, parseHeading(s.name)]).filter(([, h]) => knownClear(h));
-  if (clear.length) {
-    box.append(button(`Accept unflagged proposals (${clear.length})`,
-      'Confirm every proposal whose evidence raised no warning; the others stay for review',
-      () => writeDays(clear.map(([i, h]) => [i, 'confirmed', h.days]))));
-  }
-  if (unfilled.length) {
-    const picked = unfilled.filter(([, key]) => zeroPick.has(key));
-    const zero = button(`Set selected to 0 (${picked.length})`,
-      'Confirm 0 days for the ticked unfilled Projects', () => {
-        zeroPick.clear();
-        writeDays(picked.map(([i]) => [i, 'confirmed', 0]));
-      });
-    zero.disabled = !picked.length;
-    box.append(zero);
-  }
-}
 
 /* editor edits */
 
-/* execCommand keeps the edit on the native undo stack (and fires input);
-   setRangeText and assigning .value bypass it */
+/* an edit the editor makes itself; the board's history keeps it, as the
+   browser's own does not */
 function replaceRange(ed, start, end, text) {
-  if (bd.on) {
-    /* the board keeps its own history, and its buttons keep the focus */
-    textWillChange();
-    ed.setRangeText(text, start, end, 'end');
-    ed.dispatchEvent(new Event('input', { bubbles: true }));
-    return;
-  }
-  ed.focus();
-  ed.setSelectionRange(start, end);
-  const ok = text
-    ? document.execCommand('insertText', false, text)
-    : start === end || document.execCommand('delete');
-  if (!ok) {
-    ed.setRangeText(text, start, end, 'end');
-    ed.dispatchEvent(new Event('input'));
-  }
+  textWillChange();
+  ed.setRangeText(text, start, end, 'end');
+  ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /* replaces only the changed middle so undo and scroll stay local */
@@ -2400,6 +2168,12 @@ function editorKeydown(e) {
   if (e.key === 'Tab') {
     e.preventDefault();
     indentSelection(ed, e.shiftKey ? -1 : 1);
+    return;
+  }
+  /* Tab indents, so this is the way out for the keyboard */
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    $('bmain').focus();
     return;
   }
   const key = e.key.toLowerCase();
@@ -2579,6 +2353,7 @@ async function init() {
       'This browser cannot open a folder: use a current Chrome or Edge.';
     return;
   }
+  $('open-folder').focus();
   const stored = await idbGet('dir').catch(() => null);
   if (!stored) return;
   /* Chrome's "allow on every visit" keeps the grant across sessions */
@@ -2589,6 +2364,7 @@ async function init() {
   const btn = $('reopen-folder');
   btn.hidden = false;
   btn.textContent = `Reopen "${stored.name}"`;
+  btn.focus();
   btn.onclick = async () => {
     try {
       const perm = await stored.requestPermission({ mode: 'readwrite' });
@@ -2626,7 +2402,6 @@ async function runImport(entries) {
   }
 }
 
-$('storage').addEventListener('click', () => { if (state.dir) openStorage(); });
 $('st-close').addEventListener('click', () => $('storeview').classList.remove('open'));
 $('st-folder').addEventListener('click', () => {
   pickFolder().then(() => $('storeview').classList.remove('open'), e => {
@@ -2700,7 +2475,6 @@ function openSettings() {
   $('set-name').focus();
 }
 
-$('settings').addEventListener('click', () => { if (state.dir) openSettings(); });
 $('set-cancel').addEventListener('click', () => $('setview').classList.remove('open'));
 $('set-reset').addEventListener('click', () => fillSettingsForm(DEFAULT_SETTINGS));
 $('set-form').addEventListener('submit', async e => {
@@ -2713,7 +2487,7 @@ $('set-form').addEventListener('submit', async e => {
   try {
     await saveSettings(raw);
     $('setview').classList.remove('open');
-    renderOutline();
+    renderBoard();
     if (state.current) await refresh();
     setStatus('Settings saved');
   } catch (err) {
@@ -2739,18 +2513,15 @@ function applyUiTheme(t) {
   if (t === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
   localStorage.setItem('uitheme', t);
-  $('theme').title = `Theme: ${t} (click to change)`;
   themeChanged();
 }
 
-$('theme').addEventListener('click', () => {
-  const cur = UI_THEMES.indexOf(localStorage.getItem('uitheme') || 'auto');
-  applyUiTheme(UI_THEMES[(cur + 1) % UI_THEMES.length]);
-});
+const uiTheme = () => localStorage.getItem('uitheme') || 'auto';
+const nextUiTheme = () => applyUiTheme(UI_THEMES[(UI_THEMES.indexOf(uiTheme()) + 1) % UI_THEMES.length]);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (!document.documentElement.dataset.theme) themeChanged();
 });
-applyUiTheme(localStorage.getItem('uitheme') || 'auto');
+applyUiTheme(uiTheme());
 
 /* email export */
 
@@ -2865,7 +2636,7 @@ function exportRefused(verb) {
   if (!pending.length) return false;
   const more = pending.length > 1 ? ` (and ${pending.length - 1} more)` : '';
   setStatus(`Not ${verb}: ${pendingReason(pending[0])}${more}`);
-  focusPending();
+  showPending();
   return true;
 }
 
@@ -2891,33 +2662,30 @@ async function copyEmail() {
       e => setStatus('Render failed: ' + e.message));
     return;
   }
-  if (copyRich(html, plain, $('editor'))) {
+  if (copyRich(html, plain, document.activeElement)) {
     setStatus('Copied: paste into your mail compose window' + evidenceWarning());
-    flashButton($('copy'), 'Copied ✓');
+    flashButton($('bmain'), 'Copied ✓');
   } else {
     navigator.clipboard.write([new ClipboardItem({
       'text/html': new Blob([html], { type: 'text/html' }),
       'text/plain': new Blob([plain], { type: 'text/plain' }),
     })]).then(() => {
       setStatus('Copied (fallback path, styling may degrade)' + evidenceWarning());
-      flashButton($('copy'), 'Copied ✓');
+      flashButton($('bmain'), 'Copied ✓');
     }, e => setStatus('Copy failed: ' + e.message));
   }
   flushSave().catch(e => setStatus('Save failed: ' + e.message));
 }
 
-$('copy').addEventListener('click', () => {
-  copyEmail().catch(e => setStatus('Copy failed: ' + e.message));
-});
-$('subject').addEventListener('click', () => {
-  if (!state.current) return;
+const copyNow = () => copyEmail().catch(e => setStatus('Copy failed: ' + e.message));
+
+function copySubject() {
   const subject = emailSubject();
-  navigator.clipboard.writeText(subject).then(() => {
-    setStatus(`Subject copied: ${subject}`);
-    flashButton($('subject'), 'Copied ✓');
-  }, e => setStatus('Copy failed: ' + e.message));
-});
-$('eml').addEventListener('click', async () => {
+  navigator.clipboard.writeText(subject).then(
+    () => setStatus(`Subject copied: ${subject}`), e => setStatus('Copy failed: ' + e.message));
+}
+
+async function downloadEmail() {
   if (!state.current) return;
   try {
     if (!await diskAllowsExport('downloaded')) return;
@@ -2939,7 +2707,7 @@ $('eml').addEventListener('click', async () => {
   } catch (e) {
     setStatus('Export failed: ' + e.message);
   }
-});
+}
 
 /* event wiring */
 
@@ -2949,13 +2717,8 @@ $('editor').addEventListener('scroll', () => {
   $('edhl').scrollTop = $('editor').scrollTop;
 });
 $('editor').addEventListener('keydown', editorKeydown);
-$('file').addEventListener('change', e => {
-  flushSave().then(() => openFile(e.target.value)).catch(err => {
-    e.target.value = state.current;
-    setStatus('Open failed: ' + err.message);
-  });
-});
-$('rename').addEventListener('click', async () => {
+
+async function renameReport() {
   if (!state.current) return;
   let name = prompt('New file name:', state.current);
   if (!name || name === state.current) return;
@@ -2992,7 +2755,7 @@ $('rename').addEventListener('click', async () => {
     await loadList(name);
     setStatus(fixWeek ? `Renamed; week: set to ${periodLabel(weeks)}` : 'Renamed');
   } catch (e) { setStatus('Rename failed: ' + e.message); }
-});
+}
 
 $('toolbar').addEventListener('mousedown', e => {
   /* buttons must not take focus, or the editor loses its selection */
@@ -3002,30 +2765,15 @@ $('toolbar').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]');
   if (b && state.current) TOOLBAR[b.dataset.act]($('editor'));
 });
-$('empty-new').addEventListener('click', () => $('new').click());
+$('empty-new').addEventListener('click', () => {
+  const { year, week } = suggestedWeek(new Date());
+  createReport({ year, first: week, last: week }).catch(e => setStatus('New week failed: ' + e.message));
+});
+$('empty-other').addEventListener('click', () => openNewWeek());
 $('empty-settings').addEventListener('click', openSettings);
 
-/* pane layout: drag #split to resize, double-click to hide the preview */
-function applyLayout() {
-  if (bd.on) {
-    applySides();
-    return;
-  }
-  $('pwrap').style.flex = '';
-  const px = localStorage.getItem('splitpx');
-  const hidden = localStorage.getItem('previewhidden') === '1';
-  $('pwrap').style.display = hidden ? 'none' : '';
-  $('ewrap').style.flex = !hidden && px ? `0 0 ${px}px` : '1 1 0';
-}
-$('split').addEventListener('dblclick', () => {
-  if (bd.on) {
-    setSide(null);
-    return;
-  }
-  localStorage.setItem('previewhidden',
-    localStorage.getItem('previewhidden') === '1' ? '' : '1');
-  applyLayout();
-});
+/* the divider: drag #split to resize, double-click to reset */
+$('split').addEventListener('dblclick', () => setSide(null));
 $('split').addEventListener('pointerdown', e => {
   /* pointer capture: move/up/cancel reach the splitter even when the
      pointer is released over the iframe or outside the window, so the
@@ -3035,15 +2783,8 @@ $('split').addEventListener('pointerdown', e => {
   split.setPointerCapture(e.pointerId);
   pv.style.pointerEvents = 'none';
   const move = ev => {
-    if (bd.on) {
-      const box = $('split').parentElement.getBoundingClientRect();
-      setSide(100 * (box.right - ev.clientX) / box.width);
-      return;
-    }
-    const left = $('ewrap').getBoundingClientRect().left;
-    localStorage.setItem('splitpx', String(Math.max(320, ev.clientX - left)));
-    localStorage.setItem('previewhidden', '');
-    applyLayout();
+    const box = split.parentElement.getBoundingClientRect();
+    setSide(100 * (box.right - ev.clientX) / box.width);
   };
   const finish = () => {
     pv.style.pointerEvents = '';
@@ -3052,7 +2793,6 @@ $('split').addEventListener('pointerdown', e => {
     pv.style.display = 'none';
     void pv.offsetHeight;
     pv.style.display = '';
-    applyLayout();
     split.removeEventListener('pointermove', move);
     split.removeEventListener('pointerup', finish);
     split.removeEventListener('pointercancel', finish);
@@ -3062,23 +2802,19 @@ $('split').addEventListener('pointerdown', e => {
   split.addEventListener('pointercancel', finish);
 });
 $('split').addEventListener('keydown', e => {
-  if (!bd.on || !/^Arrow(Left|Right)$/.test(e.key)) return;
+  if (!/^Arrow(Left|Right)$/.test(e.key)) return;
   e.preventDefault();
   setSide(sideWidth() + (e.key === 'ArrowLeft' ? 3 : -3));
 });
 window.addEventListener('blur', () => {
   $('preview').style.pointerEvents = '';
 });
-applyLayout();
 
 $('zoomin').addEventListener('click', () => setPreviewZoom(previewZoom() + 0.1));
 $('zoomout').addEventListener('click', () => setPreviewZoom(previewZoom() - 0.1));
 $('zoomlvl').addEventListener('click', () => setPreviewZoom(1));
 setPreviewZoom(previewZoom());
 
-$('help').addEventListener('click', () => {
-  $('helpview').classList.toggle('open');
-});
 $('image').addEventListener('click', () => {
   if (!state.current) return;
   openImagePanel().catch(e => setStatus('Images failed: ' + e.message));
@@ -3109,10 +2845,7 @@ function blockFileDrops(win) {
 }
 blockFileDrops(window);
 
-$('history').addEventListener('click', () => {
-  if (!state.dir) return;
-  flushSave().then(showHistory).catch(e => setStatus('History failed: ' + e.message));
-});
+const openHistory = () => flushSave().then(showHistory).catch(e => setStatus('History failed: ' + e.message));
 $('hv-close').addEventListener('click', () => {
   $('histview').classList.remove('open');
 });
@@ -3249,9 +2982,9 @@ function missingWeeks(files, suggested, leave) {
 
 function showMissingCount(files, leave) {
   const n = missingWeeks(files, suggestedWeek(new Date()), leave).length;
-  $('new').textContent = n ? `New week · ${n} missing` : 'New week';
   $('bmissing').textContent = `${n} missing`;
-  $('bmissing').hidden = !n;
+  /* who has no Report yet owes none */
+  $('bmissing').hidden = !n || !files.some(reportWeeks);
 }
 
 const wk = { files: [], suggested: null, missing: [], leave: null };
@@ -3379,10 +3112,7 @@ async function openWeekDialog() {
   $('wk-first').focus();
 }
 
-$('new').addEventListener('click', () => {
-  if (!state.dir) return;
-  openWeekDialog().catch(e => setStatus('New week failed: ' + e.message));
-});
+const openNewWeek = () => openWeekDialog().catch(e => setStatus('New week failed: ' + e.message));
 for (const id of ['wk-year', 'wk-first']) {
   $(id).addEventListener('input', renderWeekDialog);
 }
@@ -3424,7 +3154,7 @@ $('wk-form').addEventListener('submit', async e => {
 });
 /* where typed text and images go: the Markdown editor, or on the board the
    field the author last wrote in */
-const textTarget = () => (bd.on ? boardField() : null) ?? $('editor');
+const textTarget = () => (bd.markdown ? null : boardField()) ?? $('editor');
 
 function pasteImage(e) {
   for (const item of e.clipboardData.items) {
@@ -3477,16 +3207,10 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
 
 /* snapshot: the open Report's Evidence snapshot, or null before its first
    Refresh; associations: the repo and hint associations the author asked
-   to remember, for every Report; view: what the pane shows: {project,
-   item} for one Project and the item at the caret, {report: true} for the
-   whole Report by date, or null for every Project; saved: the snapshot's
-   text on disk as last read or written here; undo: the decisions
-   before each decision taken since the Report opened; changed: the
-   headings the last estimate rewrote, as they were; ready: all of this
-   was read for the open Report */
+   to remember, for every Report; saved: the snapshot's text on disk as last
+   read or written here; ready: all of this was read for the open Report */
 const ev = {
-  snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, view: null,
-  saved: null, undo: [], changed: new Map(), ready: false,
+  snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, saved: null, ready: false,
 };
 
 /* a Report whose Evidence was never read */
@@ -3510,20 +3234,6 @@ function periodDays(file) {
   const monday = isoMonday(r.year, r.first).getTime();
   return Array.from({ length: (r.last - r.first + 1) * 7 },
     (_, i) => new Date(monday + i * DAY_MS).toISOString().slice(0, 10));
-}
-
-const ITEM_RE = /^(?:[-*+]|\d+\.)\s+(.*\S)/;
-
-/* the list items a record can support: a Project's This week items, or all
-   of its items when it has no section labels */
-function projectItems(project) {
-  const segments = splitBody(project.bodyMd);
-  const work = segments.some(([label]) => label === 'this week')
-    ? segments.filter(([label]) => label === 'this week')
-    : segments.filter(([label]) => label === null);
-  return work.flatMap(([, md]) => md.split('\n'))
-    .map(line => line.match(ITEM_RE)?.[1])
-    .filter(Boolean);
 }
 
 async function readJsonAt(path, fallback) {
@@ -3604,11 +3314,9 @@ async function loadEvidence(name) {
   if (state.current !== name) return;
   clearSteps();
   Object.assign(ev, {
-    snapshot: parseSnapshot(saved), saved, associations, aliases, undo: [], changed: new Map(),
-    ready: true,
+    snapshot: parseSnapshot(saved), saved, associations, aliases, ready: true,
   });
-  renderOutline();
-  renderEvidence();
+  renderBoard();
 }
 
 const showNewEvidence = on => { $('evnew').hidden = !on; };
@@ -3702,7 +3410,6 @@ async function refreshEvidence({ quiet = false } = {}) {
   };
   proposeDays();
   showNewEvidence(false);
-  renderEvidence();
   await saveEvidence(name, ev.snapshot);
   if (!quiet) setStatus(`Evidence refreshed: ${plural(read.records.length, 'record')}`);
 }
@@ -3716,33 +3423,6 @@ function shownProposal(h) {
   const p = ev.snapshot?.proposals?.[h.name];
   if (!p || p.state !== h.state) return null;
   return h.state === 'unknown' || sameDays(h.days, p.days) ? p : null;
-}
-
-const knownClear = h => h.state === 'proposed' && shownProposal(h)?.flags.length === 0;
-
-function proposalReason(h) {
-  if (h.state !== 'proposed') return DAYS_NEED[h.state];
-  const p = shownProposal(h);
-  if (p) return `${DAYS_NEED.proposed}: ${p.flags.length ? p.flags.join('; ') : 'no warnings'}`;
-  const estimate = ev.snapshot?.proposals?.[h.name];
-  return estimate?.state === 'proposed'
-    ? `${DAYS_NEED.proposed}: your proposal differs: ~${fmtNum(h.days)} → ~${fmtNum(estimate.days)}`
-    : DAYS_NEED.proposed;
-}
-
-/* why a source's records are kept, for the proposals they feed */
-function staleOrigins(snap) {
-  const stale = new Map();
-  for (const [origin, info] of Object.entries(snap.origins)) {
-    if (!info.missing && !info.unreadable) continue;
-    const when = info.available ? `so this is as of ${timeLabel(info.available)}` : 'so it gave nothing';
-    const [machine, , source] = origin.split(':');
-    stale.set(origin, origin === 'capture' ? `capture.txt is missing, ${when}`
-      : info.unreadable && info.records ? `${machine} could not read all of ${source}`
-        : info.unreadable ? `${machine} could not read ${source}, ${when}`
-          : `${machine} has no summary, ${when}`);
-  }
-  return stale;
 }
 
 /* the estimate from the snapshot's records and decisions and the
@@ -3768,7 +3448,7 @@ function estimateOf({ heads, placed, confirmed }) {
   return estimateDays({
     placed, confirmed, sameWork, hours, time, leave, leaveTo: catchAll(),
     projects: heads.filter(h => h.state !== 'malformed').map(h => h.name),
-    stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
+    helper: Object.keys(snap.machines || {}).length > 0,
   });
 }
 
@@ -3780,15 +3460,13 @@ function proposeDays() {
   const untouched = heads.map(h => h.state === 'unfilled' || Boolean(shownProposal(h)));
   snap.proposals = proposals;
   const changes = [];
-  ev.changed = new Map();
   heads.forEach((h, i) => {
     const next = snap.proposals[h.name];
     if (!next || !untouched[i] || shownProposal(h)) return;
     changes.push([i, next.state, next.days]);
-    if (h.state !== 'unfilled') ev.changed.set(h.name, h);
   });
   if (changes.length) keepingCaret(() => writeDays(changes));
-  renderOutline();
+  renderBoard();
 }
 
 /* proposals only rewrite headings, so the caret keeps its line and column
@@ -3805,23 +3483,6 @@ function keepingCaret(edit) {
   const [start, end] = marks.map(([line, col]) =>
     lineToChar(lines, line) + Math.min(col, lines[line]?.length ?? 0));
   ed.setSelectionRange(start, end);
-}
-
-function decide(change) {
-  ev.undo.push(structuredClone(ev.snapshot.decisions));
-  change(ev.snapshot.decisions);
-  reestimate();
-}
-
-/* a decision moves only untouched proposals */
-async function reestimate() {
-  proposeDays();
-  renderEvidence();
-  try {
-    await saveEvidence(state.current, ev.snapshot);
-  } catch (e) {
-    setStatus('Save failed: ' + e.message);
-  }
 }
 
 /* an undefined value forgets its key */
@@ -3842,12 +3503,6 @@ const saveAssociations = change => inTurn(async () => {
   return next;
 });
 
-async function rememberAssociation(kind, key, project) {
-  const name = state.current;
-  ev.associations = await saveAssociations({ [kind]: { [key]: project } });
-  if (state.current === name) await reestimate();
-}
-
 function placedEvidence() {
   const snap = ev.snapshot;
   if (!snap || !state.current) return [];
@@ -3858,12 +3513,10 @@ function placedEvidence() {
       KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind]);
 }
 
-const unassignedRecords = () => placedEvidence().filter(p => !p.project && !p.ignored);
-
-/* the export status's tail: unassigned records warn, never block */
+/* the export status's tail: records without a Project warn, never block */
 function evidenceWarning() {
-  const n = unassignedRecords().length;
-  return n ? ` · ${plural(n, 'Evidence record')} unassigned` : '';
+  const n = placedEvidence().filter(p => !p.project && !p.ignored).length;
+  return n ? ` · ${plural(n, 'record')} without a Project` : '';
 }
 
 /* the records a missing or unreadable source gave before, and when */
@@ -3910,8 +3563,8 @@ function freshnessLines(snap, dates) {
   }
   const machines = Object.entries(snap.machines || {}).sort(([a], [b]) => a.localeCompare(b));
   if (!machines.length) {
-    add('No helper evidence: no machine has written a summary into this folder, ' +
-      'so commits and sessions are completed by hand', 'warn');
+    add('No commits or sessions: no machine has written a summary into this folder. ' +
+      'Settings has the helper that does');
   }
   for (const [machine, info] of machines) {
     const age = Date.parse(snap.refreshed) - Date.parse(info.written);
@@ -3942,418 +3595,6 @@ function sameWorkAs(r) {
   return pair && ev.snapshot.records.find(o => o.id !== r.id && pair.includes(o.id));
 }
 
-function recordLabel(r) {
-  if (r.kind === 'commit') return `commit ${r.hash} in ${r.repo}: ${r.text}`;
-  if (r.kind === 'session') return `${r.tool} session in ${r.repo}: ${r.text}`;
-  return r.minutes === null ? r.text : `${r.text} · ${durationText(r.minutes)}`;
-}
-
-/* items: the Project's items a record of it can support; targets: [Project,
-   item] for every item, which an unassigned record can support; item: the
-   item at the caret, whose records are highlighted */
-function evidenceRow(p, { projects, items, targets, partners, dated, item }) {
-  const { record: r } = p;
-  const snap = ev.snapshot;
-  const row = document.createElement('div');
-  row.className = 'evrec';
-  const origin = snap.origins[r.origin] || {};
-  row.classList.toggle('new', snap.added.includes(r.id));
-  row.classList.toggle('stale', Boolean(origin.missing || (origin.unreadable && !origin.records)));
-
-  const parts = [recordLabel(r)];
-  if (dated) parts.unshift(workDay(r.date).label);
-  if (p.reason) parts.push(p.reason);
-  else if (r.kind === 'capture' && r.hint && !p.ignored) parts.push(`hint @${r.hint}`);
-  if (p.candidates?.length) parts.push(`candidates: ${p.candidates.join(', ')}`);
-  if (p.note) parts.push(p.note);
-  const partner = sameWorkAs(r);
-  if (partner) parts.push(`same work as "${partner.text}": counted once`);
-  const link = snap.decisions.links[r.id];
-  if (link) {
-    parts.push(items.includes(link) ? `supports "${link}"`
-      : `supports "${link}", which is no longer an item: review the link`);
-  } else if (r.kind === 'capture' && !p.ignored) {
-    /* an outcome the author noted that no item reports; commits and
-       sessions are only ever the means */
-    parts.push('not in Report');
-  }
-  row.classList.toggle('linked', Boolean(item) && link === item);
-  const text = document.createElement('span');
-  text.className = 'evtext';
-  text.textContent = parts.join(' · ');
-
-  const acts = document.createElement('span');
-  acts.className = 'evacts';
-  const select = (cls, title, options, value, onchange) => {
-    const s = document.createElement('select');
-    s.className = cls;
-    s.title = title;
-    for (const [v, label] of options) s.add(new Option(label, v));
-    s.value = value;
-    s.onchange = () => onchange(s.value);
-    acts.append(s);
-  };
-  const button = (cls, label, title, onclick) => {
-    const b = document.createElement('button');
-    b.className = cls;
-    b.textContent = label;
-    b.title = title;
-    b.onclick = onclick;
-    acts.append(b);
-  };
-  if (p.ignored) {
-    button('ev-restore', 'Restore', 'Count this record again',
-      () => decide(d => { d.ignore = d.ignore.filter(id => id !== r.id); }));
-  } else {
-    select('ev-assign', 'The Project this record belongs to',
-      [['', p.project ? 'Not assigned' : 'Assign to…'], ...projects.map(n => [n, n])],
-      p.project || '', v => decide(d => {
-        if (v) d.assign[r.id] = v;
-        else delete d.assign[r.id];
-      }));
-    if (partners.length) {
-      select('ev-same', 'A record of the same date that describes the same work',
-        [['', 'Is the same as…'], ...partners.map(o => [o.id, o.text])],
-        partner?.id ?? '', v => decide(d => {
-          d.same = d.same.filter(ids => !ids.includes(r.id));
-          if (v) d.same.push([r.id, v]);
-        }));
-    }
-    if (p.project && items.length) {
-      select('ev-link', 'The This week item this record supports',
-        [['', 'Supports…'], ...items.map(t => [t, t])], link ?? '', v => decide(d => {
-          if (v) d.links[r.id] = v;
-          else delete d.links[r.id];
-        }));
-    } else if (!p.project && targets.length) {
-      select('ev-link', 'The This week item this record supports, which also assigns it',
-        [['', 'Supports…'], ...targets.map(([n, t]) => [JSON.stringify([n, t]), `${n}: ${t}`])],
-        '', v => v && decide(d => {
-          [d.assign[r.id], d.links[r.id]] = JSON.parse(v);
-        }));
-    }
-    const key = r.kind === 'capture' ? r.hint && hintKey(r.hint) : r.repo;
-    const kind = r.kind === 'capture' ? 'hints' : 'repos';
-    if (p.reason === 'your assignment' && key && ev.associations[kind][key] !== p.project) {
-      const what = r.kind === 'capture' ? `@${r.hint}` : r.repo;
-      button('ev-remember', `Remember ${what} → ${p.project}`,
-        `Put ${what} under ${p.project} in every Report from now on`,
-        () => rememberAssociation(kind, key, p.project)
-          .catch(e => setStatus('Not remembered: ' + e.message)));
-    }
-    button('ev-ignore', 'Ignore', 'Leave this record out of this Report',
-      () => decide(d => {
-        delete d.assign[r.id];
-        delete d.links[r.id];
-        d.same = d.same.filter(ids => !ids.includes(r.id));
-        d.ignore.push(r.id);
-      }));
-  }
-  row.append(text, acts);
-  return row;
-}
-
-function unassignedSummary() {
-  if (!ev.snapshot || !reportWeeks(state.current ?? '')) return '';
-  const loose = unassignedRecords().length;
-  if (!loose) return '';
-  const { per } = currentEstimate();
-  return `Unassigned: ${plural(loose, 'record')}, ${durationText(per.get(null).minutes)}`;
-}
-
-const nameList = names => {
-  const words = names.map(n => n ?? 'unassigned work');
-  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];
-};
-
-/* "Beta · Tue · 3h · remaining 6h split between Beta and Gamma" */
-function basisLine(name, d, multiWeek) {
-  const parts = [];
-  if (d.timed) parts.push(d.share ? `${durationText(d.timed)} recorded` : 'recorded');
-  if (d.share) {
-    parts.push(d.among.length > 1
-      ? `remaining ${durationText(d.remaining)} split between ${nameList(d.among)}`
-      : d.reserved ? `remaining ${durationText(d.remaining)} to ${name} alone`
-        : 'the whole day, the only work that day');
-    if (d.lone) parts.push('thin evidence: a lone commit');
-  } else if (d.weekend) {
-    parts.push('weekend work without a duration, not counted');
-  } else if (d.among.includes(name)) {
-    parts.push('no time left for work without a duration');
-  }
-  const limit = d.available ?? DAY_MINUTES;
-  if (d.timed && d.reserved > limit) {
-    parts.push(`${durationText(d.reserved)} recorded that day, more than ` +
-      (limit === DAY_MINUTES ? 'a working day' : `its ${durationText(limit)}`));
-  }
-  const day = multiWeek ? d.label : d.label.slice(0, 3);
-  return `${name} · ${day} · ${durationText(d.timed + d.share)} · ${parts.join(', ')}`;
-}
-
-/* "9h = 1.13 days → ~1.25: Report-wide rounding gave this Project the last quarter" */
-function totalLine(h, minutes, proposal) {
-  const amount = `${durationText(minutes)} = ${(minutes / DAY_MINUTES).toFixed(2)} days`;
-  if (h.state === 'confirmed') {
-    const contradicted = h.days === 0 && minutes > 0;
-    return {
-      text: `Evidence: ${amount} · confirmed: ${formatDays(h.days)}` +
-        (contradicted ? ', but the Evidence shows work' : ''),
-      warn: contradicted,
-    };
-  }
-  if (!proposal) return { text: 'No Evidence in this period', warn: false };
-  if (proposal.state === 'unknown') {
-    return { text: 'Work without a duration only, so no amount: ? days', warn: false };
-  }
-  const quarters = proposal.unrounded * 4;
-  const whole = Math.floor(quarters + 1e-9);
-  const given = proposal.days * 4;
-  let why = '';
-  if (!proposal.days && minutes) why = 'real work rounded to zero';
-  else if (given > whole + 1e-9) why = 'Report-wide rounding gave this Project the last quarter';
-  else if (quarters - whole > 1e-9) {
-    why = Math.floor(quarters + 0.5 + 1e-9) > whole
-      ? 'Report-wide rounding gave the last quarter to another Project'
-      : 'rounded down to a whole quarter';
-  }
-  return { text: `${amount} → ~${fmtNum(proposal.days)}${why ? `: ${why}` : ''}`, warn: false };
-}
-
-/* a single view's heading, with the way back to every Project */
-function viewTitle(text) {
-  const title = document.createElement('h4');
-  title.textContent = text;
-  const all = document.createElement('button');
-  all.id = 'ev-all';
-  all.textContent = 'All Projects';
-  all.title = 'Show the Evidence of every Project';
-  all.onclick = () => {
-    ev.view = null;
-    renderEvidence();
-  };
-  title.append(all);
-  return title;
-}
-
-function projectView(project, placed, ctx) {
-  const h = parseHeading(project.head);
-  const box = document.createElement('div');
-  box.className = 'evproj evone';
-  box.dataset.project = project.name;
-  box.append(viewTitle(
-    `${project.name} · ${h.state === 'malformed' ? 'no Days' : daysSuffix(h.state, h.days)}`));
-  const { per, proposals } = currentEstimate();
-  const days = per.get(project.name);
-  const mine = placed.filter(p => p.project === project.name);
-  const items = projectItems(project);
-  const multiWeek = periodDays(state.current).length > 7;
-  for (const d of days.dates) {
-    const block = document.createElement('div');
-    block.className = 'evdate';
-    const line = document.createElement('div');
-    line.className = 'evline';
-    line.textContent = basisLine(project.name, d, multiWeek);
-    block.append(line);
-    const same = mine.filter(p => p.record.date === d.date);
-    for (const p of same) {
-      const partners = same.map(o => o.record).filter(o => o.id !== p.record.id);
-      block.append(evidenceRow(p, { ...ctx, items, partners }));
-    }
-    box.append(block);
-  }
-  const total = totalLine(h, days.minutes, proposals[project.name]);
-  const line = document.createElement('div');
-  line.className = total.warn ? 'evtotal warn' : 'evtotal';
-  line.textContent = total.text;
-  box.append(line);
-  return box;
-}
-
-/* the working time a date was given, against its default: eight hours on
-   a weekday, none on a weekend */
-const HOURS_CHOICES = [[480, '8h'], [360, '6h'], [240, '4h'], [120, '2h']];
-
-/* "Fri 18 Dec · short day: 4h · Beta 3h, unassigned 1h" */
-function periodLine(date, given, per, names) {
-  const parts = [workDay(date).label];
-  if (given === 0) parts.push('time off');
-  else if (given !== undefined) {
-    parts.push(`${workDay(date).weekday ? 'short day' : 'worked'}: ${durationText(given)}`);
-  }
-  const work = names.flatMap(name => {
-    const d = per.get(name).dates.find(x => x.date === date);
-    if (!d) return [];
-    const minutes = d.timed + d.share;
-    return [`${name ?? 'unassigned'} ${minutes ? durationText(minutes) : 'without a duration'}`];
-  });
-  parts.push(work.length ? work.join(', ') : 'empty');
-  return parts.join(' · ');
-}
-
-function reportView() {
-  const box = document.createElement('div');
-  box.className = 'evone evperiod';
-  box.append(viewTitle(`${state.current.replace(/\.md$/, '')} by date`));
-  const { heads, per } = currentEstimate();
-  const names = [...heads.filter(h => h.state !== 'malformed').map(h => h.name), null];
-  const { hours } = ev.snapshot.decisions;
-  for (const date of periodDays(state.current)) {
-    const row = document.createElement('div');
-    row.className = 'evdate';
-    const line = document.createElement('div');
-    line.className = 'evline';
-    line.textContent = periodLine(date, hours[date], per, names);
-    const weekday = workDay(date).weekday;
-    const fallback = weekday ? '480' : '';
-    const choice = document.createElement('select');
-    choice.className = 'ev-hours';
-    choice.title = 'The working time of this date, which the estimate shares out';
-    const options = weekday ? [...HOURS_CHOICES, [0, 'time off']] : [['', 'weekend'], ...HOURS_CHOICES];
-    for (const [v, label] of options) choice.add(new Option(label, String(v)));
-    choice.value = String(hours[date] ?? fallback);
-    choice.onchange = () => decide(d => {
-      if (choice.value === fallback) delete d.hours[date];
-      else d.hours[date] = Number(choice.value);
-    });
-    row.append(line, choice);
-    box.append(row);
-  }
-  return box;
-}
-
-function showProjectEvidence(name) {
-  ev.view = { project: name, item: null };
-  renderEvidence();
-}
-
-/* the Project and item at the caret, as the author moves it; edits the
-   editor makes itself, such as writing proposals, do not move the pane */
-function viewAtCaret() {
-  const ed = $('editor');
-  const { sections } = splitSections(ed.value);
-  const line = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
-  const s = sections.find(x => line >= x.start && line < x.end);
-  const name = s ? parseHeading(s.name).name : null;
-  const project = name && parseReport(ed.value).projects.find(p => p.name === name);
-  const text = ed.value.split('\n')[line].match(ITEM_RE)?.[1];
-  const item = project && projectItems(project).includes(text) ? text : null;
-  if (name === (ev.view?.project ?? null) && item === (ev.view?.item ?? null)) return;
-  ev.view = name ? { project: name, item } : null;
-  renderEvidence();
-}
-
-const looseRow = (p, ctx) => evidenceRow(p, { ...ctx, items: [], partners: [], dated: true });
-
-function unassignedBox(placed, ctx) {
-  const open = placed.filter(p => !p.project && !p.ignored);
-  const box = document.createElement('div');
-  box.id = 'ev-unassigned';
-  const title = document.createElement('h4');
-  title.textContent = `Unassigned (${open.length})`;
-  box.append(title, ...open.map(p => looseRow(p, ctx)));
-  return box;
-}
-
-/* folded away behind their count, in every view; no box without any */
-function ignoredRecords(placed, ctx) {
-  const ignored = placed.filter(p => p.ignored);
-  if (!ignored.length) return [];
-  const box = document.createElement('details');
-  box.id = 'ev-ignored';
-  const summary = document.createElement('summary');
-  summary.textContent = `Ignored (${ignored.length})`;
-  box.append(summary, ...ignored.map(p => looseRow(p, ctx)));
-  return [box];
-}
-
-function renderEvidence() {
-  if ($('evpane').hidden) return;
-  const body = $('ev-body');
-  body.innerHTML = '';
-  $('ev-fresh').innerHTML = '';
-  $('ev-stale').innerHTML = '';
-  $('ev-bad').innerHTML = '';
-  $('ev-count').textContent = '';
-  const name = state.current;
-  const snap = ev.snapshot;
-  $('ev-refresh').disabled = $('ev-prompt').disabled = !name || !reportWeeks(name);
-  $('ev-undo').disabled = !ev.undo.length;
-  if (!name) {
-    $('ev-when').textContent = '';
-    return;
-  }
-  if (!reportWeeks(name)) {
-    $('ev-when').textContent = `${name} is not a Report, so it has no Evidence`;
-    return;
-  }
-  if (!snap) {
-    $('ev-when').textContent = 'No Evidence read for this Report yet: Refresh reads it';
-    return;
-  }
-  $('ev-when').textContent = `Evidence as of ${timeLabel(snap.refreshed)}`;
-  const note = (box, text, cls = '') => {
-    const d = document.createElement('div');
-    d.textContent = text;
-    d.className = cls;
-    $(box).append(d);
-  };
-  for (const { text, cls } of freshnessLines(snap, periodDays(name))) note('ev-fresh', text, cls);
-  for (const text of staleNotes(snap.origins)) note('ev-stale', text);
-  for (const { line, text } of snap.bad || []) {
-    note('ev-bad', `capture.txt line ${line} has no readable date: "${text}"; fix it in the file`);
-  }
-
-  const report = parseReport($('editor').value);
-  const projects = report.projects.map(p => p.name);
-  const placed = placedEvidence();
-  const targets = report.projects.flatMap(p => projectItems(p).map(t => [p.name, t]));
-  const ctx = { projects, targets };
-  const open = placed.filter(p => !p.project && !p.ignored).length;
-  $('ev-count').textContent = open ? `${plural(open, 'record')} unassigned` : '';
-  if (ev.view?.report) {
-    body.append(reportView(), unassignedBox(placed, ctx), ...ignoredRecords(placed, ctx));
-    return;
-  }
-  const viewed = ev.view && report.projects.find(p => p.name === ev.view.project);
-  if (viewed) {
-    body.append(projectView(viewed, placed, { ...ctx, item: ev.view.item }),
-      ...ignoredRecords(placed, ctx));
-    return;
-  }
-  for (const project of report.projects) {
-    const box = document.createElement('div');
-    box.className = 'evproj';
-    box.dataset.project = project.name;
-    const title = document.createElement('h4');
-    title.textContent = project.name;
-    box.append(title);
-    const mine = placed.filter(p => p.project === project.name);
-    if (!mine.length) {
-      const none = document.createElement('div');
-      none.className = 'evnone';
-      none.textContent = 'No Evidence';
-      box.append(none);
-    }
-    const items = projectItems(project);
-    for (const date of [...new Set(mine.map(p => p.record.date))]) {
-      const day = document.createElement('div');
-      day.className = 'evdate';
-      const label = document.createElement('div');
-      label.className = 'evday';
-      label.textContent = workDay(date).label;
-      day.append(label);
-      const same = mine.filter(p => p.record.date === date);
-      for (const p of same) {
-        const partners = same.map(o => o.record).filter(o => o.id !== p.record.id);
-        day.append(evidenceRow(p, { ...ctx, items, partners }));
-      }
-      box.append(day);
-    }
-    body.append(box);
-  }
-  body.append(unassignedBox(placed, ctx), ...ignoredRecords(placed, ctx));
-}
-
 async function openPrompt() {
   if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
   /* the agent works on the file, so it must hold the Projects named here */
@@ -4376,30 +3617,6 @@ async function openPrompt() {
   $('prompt-copy').focus();
 }
 
-function showEvidence(on) {
-  $('pwrap').classList.toggle('evidence', on);
-  $('evpane').hidden = !on;
-  $('evidence').classList.toggle('on', on);
-  try {
-    localStorage.setItem('evidencepane', on ? '1' : '');
-  } catch { /* storage blocked: the pane just does not stay open */ }
-  if (on && localStorage.getItem('previewhidden') === '1') {
-    localStorage.setItem('previewhidden', '');
-    applyLayout();
-  }
-  renderEvidence();
-}
-
-$('evidence').addEventListener('click', () => showEvidence($('evpane').hidden));
-$('editor').addEventListener('click', viewAtCaret);
-$('editor').addEventListener('keyup', viewAtCaret);
-$('ototal').addEventListener('click', () => {
-  ev.view = { report: true };
-  renderEvidence();
-});
-$('ev-prompt').addEventListener('click', () => {
-  openPrompt().catch(e => setStatus('No Agent prompt: ' + e.message));
-});
 $('prompt-close').addEventListener('click', () => $('promptview').classList.remove('open'));
 $('prompt-copy').addEventListener('click', () => {
   navigator.clipboard.writeText($('prompt-text').value).then(() => {
@@ -4407,27 +3624,11 @@ $('prompt-copy').addEventListener('click', () => {
     flashButton($('prompt-copy'), 'Copied ✓');
   }, e => setStatus('Copy failed: ' + e.message));
 });
-$('ev-undo').addEventListener('click', () => {
-  ev.snapshot.decisions = ev.undo.pop();
-  reestimate();
-});
-for (const id of ['ev-refresh', 'evnew-refresh']) {
-  $(id).addEventListener('click', () => {
-    setStatus('Reading Evidence…');
-    refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
-  });
-}
+$('evnew-refresh').addEventListener('click', refreshNow);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') checkNewEvidence().catch(() => {});
 });
 window.addEventListener('focus', () => checkNewEvidence().catch(() => {}));
-document.addEventListener('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
-    e.preventDefault();
-    showEvidence($('evpane').hidden);
-  }
-});
-showEvidence(localStorage.getItem('evidencepane') === '1');
 initBoard();
 
 /* offline + installable; service workers need https or localhost */

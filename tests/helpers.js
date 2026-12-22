@@ -99,8 +99,10 @@ export async function listStored(page, folder = FOLDER) {
   }, folder);
 }
 
-/* the author's pick, on every load of the page, as a real grant would persist */
+/* the author's pick, on every load of the page, as a real grant would persist;
+   an error in the editor's own code fails the test that met it */
 export async function stubFolderPicker(page) {
+  page.on('pageerror', e => { throw e; });
   await page.addInitScript(folder => {
     window.showDirectoryPicker = async () =>
       (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
@@ -121,30 +123,20 @@ export async function openWith(page, files) {
 
 export const editor = page => page.locator('#editor');
 
-/* the Evidence pane in the Email preview's place */
-export async function openEvidence(page) {
-  await page.click('#evidence');
-  await expect(page.locator('#evpane')).toBeVisible();
-  await expect(page.locator('#preview')).toBeHidden();
+/* the same, with the whole Report as Markdown instead of the fields */
+export async function openText(page, files) {
+  await openWith(page, files);
+  await showText(page);
 }
-
-/* the click itself replaces the status, so a finished earlier Refresh
-   never passes for this one */
-export async function refreshEvidence(page) {
-  await page.click('#ev-refresh');
-  await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
+export async function showText(page) {
+  if (!await editor(page).isVisible()) await page.locator('#bviews button', { hasText: 'Markdown' }).click();
 }
-/* the week board, with the open Report's Evidence read */
-export async function openBoard(page) {
-  await page.click('#layout');
-  await expect(page.locator('#board')).toBeVisible();
-}
+/* the same, with the open Report's records read */
 export async function openBoardWith(page, files) {
   await openWith(page, files);
-  await openEvidence(page);
-  await refreshEvidence(page);
-  await openBoard(page);
+  await refreshBoard(page);
 }
+
 /* 2026-W51 as a real week looks: more than fifty records on Monday, commits
    that share an area, seven places with a record or two, a long Project
    name, nothing on Wednesday and a commit on Saturday */
@@ -194,6 +186,25 @@ export async function openWeek(page, week) {
   await page.locator('#bweeks .bwrow', { hasText: `Week ${week}` }).locator('.bwopen').click();
   await expect(page.locator('#bname')).toHaveText(`Week ${week}`);
 }
+/* what the board calls a file: a Report by its weeks, anything else by name */
+function titleOf(file) {
+  const m = file.match(/^\d{4}-W(\d{2})(?:-(\d{2}))?\.md$/);
+  return !m ? file : m[2] ? `Weeks ${Number(m[1])} & ${Number(m[2])}` : `Week ${Number(m[1])}`;
+}
+export const expectOpen = (page, file) => expect(page.locator('#bname')).toHaveText(titleOf(file));
+/* opens any file of the folder from the list of weeks */
+export async function openFile(page, file) {
+  const title = titleOf(file);
+  await page.click('#bname');
+  await page.locator('#bweeks .bwrow').filter({ has: page.locator('b', { hasText: title }) })
+    .filter({ hasNotText: 'missing' }).locator('.bwopen').click();
+}
+const fromWeekList = item => async page => {
+  await page.click('#bname');
+  await page.locator('#bweeks .bwtop button', { hasText: item }).click();
+};
+export const renameReport = fromWeekList('Rename');
+export const newWeek = fromWeekList('New week');
 /* reads the records again, from the board */
 export async function refreshBoard(page) {
   await boardMenu(page, 'Refresh');
@@ -211,10 +222,24 @@ export const field = (page, role) => page.locator(`#bfields textarea[data-role="
 export const strip = page => page.locator('#bstrip .bp')
   .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));
 
+/* a record in the chosen Project's list, and an item of its menu */
+export const record = (page, text) => page.locator('#brecords .brec')
+  .filter({ has: page.locator('.brt', { hasText: text }) });
+export async function recordMenu(page, text, item) {
+  await record(page, text).hover();
+  await record(page, text).locator('[data-more]').click();
+  await page.locator('#bmenu button', { hasText: item }).click();
+}
+export const leaveOut = (page, text) => recordMenu(page, text, 'Leave it out');
+/* looks at another Project of the strip */
+export const choose = (page, name) => page.locator('#bstrip .bp')
+  .filter({ has: page.locator('.bpn', { hasText: name }) }).locator('.bpw').click();
+
 export const preview = page => page.frameLocator('#preview');
 
-/* places the caret after the first occurrence of text */
+/* places the caret after the first occurrence of text, in the Markdown */
 export async function caretAfter(page, text) {
+  await showText(page);
   await editor(page).evaluate((ed, text) => {
     const at = ed.value.indexOf(text) + text.length;
     ed.focus();
@@ -224,6 +249,7 @@ export async function caretAfter(page, text) {
 
 /* inserts text after the first occurrence of `after`, as one edit */
 export async function insertAfter(page, after, text) {
+  await showText(page);
   await editor(page).evaluate((ed, [after, text]) => {
     const at = ed.value.indexOf(after) + after.length;
     ed.focus();
@@ -235,6 +261,8 @@ export async function insertAfter(page, after, text) {
 export async function setClipboard(page, text) {
   await page.evaluate(t => navigator.clipboard.writeText(t), text);
 }
+
+export const copyEmail = page => page.keyboard.press('Control+Shift+c');
 
 /* what Copy email actually put on the clipboard */
 export async function clipboard(page) {
@@ -258,9 +286,18 @@ function parseHeaders(block) {
   return headers;
 }
 
+/* the Email is beside the text, unless the records are */
+export async function showEmail(page) {
+  if (!await page.locator('#beml').isVisible()) await page.locator('#btabs button', { hasText: 'Email' }).click();
+}
+export async function clickEml(page) {
+  await showEmail(page);
+  await page.click('#beml');
+}
+
 /* the downloaded .eml, decoded: headers, HTML body and inline parts */
-export async function downloadEml(page, button = '#eml') {
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
+export async function downloadEml(page) {
+  const [dl] = await Promise.all([page.waitForEvent('download'), clickEml(page)]);
   const raw = await readFile(await dl.path(), 'utf8');
   const split = raw.indexOf('\r\n\r\n');
   const headers = parseHeaders(raw.slice(0, split));

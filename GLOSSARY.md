@@ -86,11 +86,19 @@ _Avoid_: activity, data
 **Reports folder**:
 The one folder the author chooses to hold their **Reports**, **Capture entries** and **Evidence**. It is the only place the **Draft** takes evidence from.
 
+**Place**:
+Where a record comes from: a repo, a working directory, or a single **Capture entry**. The author says once which **Project** a repo or directory belongs to, and it holds for later **Reports**; a single record can still go elsewhere in one **Report**.
+_Avoid_: source, origin
+
+**Week board**:
+The view of a **Report** in which its **Reporting period** is laid out day by day, each day divided among its **Projects**. The author corrects the time there and confirms the **Days** of all **Projects** together.
+_Avoid_: timesheet, calendar
+
 **Refresh**:
 Reading current **Evidence** into an existing **Draft**, only when the author asks. Never happens on opening a **Report**.
 
 **Evidence snapshot**:
-A **Draft**'s **Evidence** as of its last **Refresh**, with the author's decisions about it: which **Project** each record belongs to, which records describe the same work, which are ignored and which This week items they support. Kept beside its **Report**, never part of it or of the **Email**.
+A **Draft**'s **Evidence** as of its last **Refresh**, with the author's decisions about it: which **Project** each record belongs to, which records describe the same work, how the author divided the time of each day, which records are left out and which are already in the text. Kept beside its **Report**, never part of it or of the **Email**.
 _Avoid_: review file, sidecar
 
 **Agent prompt**:

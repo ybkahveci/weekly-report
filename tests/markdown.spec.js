@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAfter, editor, field, openBoard, openWith, PNG, readStored, writeStored,
+  caretAfter, editor, field, openWith, PNG, readStored, writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n## Alpha - 1 day\nThis week:\n- Bench work\n\nStatus:\n- Ongoing\n
@@ -17,7 +17,6 @@ const chosen = page => page.locator('#bstrip .bp.on .bpn');
 
 test.beforeEach(async ({ page }) => {
   await openWith(page, { '2026-W51.md': REPORT });
-  await openBoard(page);
 });
 
 test('an edit in one view is in the other, with one history', async ({ page }) => {
