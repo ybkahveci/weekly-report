@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, editor, openBoardWith, readStored, refreshBoard, remembered, strip, summaryJson,
+  block, blocks, editor, openBoardWith, openWeek, readStored, refreshBoard, remembered, strip, summaryJson,
   writeStored,
 } from './helpers.js';
 
@@ -110,4 +110,54 @@ test('several empty days take one note, and a Project alone takes the time', asy
   expect(await blocks(page, '2026-12-18')).toEqual([['Beta', '8h']]);
   expect(await capture(page)).not.toContain('2026-12-18');
   expect((await strip(page))[1]).toEqual(['Beta', '1.25']);
+});
+
+/* a folder that syncs can take its time with a file */
+const slowCapture = page => page.evaluate(() => {
+  const original = FileSystemFileHandle.prototype.getFile;
+  FileSystemFileHandle.prototype.getFile = async function () {
+    if (this.name === 'capture.txt') await new Promise(ok => setTimeout(ok, 400));
+    return original.call(this);
+  };
+});
+
+test('a slow note never lands in the Report opened meanwhile', async ({ page }) => {
+  const other = REPORT.replace('week: 51', 'week: 50').replace('Weekly meeting', 'Older meeting');
+  await writeStored(page, { '2026-W50.md': other });
+  await slowCapture(page);
+  await free(page, '16').click();
+  await page.keyboard.type('1h planning meeting');
+  await page.keyboard.press('Enter');
+  await openWeek(page, 50);
+  await expect.poll(() => capture(page)).toContain('planning meeting');
+  await page.waitForTimeout(200);
+  await expect(editor(page)).toHaveValue(other);
+
+  await openWeek(page, 51);
+  await refreshBoard(page);
+  await expect(block(page, '16', 'Others').locator('.bkt')).toHaveText('1h');
+  await free(page, '17').click();
+  await page.keyboard.type('1h field test');
+  await page.keyboard.press('Enter');
+  await expect(block(page, '17', 'Others').locator('.bkt')).toHaveText('1h');
+  await page.keyboard.press('Control+z');
+  await openWeek(page, 50);
+  await expect.poll(() => capture(page)).not.toContain('field test');
+  await page.waitForTimeout(200);
+  await expect(editor(page)).toHaveValue(other);
+});
+
+test('two quick Undos take back two notes', async ({ page }) => {
+  const before = await editor(page).inputValue();
+  for (const [day, text] of [['16', 'planning meeting'], ['17', 'field test']]) {
+    await free(page, day).click();
+    await page.keyboard.type(`1h ${text}`);
+    await page.keyboard.press('Enter');
+    await expect(editor(page)).toHaveValue(new RegExp(text));
+  }
+  await slowCapture(page);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => capture(page)).toBe(CAPTURE);
+  await expect(editor(page)).toHaveValue(before);
 });

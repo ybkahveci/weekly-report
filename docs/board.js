@@ -140,9 +140,11 @@ function acting(fn) {
 }
 
 async function keepStep(associations) {
+  /* another Report may be open by the time the associations are written */
+  const [file, snap] = [state.current, ev.snapshot];
   try {
     if (associations) await saveAssociations(associations);
-    await saveEvidence(state.current, ev.snapshot);
+    await saveEvidence(file, snap);
   } catch (e) {
     setStatus('Save failed: ' + e.message);
   }
@@ -163,6 +165,7 @@ async function moveInTime(from, to) {
   const moment = from.at(-1);
   if (!moment) return;
   const { capture } = moment;
+  const file = state.current;
   try {
     if (capture?.added) await removeCapture(capture.added);
     if (capture?.removed) await appendCapture(capture.removed);
@@ -170,6 +173,7 @@ async function moveInTime(from, to) {
     setStatus('Not undone: ' + e.message);
     return;
   }
+  if (!sameReport(file)) return;
   from.pop();
   to.push({ ...momentNow(moment.label), capture: capture && { added: capture.removed, removed: capture.added } });
   const associations = associationsBetween(ev.associations, moment.associations);
@@ -187,8 +191,14 @@ async function moveInTime(from, to) {
   say(null);
   await keepStep(associations);
 }
-const undoStep = () => moveInTime(steps, undone);
-const redoStep = () => moveInTime(undone, steps);
+/* while the Capture file is written another Report can open: what was meant
+   for the first must not change the second */
+const sameReport = file => state.current === file && ev.ready;
+
+/* pressed twice, the second waits for the first */
+let moving = Promise.resolve();
+const undoStep = () => { moving = moving.then(() => moveInTime(steps, undone)); };
+const redoStep = () => { moving = moving.then(() => moveInTime(undone, steps)); };
 
 const TOAST_MS = 6000;
 let toastTimer = null;
@@ -470,6 +480,7 @@ async function fillEmpty(typed, project) {
     return;
   }
   const lines = dates.map(c => `${c.date} @${hintKey(to)} ${durationText(given.get(c))} ${text}`);
+  const file = state.current;
   let entries;
   try {
     entries = await appendCapture(lines);
@@ -477,9 +488,13 @@ async function fillEmpty(typed, project) {
     setStatus('Not written: ' + e.message);
     return;
   }
+  if (!sameReport(file)) return;
   takeStep(`${days}: ${text}, under ${to}`, retime(d => {
     const { origins, records } = ev.snapshot;
-    ev.snapshot.records = [...records, ...entries].sort((a, b) => a.date.localeCompare(b.date));
+    /* a Refresh meanwhile has read the new lines itself */
+    const known = new Set(records.map(r => r.id));
+    ev.snapshot.records = [...records, ...entries.filter(r => !known.has(r.id))]
+      .sort((a, b) => a.date.localeCompare(b.date));
     origins.capture = {
       available: new Date().toISOString(),
       records: ev.snapshot.records.filter(r => r.kind === 'capture').length,
@@ -493,12 +508,14 @@ async function fillEmpty(typed, project) {
 async function removeNote(record) {
   const line = captureLine(record);
   const project = placedEvidence().find(p => p.record.id === record.id)?.project;
+  const file = state.current;
   try {
     await removeCapture([line]);
   } catch (e) {
     setStatus('Not removed: ' + e.message);
     return;
   }
+  if (!sameReport(file)) return;
   bd.sel = null;
   takeStep('Note removed', retime(d => {
     const link = d.links[record.id];
