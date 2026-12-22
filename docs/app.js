@@ -1822,9 +1822,11 @@ function clearDisk() {
   $('diskbar').hidden = $('diskview').hidden = true;
 }
 
-/* replaces the editor text without writing; not an evidence refresh */
+/* replaces the editor text without writing; not an evidence refresh. Undo
+   ends here: going further back would take out what the disk version added */
 function loadText(text, message) {
   clearTimeout(state.saveTimer);
+  clearSteps();
   state.base = text;
   $('editor').value = text;
   renderHighlight();

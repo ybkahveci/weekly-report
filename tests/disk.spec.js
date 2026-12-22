@@ -37,6 +37,21 @@ test('a change on disk reloads a clean editor in place', async ({ page }) => {
   await expect(bar(page)).toBeHidden();
 });
 
+test('Undo stops at a reload from disk, so it never brings the older text back', async ({ page }) => {
+  await openWith(page, { '2026-W47.md': MINE });
+  await expect(page.locator('#bstrip .bp')).toHaveCount(1);
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type(' done');
+  await page.clock.runFor(1000);
+  await expect(status(page)).toHaveText('Saved');
+  const synced = MINE.replace('- Bench work', '- Bench work done\n- Synced from the laptop');
+  await writeStored(page, { '2026-W47.md': synced });
+  await comeBack(page);
+  await expect(editor(page)).toHaveValue(synced);
+  await page.keyboard.press('Control+z');
+  await expect(editor(page)).toHaveValue(synced);
+});
+
 test('a Report with Windows line endings reloads like any other', async ({ page }) => {
   const crlf = text => text.replace(/\n/g, '\r\n');
   await openWith(page, { '2026-W47.md': crlf(MINE) });
