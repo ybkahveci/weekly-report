@@ -534,7 +534,7 @@ async function renderEmail(report) {
   if (state.current) warnings.unshift(...reportProblems(state.current, state.files, report));
 
   const declared = report.meta.days;
-  const expected = expectedDays();
+  const expected = dueDays(report)?.days;
   if (declared) {
     const d = parseFloat(declared.replace(',', '.'));
     if (Number.isNaN(d)) {
@@ -1153,11 +1153,23 @@ async function readAliases() {
   return norm;
 }
 
-async function writeAlias(from, to) {
+/* sets which Project earlier names stand for, {earlier name: name, or
+   undefined for none}, and returns the same for what they stood for */
+const changeAliases = change => inTurn(async () => {
   const raw = await readJson(ALIAS_FILE, {});
-  raw[from] = to;
+  const before = {};
+  for (const [from, to] of Object.entries(change)) {
+    const same = Object.keys(raw).filter(k => normKey(k) === normKey(from));
+    if (!same.length) before[from] = undefined;
+    for (const k of same) {
+      before[k] = raw[k];
+      delete raw[k];
+    }
+    if (to !== undefined) raw[from] = to;
+  }
   await writeFile(ALIAS_FILE, JSON.stringify(raw, null, 2) + '\n');
-}
+  return before;
+});
 
 /* validated categorical slots (adjacent-pair CVD safe); projects past the
    last slot fold into a neutral "Other" instead of a generated hue */
@@ -1255,7 +1267,7 @@ function renderTimeline(project, hist) {
     sel.appendChild(opt);
   }
   $('mergebtn').onclick = async () => {
-    await writeAlias(project.name, sel.value);
+    await changeAliases({ [project.name]: sel.value });
     await showHistory();
   };
   const tl = $('histtl');
@@ -3626,7 +3638,7 @@ async function openPrompt() {
     period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
     projects: parseReport($('editor').value).projects.map(p => p.name),
     labels: ROLES.map(role => settings.labels[role]),
-    evidence: snap && {
+    evidence: snap?.refreshed && {
       asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
       links: snap.decisions.links, sameAs: sameWorkAs,
     },

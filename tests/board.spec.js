@@ -7,7 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, denseWeek, openBoardWith, openWeek, openWith, remembered, strip, summaryJson,
+  block, blocks, caretAfter, denseWeek, openBoardWith, openText, openWeek, openWith, readStored, remembered,
+  strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -68,6 +69,16 @@ test('a Project keeps its color wherever a Report lists it', async ({ page }) =>
   for (const [name, color] of Object.entries(seen)) {
     await expect(project(page, name)).toHaveCSS('border-top-color', color);
   }
+});
+
+test('a name still being typed takes no color', async ({ page }) => {
+  await openText(page, FILES);
+  await caretAfter(page, '- Work on Others');
+  await page.keyboard.type('\n\n\n## Gamma - 1 day');
+  await expect(project(page, 'Gamma')).toBeVisible();
+  await page.locator('#bname').focus();
+  const colors = () => readStored(page, '.weekly-report/associations.json').then(t => Object.keys(JSON.parse(t).colors));
+  await expect.poll(colors).toEqual(['Alpha', 'Beta', 'Others', 'Gamma']);
 });
 
 const column = (page, day) => page.locator(`.bcol[data-date="2026-12-${day}"]`);

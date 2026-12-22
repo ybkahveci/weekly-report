@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAfter, clickEml, clipboard, copyEmail, downloadEml, editor, inspectHtml, openWith, PNG, preview,
-  readStored, setClipboard, SETTINGS, strip,
+  boardMenu, caretAfter, clickEml, clipboard, copyEmail, downloadEml, editor, inspectHtml, openWith, PNG,
+  preview, readStored, setClipboard, SETTINGS, showText, strip,
 } from './helpers.js';
 
 const REPORT = `---
@@ -152,6 +152,28 @@ test('a two-week Report expects two weeks of days', async ({ page }) => {
   await expect(page.locator('#btotal')).toHaveText('10 of 10 days');
   await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
   await expect(preview(page).getByText(/Total is/)).toHaveCount(0);
+});
+
+test('the board and the Email expect the same Days', async ({ page }) => {
+  await openWith(page, FILES);
+  await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
+  await page.locator('#bfold').click();
+  await page.locator('.bcol[data-date="2026-12-07"] select').selectOption('240');
+  await expect(page.locator('#btotal')).toHaveText('5 of 4.5 days');
+  await expect(preview(page).getByText(/Total is 5 days, expected 4.5 days/)).toHaveCount(1);
+
+  await showText(page);
+  await editor(page).fill(REPORT.replace('week: 50', 'week: 50\ndays: 4'));
+  await expect(page.locator('#btotal')).toHaveText('5 of 4 days');
+  await expect(preview(page).getByText(/Frontmatter days: 4/)).toHaveCount(1);
+
+  /* 0 in Settings turns it off */
+  await editor(page).fill(REPORT);
+  await boardMenu(page, 'Settings');
+  await page.locator('#set-weekdays').fill('0');
+  await page.locator('#set-form button[type=submit]').click();
+  await expect(page.locator('#btotal')).toHaveText('5 days');
+  await expect(preview(page).getByText(/Total is|Frontmatter days/)).toHaveCount(0);
 });
 
 test('Days changed while .eml waits for the save are checked again', async ({ page }) => {

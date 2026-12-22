@@ -56,7 +56,8 @@ function projectColors(names) {
     for (const c of Object.values(colors)) used[c]++;
     colors[n] = fresh[n] = used.indexOf(Math.min(...used));
   }
-  if (Object.keys(fresh).length) {
+  /* a heading being typed is a new name with every key */
+  if (Object.keys(fresh).length && document.activeElement !== $('editor')) {
     ev.associations = { ...ev.associations, colors };
     saveAssociations({ colors: fresh }).catch(e => setStatus('Colors not kept: ' + e.message));
   }
@@ -66,7 +67,8 @@ function projectColors(names) {
 /* ------------------------------------------------------------------- steps */
 
 /* what can be taken back, latest last, and what was: each holds the text,
-   the decisions and the associations of the moment it returns to */
+   the decisions and the associations of the moment it returns to, and what
+   the step changed in the Capture file and among the History aliases */
 const steps = [];
 const undone = [];
 const TYPING_MS = 1000;
@@ -158,6 +160,8 @@ async function keepStep(associations) {
   } catch (e) {
     setStatus('Save failed: ' + e.message);
   }
+  /* the Email warns about the Days due, which can change without the text */
+  if (state.current === file && state.renderedText === $('editor').value) await refresh();
 }
 
 /* what turns one set of associations into the other */
@@ -176,16 +180,24 @@ async function moveInTime(from, to) {
   if (!moment || !ev.ready) return;
   const { capture } = moment;
   const file = state.current;
+  let aliases;
   try {
     if (capture?.added) await removeCapture(capture.added);
     if (capture?.removed) await appendCapture(capture.removed);
+    if (moment.aliases) {
+      aliases = await changeAliases(moment.aliases);
+      ev.aliases = await readAliases();
+    }
   } catch (e) {
     setStatus('Not undone: ' + e.message);
     return;
   }
   if (!sameReport(file)) return;
   from.pop();
-  to.push({ ...momentNow(moment.label), capture: capture && { added: capture.removed, removed: capture.added } });
+  to.push({
+    ...momentNow(moment.label), aliases,
+    capture: capture && { added: capture.removed, removed: capture.added },
+  });
   const associations = associationsBetween(ev.associations, moment.associations);
   acting(() => {
     if (ev.snapshot && moment.decisions) {
@@ -884,8 +896,15 @@ const dayLength = date =>
 const freeMinutes = c => Math.max(0, dayLength(c.date) - c.minutes);
 const emptyMinutes = c => (c.date > today() ? 0 : freeMinutes(c));
 
-/* the Days this Report should add up to by now */
-function dueDays(dates) {
+/* the Days the open Report should add up to by now: what it says itself, or
+   the working days of Settings less what was shortened and what is still to
+   come; null when Settings turn that off */
+function dueDays({ meta }, dates) {
+  const declared = parseFloat(meta.days?.replace(',', '.'));
+  if (declared >= 0) return { days: declared, soFar: false };
+  if (!expectedDays()) return null;
+  if (!reportWeeks(state.current ?? '')) return { days: expectedDays(), soFar: false };
+  dates ??= boardNow();
   const weekdays = dates.filter(c => workDay(c.date).weekday);
   const come = weekdays.filter(c => c.date > today() && !c.minutes);
   const short = weekdays.filter(c => !come.includes(c))
@@ -1260,8 +1279,8 @@ function renderBoard() {
   $('bfold').textContent = folded ? 'Show the week' : 'Hide the week';
   renderSide(heads[bd.at]?.name, every);
   const total = heads.reduce((s, h) => s + (daysOf(h, proposals) ?? 0), 0);
-  const due = dueDays(every);
-  draw($('btotal'), `<b>${fmtNum(total)}</b> of ${fmtNum(due.days)} days${due.soFar ? ' so far' : ''}`);
+  const due = dueDays(parseReport($('editor').value), every);
+  draw($('btotal'), `<b>${fmtNum(total)}</b>${due ? ` of ${fmtNum(due.days)}` : ''} days${due?.soFar ? ' so far' : ''}`);
 }
 
 /* the weeks of a longer Report, and what each still waits for */
@@ -1307,9 +1326,28 @@ function typeName(cell, value, done) {
 const takenName = (name, i = -1) =>
   heads().find((h, at) => at !== i && h.name.toLowerCase() === name.toLowerCase())?.name;
 
+/* earlier Reports keep the old name; in History the two stay one Project.
+   Part of the step before it, so Undo waits for it and takes it back */
+function followRename(step, old, name) {
+  moving = moving.then(async () => {
+    const texts = await Promise.all(state.files.filter(f => reportWeeks(f) && f !== state.current)
+      .map(f => readFile(f).catch(() => '')));
+    const known = Object.entries(ev.aliases).filter(([from]) => from !== normKey(name));
+    const used = known.some(([, to]) => normKey(to) === normKey(old)) ||
+      texts.some(t => parseReport(t).projects.some(p => p.name === old));
+    const change = {};
+    if (known.length < Object.keys(ev.aliases).length) change[name] = undefined;
+    if (used && normKey(old) !== normKey(name)) change[old] = name;
+    if (!Object.keys(change).length) return;
+    step.aliases = await changeAliases(change);
+    ev.aliases = await readAliases();
+  }).catch(e => setStatus('History keeps the old name apart: ' + e.message));
+}
+
 /* the name changes wherever the old one stood for the Project: this Report's
    decisions and what is remembered for the next ones */
-async function renameProject(i, name) {
+function renameProject(i, name) {
+  if (!canDecide()) return;
   const taken = takenName(name, i);
   if (taken) {
     setStatus(`There is already a Project named ${taken}`);
@@ -1342,13 +1380,7 @@ async function renameProject(i, name) {
     lines[start] = lines[start].replace(old, () => name);
     setText($('editor'), lines.join('\n'));
   }, change);
-  /* earlier Reports keep the old name; the two stay one Project */
-  const earlier = await Promise.all(state.files.filter(f => reportWeeks(f) && f !== state.current)
-    .map(f => readFile(f).catch(() => '')));
-  if (earlier.some(t => parseReport(t).projects.some(p => p.name === old))) {
-    await writeAlias(old, name);
-    ev.aliases = await readAliases();
-  }
+  followRename(steps.at(-1), old, name);
 }
 
 function addProjectNamed(name) {
@@ -1842,6 +1874,9 @@ function initBoard() {
   $('bnext').addEventListener('click', () => stepWeek(1));
   $('editor').addEventListener('beforeinput', textWillChange);
   $('editor').addEventListener('input', noteTyping);
+  $('editor').addEventListener('blur', () => {
+    if (state.current && ev.ready) projectColors(heads().map(h => h.name));
+  });
   document.addEventListener('keydown', boardKeydown);
   $('bweek').addEventListener('click', e => {
     const free = e.target.closest('[data-free]');

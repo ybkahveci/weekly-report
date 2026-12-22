@@ -136,8 +136,8 @@ recorded entries first, then commits counted by the area in their subject
 on. Click a figure to type your own, a Project to see its text and
 records; its `⋯` renames, moves or removes it. A typed figure stays as
 typed, with the estimate beside it when they differ. After confirming,
-changing the time of a day puts only the Projects it touches up for
-confirmation again. Records without a Project and unanswered time are
+changing the time of a day or moving its records puts only the Projects
+it touches up for confirmation again. Records without a Project and unanswered time are
 named before you confirm, and never block it.
 
 **The text.** This week, Status and Upcoming are fields; text that does
@@ -301,8 +301,9 @@ search all reports, download the days as CSV, or **Copy summary** for a
 per-project write-up of the period. Click a project row to see its
 timeline; Esc closes.
 
-Project identity ignores case and extra whitespace; for real renames,
-select the project and use **Same project as… → Merge**; mappings are
+Project identity ignores case and extra whitespace. A project renamed on
+the week board stays one project; for one renamed elsewhere, select it
+and use **Same project as… → Merge**. Mappings are
 stored in `.project-aliases.json` next to the reports (so they sync
 through git). Projects without This week/Status/Upcoming labels (like
 Others) show their whole content in the timeline.

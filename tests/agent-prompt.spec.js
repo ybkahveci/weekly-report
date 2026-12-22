@@ -98,3 +98,12 @@ test('the prompt adds lines only, names no paths of this machine and reads no ca
   const template = text.slice(0, text.indexOf('<report-format'));
   expect(template).not.toMatch(/\/home\/|OneDrive|~\/work|\.claude\/projects|sessions\//);
 });
+
+test('decisions made before any record was read are no Evidence', async ({ page }) => {
+  await openWith(page, FILES);
+  await page.locator('#bmain').click();
+  await expect(page.locator('#btoast')).toContainText('Week confirmed');
+  const text = await prompt(page);
+  expect(text).toContain('No Evidence has been read for this Report yet');
+  expect(text).not.toContain('As the author left it');
+});

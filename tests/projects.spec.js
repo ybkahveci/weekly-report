@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, editor, field, openBoardWith, openWeek, preview, readStored, refreshBoard, remembered, strip,
-  summaryJson,
+  block, blocks, boardMenu, editor, field, openBoardWith, openWeek, preview, readStored, refreshBoard,
+  remembered, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -52,6 +52,32 @@ test('a renamed Project keeps its records, its color and its rule', async ({ pag
   await openWeek(page, 50);
   await refreshBoard(page);
   await expect(block(page, '08', 'Alpha')).toBeVisible();
+});
+
+test('History follows a rename, and a rename taken back', async ({ page }) => {
+  const rename = async (from, to) => {
+    await act(page, from, 'Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type(to);
+    await page.keyboard.press('Enter');
+    await expect(tile(page, to)).toBeVisible();
+  };
+  const listed = async () => {
+    await boardMenu(page, 'History');
+    await expect(page.locator('#histview')).toHaveClass(/open/);
+    const names = await page.locator('#hsum-body .hname').allTextContents();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#histview')).not.toHaveClass(/open/);
+    return names.filter(n => ['Alpha', 'Gamma'].includes(n));
+  };
+  await rename('Alpha', 'Gamma');
+  await expect.poll(listed).toEqual(['Gamma']);
+  await page.keyboard.press('Control+z');
+  await expect.poll(listed).toEqual(['Alpha']);
+  await page.keyboard.press('Control+y');
+  await expect.poll(listed).toEqual(['Gamma']);
+  await rename('Gamma', 'Alpha');
+  await expect.poll(listed).toEqual(['Alpha']);
 });
 
 test('a name that is taken or empty changes nothing', async ({ page }) => {
