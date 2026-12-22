@@ -492,6 +492,8 @@ body.board #outline { display: none; }
 .bcol select { border: 0; background: none; color: var(--b-muted); font-size: 12.5px; padding: 0; cursor: pointer; }
 .bover { margin-left: auto; padding-right: 6px; color: var(--b-warn); font-weight: 600; }
 .bk.sure { background: color-mix(in srgb, var(--t) 42%, var(--b-panel)); }
+.bk.away { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--t) 24%, var(--b-panel)) 0 1px,
+                                             color-mix(in srgb, var(--t) 9%, var(--b-panel)) 1px 7px); }
 .bk.on { outline: 2.5px solid var(--b-text); outline-offset: 0; z-index: 2; }
 .bkh { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
 .bkl { display: block; font-size: 12.5px; line-height: 17px; color: var(--b-text-2);
@@ -508,6 +510,7 @@ button.bfree:hover, .bfree.on { color: var(--b-text); border-color: var(--b-text
 button.bfree:hover small, .bfree.on small { opacity: 1; }
 .bfree.on { background: var(--b-panel); border: 2.5px solid var(--b-text); }
 .bfree.late { height: 240px; border-color: transparent; }
+.bfree.late.on { border-color: var(--b-text); }
 #bline { display: flex; align-items: center; gap: 14px; min-height: 34px; font-size: 13px; color: var(--b-muted); }
 .bkey { display: inline-flex; align-items: center; gap: 6px; }
 .bkey i { width: 20px; height: 13px; --t: var(--c1); border-left: 4px solid var(--t);

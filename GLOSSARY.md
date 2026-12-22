@@ -32,8 +32,12 @@ The whole ISO week or weeks covered by a **Report**. Each runs from Monday throu
 An ISO week already included in a **Report**, even if the **Report** is still a **Draft**. A week can belong to at most one **Report**.
 
 **Leave week**:
-A whole ISO week the author has marked as not worked, so no **Report** is due for it. Leave for part of a week does not make it a **Leave week**; that week is reported with fewer working days. If a **Report** covers the week after all, the **Report** counts and the mark does not.
+A whole ISO week the author has marked as not worked, so no **Report** is due for it. Leave for part of a week does not make it a **Leave week**; that week is reported, with its **Leave days** in it. If a **Report** covers the week after all, the **Report** counts and the mark does not.
 _Avoid_: holiday, week off
+
+**Leave day**:
+A working day, or part of one, that the author took off during a **Reporting period**. It is reported as time under a **Project** the author keeps for such things, usually Others, so it does not lower the **Days** the **Report** adds up to. It is not **Evidence**.
+_Avoid_: absence
 
 **Missing week**:
 A recent past week that is neither a **Covered week** nor a **Leave week**: a **Report** the author still owes. The week the **Report** is normally due for is not yet missing.

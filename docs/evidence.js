@@ -181,10 +181,10 @@ function matchProject(word, projects, { canonical = n => n, remembered = {} } = 
 
 /* hours: date -> working minutes the author gave a short day, time off (0)
    or a worked weekend day; time: date -> Project -> minutes the author gave
-   it that day; settled: Project -> the Days it had when the author confirmed
+   it that day; leave: date -> kind of leave -> minutes; settled: Project -> the Days it had when the author confirmed
    the week as the board showed it */
 const NO_DECISIONS = () => ({
-  assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, settled: {},
+  assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
 });
 
 /* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
@@ -271,22 +271,25 @@ function roundQuarters(values) {
    reserved first, and the rest of the day's working time (eight hours on a
    weekday unless the author gave other hours) is shared equally among the
    Projects with work without a duration. Time the author set counts as
-   recorded and replaces the Project's own share. {project: {minutes,
-   records, unquantified, flags, dates: [{date, label, timed, share, set,
+   recorded and replaces the Project's own share. Leave takes its time like
+   recorded work and counts under leaveTo. {project: {minutes, records,
+   unquantified, flags, dates: [{date, label, timed, share, set, leave,
    available, remaining, among, reserved, weekend, lone}]}} */
-function dailyShares({ placed, projects, sameWork, hours = {}, time = {} }) {
+function dailyShares({ placed, projects, sameWork, hours = {}, time = {}, leave = {}, leaveTo = null }) {
   const counted = placed.filter(p => !p.ignored);
   const per = new Map([...projects, null].map(n =>
     [n, { minutes: 0, records: 0, unquantified: false, flags: [], dates: [] }]));
   const groups = workGroups(counted, sameWork);
-  for (const date of [...new Set([...counted.map(p => p.record.date), ...Object.keys(time)])].sort()) {
+  for (const date of [...new Set([...counted.map(p => p.record.date), ...Object.keys(time),
+    ...Object.keys(leave)])].sort()) {
     const day = workDay(date);
     const today = groups.filter(g => g.date === date);
     const set = Object.fromEntries(Object.entries(time[date] ?? {}).filter(([n]) => per.has(n)));
-    const names = new Set([...today.map(g => g.project), ...Object.keys(set)]);
+    const off = Object.values(leave[date] ?? {}).reduce((s, m) => s + m, 0);
+    const names = new Set([...today.map(g => g.project), ...Object.keys(set), ...(off ? [leaveTo] : [])]);
     const timedOf = name => set[name] ?? today.filter(g => g.project === name)
       .reduce((s, g) => s + (g.minutes ?? 0), 0);
-    const reserved = [...names].reduce((s, n) => s + timedOf(n), 0);
+    const reserved = [...names].reduce((s, n) => s + timedOf(n), off);
     const among = [...new Set(today.filter(g => g.minutes === null && !(g.project in set)).map(g => g.project))];
     /* null: a weekend day the author gave no hours, where only recorded time counts */
     const available = hours[date] ?? (day.weekday ? DAY_MINUTES : null);
@@ -301,9 +304,10 @@ function dailyShares({ placed, projects, sameWork, hours = {}, time = {} }) {
       const untimed = among.includes(name);
       const share = untimed && remaining ? remaining / among.length : 0;
       p.records += mine.length;
-      p.minutes += timed + share;
+      const away = off && name === leaveTo ? off : 0;
+      p.minutes += timed + share + away;
       p.dates.push({
-        date, label: day.label, timed, share, set: name in set, available, remaining, among, reserved,
+        date, label: day.label, timed, share, leave: away, set: name in set, available, remaining, among, reserved,
         weekend: untimed && available === null, lone: lone && untimed,
       });
       const limit = available ?? DAY_MINUTES;
@@ -330,8 +334,10 @@ function dailyShares({ placed, projects, sameWork, hours = {}, time = {} }) {
    stale: origin -> why its records are kept from an earlier Refresh;
    helper: whether any machine summary was read, without which no evidence
    is not evidence of no work. {name: {state, days, unrounded, minutes, flags}} */
-function estimateDays({ placed, projects, confirmed, sameWork, hours, time, stale, helper }) {
-  const per = dailyShares({ placed, projects, sameWork, hours, time });
+function estimateDays({
+  placed, projects, confirmed, sameWork, hours, time, leave, leaveTo, stale, helper,
+}) {
+  const per = dailyShares({ placed, projects, sameWork, hours, time, leave, leaveTo });
   const staleOf = name => placed.find(p => !p.ignored && p.project === name &&
     stale.has(p.record.origin));
   const proposals = {};

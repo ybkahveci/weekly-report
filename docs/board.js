@@ -16,14 +16,15 @@
 /* on: the board is the layout; at: the Project chosen on the strip; sel:
    the chosen block, or 'few' for the small places asked about together;
    free: the days whose empty time is asked about; amount: how many minutes
-   of it, or null for all; alone: small places the author wants to answer
+   of it, or null for all; leave: the kind of leave that waits for its
+   Project; kinds: the kinds of leave to offer; alone: small places the author wants to answer
    one by one; open: the
    folds the author opened; folded: the board as the author left it, or null
    to fold once every Project is confirmed; before: the text an edit is about
    to replace;
    acting: a step is changing it */
 const bd = {
-  on: false, at: 0, sel: null, free: [], amount: null, side: 'records', alone: new Set(), open: new Set(),
+  on: false, at: 0, sel: null, free: [], amount: null, leave: null, kinds: null, side: 'records', alone: new Set(), open: new Set(),
   folded: null, before: null, acting: false, toast: null,
 };
 
@@ -267,7 +268,7 @@ const STEP = 15;
    day keeps its length, so its neighbour gives or takes what the empty part
    does not */
 function stretched(c, project, by) {
-  const mine = c.blocks.filter(b => b.project);
+  const mine = c.blocks.filter(b => b.project && !b.leave);
   const i = mine.findIndex(b => b.project === project);
   const near = [mine[i + 1], mine[i - 1]].find(b => b?.minutes);
   const empty = emptyMinutes(c);
@@ -301,9 +302,90 @@ function nudge(by) {
 
 /* ------------------------------------------------------------- empty time */
 
-/* where work that fits no other Project goes */
-const catchAll = () => splitSections($('editor').value).sections.map(s => parseHeading(s.name).name)
-  .find(n => /^others?$/i.test(n)) ?? null;
+/* where leave and work that fits no other Project count: Others, or the
+   Project the author chose for it */
+function catchAll() {
+  const names = splitSections($('editor').value).sections.map(s => parseHeading(s.name).name);
+  return names.find(n => /^others?$/i.test(n)) ??
+    names.find(n => n === ev.associations.home?.leave) ?? null;
+}
+
+const LEAVE_KINDS = ['Sick leave', 'Annual leave', 'Public holiday'];
+const LEAVE_LINE_RE = /^\s*[-*+]\s+(.*\b(?:leave|holiday)\b[^[\n]*?)\s*\[[\d.]+ days?\]/gim;
+const KINDS_READ = 26;
+
+/* the kinds of leave earlier Reports name, latest first and as the author
+   spelled them, then the usual ones */
+async function readLeaveKinds() {
+  const files = state.files.filter(reportWeeks).sort().reverse().slice(0, KINDS_READ);
+  const texts = await Promise.all(files.map(f => readFile(f).catch(() => '')));
+  const used = texts.flatMap(t => [...t.matchAll(LEAVE_LINE_RE)].map(m => m[1].replace(/ on .*$/i, '').trim()));
+  const kinds = new Map();
+  for (const k of [...used, ...LEAVE_KINDS]) if (!kinds.has(k.toLowerCase())) kinds.set(k.toLowerCase(), k);
+  return [...kinds.values()].slice(0, LEAVE_KINDS.length + 2);
+}
+
+/* one line per kind of leave, with its days. It follows the board while it
+   reads as the board writes it; reworded, it is the author's */
+function writeLeaveLines(before, after) {
+  const sums = leave => {
+    const all = {};
+    for (const kinds of Object.values(leave)) {
+      for (const [kind, m] of Object.entries(kinds)) all[kind] = (all[kind] ?? 0) + m / DAY_MINUTES;
+    }
+    return all;
+  };
+  const [was, is] = [sums(before), sums(after)];
+  const index = projectIndex(catchAll());
+  for (const kind of new Set([...Object.keys(was), ...Object.keys(is)])) {
+    if (was[kind] === is[kind]) continue;
+    const { lines, sections } = splitSections($('editor').value);
+    const { first, last } = workLines(lines, sections[index]);
+    const own = new RegExp(`^- ${escapeRe(kind)} \\[[\\d.]+ days?\\]$`, 'i');
+    const at = lines.slice(first, last).findIndex(l => own.test(l.trimEnd()));
+    if (at < 0) {
+      if (!was[kind]) addBullet(index, `${kind} [${formatDays(is[kind])}]`);
+      continue;
+    }
+    if (is[kind]) {
+      lines[first + at] = `- ${kind} [${formatDays(is[kind])}]`;
+      setText($('editor'), lines.join('\n'));
+    } else removeBullet(index, lines[first + at].slice(2));
+  }
+}
+
+const changeLeave = (label, change, associations = null) => takeStep(label, retime(d => {
+  const before = structuredClone(d.leave);
+  change(d);
+  writeLeaveLines(before, d.leave);
+}), associations);
+
+function takeLeave(kind, project = null) {
+  if (!project && !catchAll()) {
+    bd.leave = kind;
+    renderBoard();
+    return;
+  }
+  const dates = boardNow().filter(c => bd.free.includes(c.date));
+  const given = new Map(dates.map(c => [c.date, Math.min(bd.amount ?? Infinity, freeMinutes(c))]));
+  Object.assign(bd, { free: [], amount: null, leave: null, sel: null });
+  const home = project && { home: { leave: project } };
+  if (home) ev.associations = mergeAssociations(ev.associations, home);
+  bd.at = projectIndex(catchAll());
+  changeLeave(`${dates.map(c => workDay(c.date).label).join(', ')}: ${kind}`, d => {
+    for (const [date, m] of given) d.leave[date] = { ...d.leave[date], [kind]: (d.leave[date]?.[kind] ?? 0) + m };
+  }, home);
+}
+
+function removeLeave(id) {
+  const [date, , ...kind] = id.split('|');
+  bd.sel = null;
+  changeLeave(`${workDay(date).label}: no leave`, d => {
+    const { [kind.join('|')]: gone, ...rest } = d.leave[date];
+    if (Object.keys(rest).length) d.leave[date] = rest;
+    else delete d.leave[date];
+  });
+}
 
 /* the lines of a Project's This week text: [first, past the last], and
    whether its label is there; without labels all of its text is the work */
@@ -369,7 +451,7 @@ async function fillEmpty(typed, project) {
   if (!text) {
     takeTime(`${days} went to ${to}`, d => {
       for (const c of dates) {
-        const had = c.blocks.find(b => b.project === to)?.minutes ?? 0;
+        const had = c.blocks.find(b => b.project === to && !b.leave)?.minutes ?? 0;
         setTime(d, c.date, { [to]: had + given.get(c) });
       }
     });
@@ -420,7 +502,11 @@ async function removeNote(record) {
 /* chooses an empty day, or takes it out of the days chosen together */
 function chooseFree(date) {
   bd.free = bd.free.includes(date) ? bd.free.filter(d => d !== date) : [...bd.free, date].sort();
-  bd.sel = null;
+  Object.assign(bd, { sel: null, leave: null });
+  readLeaveKinds().then(kinds => {
+    bd.kinds = kinds;
+    if (bd.free.length) renderBoard();
+  });
   renderBoard();
   $('bwhat')?.focus({ preventScroll: true });
 }
@@ -546,10 +632,11 @@ function boardDates({ per, placed }) {
     const blocks = [];
     for (const name of new Set([...per.keys()].filter(n => n !== null))) {
       const d = on(name);
-      if (!d) continue;
+      const mine = records.filter(p => p.project === name).map(p => p.record);
+      if (!d || (!mine.length && !d.timed)) continue;
       blocks.push({
         id: `${date}|p|${name}`, project: name, place: null, minutes: d.timed + d.share,
-        timed: d.timed, set: d.set, records: records.filter(p => p.project === name).map(p => p.record),
+        timed: d.timed, set: d.set, records: mine,
       });
     }
     const places = openPlaces(records)
@@ -569,6 +656,11 @@ function boardDates({ per, placed }) {
         timed: 0, minutes: small.length * share,
       });
     }
+    for (const [kind, minutes] of Object.entries(ev.snapshot?.decisions.leave[date] ?? {})) {
+      blocks.push({
+        id: `${date}|l|${kind}`, project: catchAll(), leave: kind, minutes, timed: minutes, records: [],
+      });
+    }
     return { date, blocks, minutes: blocks.reduce((s, b) => s + b.minutes, 0) };
   });
 }
@@ -578,7 +670,8 @@ const today = () => new Date().toLocaleDateString('sv');
 const dayLength = date =>
   ev.snapshot?.decisions.hours[date] ?? (workDay(date).weekday ? DAY_MINUTES : 0);
 /* the empty part of a weekday; a day still to come has none */
-const emptyMinutes = c => (c.date > today() ? 0 : Math.max(0, dayLength(c.date) - c.minutes));
+const freeMinutes = c => Math.max(0, dayLength(c.date) - c.minutes);
+const emptyMinutes = c => (c.date > today() ? 0 : freeMinutes(c));
 
 /* the Days this Report should add up to by now */
 function dueDays(dates) {
@@ -635,25 +728,26 @@ function blockLines({ records, names }, room) {
 
 /* a Project's block whose work has no time: nothing was left of the day, or
    it was a weekend, and only the author knows */
-const asksTime = b => b.project && !b.minutes;
+const asksTime = b => b.project && !b.leave && !b.minutes;
 const ANSWERS = [60, 120, 240];
 
 function blockHtml(b, colors) {
-  const name = b.project ?? placeName(b);
+  const name = b.leave ?? b.project ?? placeName(b);
   const height = asksTime(b) ? 70 : Math.max(24, Math.round(b.minutes * BLOCK_SCALE));
   const tall = height >= 58;
   /* a long name takes a second line where there is one */
   const room = Math.max(0, Math.floor((height - (tall && name.length > 22 ? 42 : 24)) / LINE));
-  const cls = ['bk', b.project ? '' : 'raw', isSure(b) ? 'sure' : '', tall ? 'tall' : '',
+  const cls = ['bk', b.project ? '' : 'raw', b.leave ? 'away' : isSure(b) ? 'sure' : '', tall ? 'tall' : '',
     asksTime(b) ? 'asks' : '', b.id === bd.sel ? 'on' : ''].filter(Boolean).join(' ');
   return `<div class="${cls}" data-id="${esc(b.id)}" style="height:${height}px` +
     `${b.project ? `;--t:var(--c${colors[b.project] + 1})` : ''}">` +
     `<button class="bhit" aria-pressed="${b.id === bd.sel}" title="${esc(b.records.map(r => r.text).join('\n'))}">` +
     `<span class="bkh"><span class="bkn">${esc(name)}</span><span class="bkt">${timeText(b)}</span></span>` +
-    `${asksTime(b) ? '' : blockLines(b, room)}</button>` +
+    `${asksTime(b) ? '' : b.leave ? `<span class="bkl"><i>counts under ${esc(b.project ?? 'no Project')}</i></span>`
+      : blockLines(b, room)}</button>` +
     (asksTime(b) ? `<div class="bask"><span>How long was it?</span>${ANSWERS.map(m =>
       `<button data-took="${m}">${durationText(m)}</button>`).join('')}</div>`
-      : b.project ? '<i class="bgrip" title="Drag to give it more or less time"></i>' : '') + '</div>';
+      : b.project && !b.leave ? '<i class="bgrip" title="Drag to give it more or less time"></i>' : '') + '</div>';
 }
 
 const DAY_LENGTHS = [480, 360, 240, 120];
@@ -663,8 +757,10 @@ function columnHtml(c, colors) {
   const [weekday, number] = day.label.split(' ');
   const late = day.weekday && c.date > today();
   const empty = emptyMinutes(c);
-  const free = late && !c.minutes ? '<div class="bfree late">Still to come</div>'
-    : empty >= 15 ? `<button class="bfree${bd.free.includes(c.date) ? ' on' : ''}" data-free="${c.date}" ` +
+  const on = bd.free.includes(c.date) ? ' on' : '';
+  const free = late && !c.minutes ? `<button class="bfree late${on}" data-free="${c.date}">Still to come` +
+    '<small>leave planned?</small></button>'
+    : empty >= 15 ? `<button class="bfree${on}" data-free="${c.date}" ` +
       `style="height:${Math.max(26, empty * BLOCK_SCALE)}px"><b>${durationText(empty)}</b> empty` +
       '<small>what was it?</small></button>' : '';
   const length = dayLength(c.date);
@@ -698,7 +794,7 @@ function recordHtml(r, withPlace, out = false) {
 /* the chosen Project's records by date, folded as in its blocks */
 const SHOWN = 4;
 function recordsHtml(name, dates) {
-  const days = dates.map(c => ({ ...c, block: c.blocks.find(b => b.project === name) }))
+  const days = dates.map(c => ({ ...c, block: c.blocks.find(b => b.project === name && !b.leave) }))
     .filter(c => c.block);
   const withPlace = new Set(days.flatMap(c => c.block.records.map(r => r.repo)).filter(Boolean)).size > 1;
   const fold = (id, label, count, records) => {
@@ -734,7 +830,7 @@ function leftOutHtml() {
 }
 
 function renderSide(name, dates) {
-  const count = dates.reduce((s, c) => s + (c.blocks.find(b => b.project === name)?.records.length ?? 0), 0);
+  const count = dates.reduce((s, c) => s + (c.blocks.find(b => b.project === name && !b.leave)?.records.length ?? 0), 0);
   $('pwrap').classList.toggle('records', bd.side === 'records');
   $('btabs').innerHTML = [['records', `Records <span>${count}</span>`], ['email', 'Email']]
     .map(([side, label]) => `<button data-side="${side}" class="${side === bd.side ? 'on' : ''}">${label}</button>`)
@@ -754,7 +850,7 @@ function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
     const minutes = per.get(h.name)?.minutes;
     const days = h.state === 'malformed' ? null : daysOf(h, proposals);
     const estimate = h.state === 'confirmed' && minutes ? estimates[h.name]?.days : undefined;
-    const note = bd.free.length ? 'it was this' : asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
+    const note = bd.leave ? 'count it here' : bd.free.length ? 'it was this' : asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
       : h.state === 'malformed' ? 'its heading needs Days'
         : [estimate !== undefined && !sameDays(estimate, h.days) ? `estimate ${fmtNum(estimate)}`
           : minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed']
@@ -772,15 +868,24 @@ const KEY = '<span class="bkey"><i class="sure"></i>recorded or set by you</span
 
 /* the line under the board: the question, what is chosen, or the key */
 function lineHtml(asked, chosen, names, dates) {
+  if (bd.leave) {
+    return '<b>Which Project does leave count under?</b><span>Pick it below; the choice is kept.</span>' +
+      '<span class="grow"></span><button data-cancel>Cancel</button>';
+  }
   if (bd.free.length) {
     const free = dates.filter(c => bd.free.includes(c.date));
-    const most = Math.max(...free.map(emptyMinutes));
+    const most = Math.max(...free.map(freeMinutes));
     const short = c => workDay(c.date).label.split(' ').slice(0, 2).join(' ');
-    return `<b>${free.map(short).join(', ')}</b><input id="bwhat" autocomplete="off" ` +
-      'placeholder="What was it? For example: 1h planning meeting" aria-label="What the empty time was">' +
+    /* only leave can be known of a day still to come */
+    const known = free.every(c => c.date <= today());
+    return `<b>${free.map(short).join(', ')}</b>` + (known ? '<input id="bwhat" autocomplete="off" ' +
+      'placeholder="What was it? For example: 1h planning meeting" ' +
+      `title="Enter puts it under ${esc(catchAll() ?? 'the Project it names')}; or pick a Project below" ` +
+      'aria-label="What the empty time was">' : '') +
       `<span class="bamount" title="How much of the empty time">${[...ANSWERS.filter(m => m < most), null].map(m =>
         `<button data-amount="${m ?? ''}" class="${m === bd.amount ? 'on' : ''}">${m ? durationText(m) : 'all of it'}</button>`)
-        .join('')}</span><span>and pick a Project below, or Enter for ${esc(catchAll() ?? 'the one it names')}</span>` +
+        .join('')}</span>${known ? '<span>or</span>' : ''}${(bd.kinds ?? LEAVE_KINDS).map(k =>
+        `<button data-leave="${esc(k)}">${esc(k)}</button>`).join('')}` +
       '<span class="grow"></span><button data-cancel>Cancel</button>';
   }
   if (asked.length > 1) {
@@ -795,6 +900,11 @@ function lineHtml(asked, chosen, names, dates) {
       (note ? 'Pick a Project below.' : `Pick a Project below: ${records.length === 1 ? 'its record goes'
         : `all ${records.length} records go`} there, now and in later weeks.`) +
       '</span><span class="grow"></span><button data-out>Not for the Report</button>';
+  }
+  if (chosen?.b.leave) {
+    const { b, date } = chosen;
+    return `<b>${workDay(date).label}, ${esc(b.leave)}: ${timeText(b)}</b><span>counts under ${esc(b.project ?? 'no Project')}` +
+      '</span><span class="grow"></span><button data-unleave>Remove the leave</button>';
   }
   if (chosen) {
     const { b, date } = chosen;
@@ -842,7 +952,7 @@ function renderBoard() {
     .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
   $('bweek').innerHTML = dates.map(c => columnHtml(c, colors)).join('');
   const chosen = every.flatMap(c => c.blocks.filter(b => b.project && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
-  bd.free = bd.free.filter(date => dates.some(c => c.date === date && emptyMinutes(c)));
+  bd.free = bd.free.filter(date => dates.some(c => c.date === date && freeMinutes(c)));
   const asking = asked.length > 0 || bd.free.length > 0;
   $('bline').classList.toggle('ask', asking);
   renderLine(lineHtml(asked, chosen, heads.map(h => h.name), dates));
@@ -902,8 +1012,12 @@ function chooseProject(i) {
   const heads = splitSections($('editor').value).sections;
   if (!heads[i]) return;
   const { name } = parseHeading(heads[i].name);
+  if (bd.leave) {
+    takeLeave(bd.leave, name);
+    return;
+  }
   if (bd.free.length) {
-    fillEmpty($('bwhat').value, name);
+    if ($('bwhat')) fillEmpty($('bwhat').value, name);
     return;
   }
   if (askedPlaces(openPlaces(placedEvidence())).length) {
@@ -1041,7 +1155,7 @@ function boardKeydown(e) {
   }
   if (mod || e.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) || e.target.closest('#bmenu')) return;
   if (e.key === 'Escape') {
-    Object.assign(bd, { sel: null, free: [] });
+    Object.assign(bd, { sel: null, free: [], leave: null });
     renderBoard();
   } else if (/^[1-9]$/.test(e.key)) chooseProject(e.key - 1);
   else if (e.key === 'x') leaveOutPlaces();
@@ -1095,11 +1209,13 @@ function initBoard() {
     else if ('amount' in b.dataset) {
       bd.amount = Number(b.dataset.amount) || null;
       renderBoard();
-      $('bwhat').focus({ preventScroll: true });
+      $('bwhat')?.focus({ preventScroll: true });
     } else if ('cancel' in b.dataset) {
-      bd.free = [];
+      Object.assign(bd, { free: [], leave: null });
       renderBoard();
-    } else if ('unnote' in b.dataset) removeNote(boardRecords(bd.sel).find(r => r.kind === 'capture'));
+    } else if (b.dataset.leave) takeLeave(b.dataset.leave);
+    else if ('unleave' in b.dataset) removeLeave(bd.sel);
+    else if ('unnote' in b.dataset) removeNote(boardRecords(bd.sel).find(r => r.kind === 'capture'));
     else if (b.dataset.alone) {
       bd.alone.add(b.dataset.alone);
       const place = openPlaces(placedEvidence()).find(p => p.place === b.dataset.alone);

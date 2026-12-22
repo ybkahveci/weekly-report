@@ -3644,6 +3644,7 @@ function prunedDecisions(decisions, records, dates) {
     links: keep(decisions.links, ids),
     hours: keep(decisions.hours, new Set(dates)),
     time: keep(decisions.time, new Set(dates)),
+    leave: keep(decisions.leave, new Set(dates)),
     settled: decisions.settled,
   };
 }
@@ -3713,10 +3714,10 @@ function currentEstimate() {
   const heads = splitSections($('editor').value).sections.map(s => parseHeading(s.name));
   const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
   const placed = placedEvidence();
-  const { same: sameWork, hours, time } = snap.decisions;
+  const { same: sameWork, hours, time, leave } = snap.decisions;
   return {
     heads,
-    per: dailyShares({ placed, projects, sameWork, hours, time }),
+    per: dailyShares({ placed, projects, sameWork, hours, time, leave, leaveTo: catchAll() }),
     proposals: estimateOf({
       heads, placed, confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
     }),
@@ -3725,9 +3726,9 @@ function currentEstimate() {
 
 function estimateOf({ heads, placed, confirmed }) {
   const snap = ev.snapshot ?? NO_SNAPSHOT();
-  const { same: sameWork, hours, time } = snap.decisions;
+  const { same: sameWork, hours, time, leave } = snap.decisions;
   return estimateDays({
-    placed, confirmed, sameWork, hours, time,
+    placed, confirmed, sameWork, hours, time, leave, leaveTo: catchAll(),
     projects: heads.filter(h => h.state !== 'malformed').map(h => h.name),
     stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
   });
