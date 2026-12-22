@@ -82,7 +82,7 @@ test('a shared date names the Projects sharing it, with its records and reasons 
   await expect(pane(page).locator('.evdate').first().locator('.evtext'))
     .toHaveText(['commit b1b1b1b in beta-fw: Fix the parser · remembered for repo beta-fw']);
   await expect(pane(page).locator('.evdate').nth(1).locator('.evtext'))
-    .toHaveText(['integration test · 6h · hint @beta']);
+    .toHaveText(['integration test · 6h · hint @beta · not in Report']);
   await expect(pane(page).locator('.evtotal'))
     .toHaveText('9h = 1.13 days → ~1.25: Report-wide rounding gave this Project the last quarter');
 });

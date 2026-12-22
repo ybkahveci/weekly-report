@@ -129,6 +129,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #ototal { padding: 8px 12px 0; margin-top: 6px; font-size: 11.5px;
           font-weight: 600; color: var(--text-2); border-top: 1px solid var(--border); }
 #ototal.warn { color: var(--warn); }
+#ototal:not(:empty) { cursor: pointer; }
 .oitem.ocur { background: var(--sel); }
 .oitem .oaccept { display: inline-block; border-color: var(--warn); color: var(--warn); }
 .opick { margin: 0 2px 0 0; }
@@ -227,7 +228,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #ev-stale div, #ev-bad div, #ev-fresh .warn { color: var(--warn); margin: 0 0 4px; }
 #ev-fresh { color: var(--text-2); font-size: 12px; margin: 0 0 8px; }
 #ev-fresh .evsources { color: var(--muted); margin: 0 0 4px 12px; }
-.evproj h4, #ev-unassigned h4 { margin: 14px 0 4px; font-size: 13px; color: var(--title); }
+.evproj h4, .evperiod h4, #ev-unassigned h4 { margin: 14px 0 4px; font-size: 13px; color: var(--title); }
 .evday { color: var(--muted); font-size: 12px; margin: 6px 0 2px; }
 .evnone { color: var(--faint); font-size: 12px; }
 .evrec { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline;
@@ -239,10 +240,15 @@ main { flex: 1; display: flex; min-height: 0; }
 .evacts select, .evacts button { font: 11.5px system-ui; padding: 1px 4px;
   border: 1px solid var(--border-2); border-radius: 3px; background: var(--panel);
   color: var(--text-2); }
+.evrec.linked { background: var(--sel); box-shadow: inset 0 0 0 1px var(--accent); }
 #ev-ignored { margin: 14px 0 0; color: var(--muted); }
 .evone h4 { display: flex; align-items: center; gap: 8px; }
 .evone h4 button { font: 11.5px system-ui; margin-left: auto; }
 .evline { color: var(--text-2); font-size: 12.5px; margin: 8px 0 2px; }
+.evperiod .evdate { display: flex; align-items: baseline; gap: 8px; }
+.evperiod .evline { flex: 1; margin: 4px 0; }
+.evperiod select { font: 11.5px system-ui; padding: 1px 4px; border: 1px solid var(--border-2);
+                   border-radius: 3px; background: var(--panel); color: var(--text-2); }
 .evtotal { margin: 12px 0 0; padding: 6px 8px; border-top: 1px solid var(--border);
            color: var(--text-2); }
 .evtotal.warn { color: var(--warn); }
@@ -453,7 +459,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
          title="Project order and Days: − / + move by a quarter day and confirm, click a figure to type one, arrows move (Alt+Up/Down in the editor)">
     <div class="ohead">Projects</div>
     <div id="olist"></div>
-    <div id="ototal"></div>
+    <div id="ototal" title="Show the whole Report's Evidence by date"></div>
     <div id="ounassigned"></div>
     <div id="opending"></div>
   </aside>

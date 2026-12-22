@@ -104,16 +104,21 @@ off = secret-project, pi      # sources never read, as sources names them
 
 **Evidence** shows the Capture entries, commits and sessions of the
 Report's period under its Projects, by the local date the work happened.
-With the caret in a Project, or its name clicked in the sidebar, it shows
-that Project alone: one line per date with its share and how the date was
-split (`Beta · Tue · 3h · remaining 6h split between Beta and Gamma`), the
-records behind it and why they belong, and how rounding gave the figure
-(`9h = 1.13 days → ~1.25`). A Confirmed figure is only compared; only a
-plain zero that the Evidence contradicts warns. The sidebar adds each
-proposal's unrounded estimate and the unassigned records and hours.
 New week reads them once when it creates the Draft; after that only
 **Refresh** reads them, so a backdated entry reaches its Report on the
 next Refresh, never just by opening it.
+
+With the caret in a Project, or its name clicked in the sidebar, the
+pane shows that Project alone: one line per date with its share and how
+the date was split (`Beta · Tue · 3h · remaining 6h split between Beta
+and Gamma`), the records behind it and why they belong, and how rounding
+gave the figure (`9h = 1.13 days → ~1.25`). With the caret on a This
+week item, the records linked to it are highlighted. A Confirmed figure
+is only compared; only a plain zero that the Evidence contradicts warns.
+The sidebar adds each proposal's unrounded estimate and the unassigned
+records and hours. Clicking its total shows the whole Report by date:
+hours per Project, dates without evidence marked `empty`, and the
+unassigned records to resolve.
 
 - A Capture entry's `@hint` is matched ignoring case, spaces, `-` and
   `_`: an exact Project name or a History alias first, then a hint you
@@ -125,7 +130,11 @@ next Refresh, never just by opening it.
 - Assigning a record, linking it to a This week item, marking two records
   of a date as the same work and ignoring a record apply to this Report
   only; **Remember** turns an assignment into an association for every
-  Report. Records new since the last Refresh are highlighted.
+  Report. Linking an unassigned record to an item also assigns it to the
+  item's Project. Records new since the last Refresh are highlighted.
+- A Capture entry linked to no item is marked `not in Report`: an
+  outcome you noted that the Report does not mention yet. Commits and
+  sessions are never marked, as they are only the means.
 - Refresh shows when the Capture file changed and when each machine
   wrote its summary, with each source's records in the period. A source
   the helper could not read never reads as one without records; a
@@ -140,9 +149,11 @@ next Refresh, never just by opening it.
 New week and Refresh also propose Days (`~N`) for every Project whose
 figure is still unfilled or still shows the last proposal; Confirmed Days
 and figures you edited are never rewritten. Each date's recorded
-durations are reserved first, and the rest of an eight-hour weekday is
-shared equally among the Projects with work without a duration; dates
-without evidence get nothing, and untimed weekend work is not counted.
+durations are reserved first, and the rest of the date's working time
+is shared equally among the Projects with work without a duration; dates
+without evidence get nothing. A weekday has eight hours and a weekend
+day none, unless the whole-Report view gives the date a short day, time
+off or weekend hours.
 The Report's figures are rounded once, to quarter days. The sidebar says
 why a proposal needs review (thin evidence, more than a day recorded,
 uncounted weekend work, real work rounded to zero, stale evidence), and
