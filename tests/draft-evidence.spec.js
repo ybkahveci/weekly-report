@@ -307,3 +307,20 @@ test('a session keeps its assignment when its first day leaves the helper\'s win
   await expect(project(page, 'Beta')).toContainText('your assignment');
   await expect(unassigned(page).locator('.evrec')).toHaveCount(1);
 });
+
+test('a source read only in part shows what it gave and what it could not read', async ({ page }) => {
+  await openWith(page, {
+    '2026-W51.md': report(),
+    '.weekly-report/evidence/pc1.json': summary('pc1', {
+      commits: [{ repo: 'gps', date: '2026-12-16', hash: 'c0ffee1', subject: 'Bring up the ADC' }],
+      sources: [{ name: 'gps', kind: 'repo', status: 'unreadable', reason: 'broken: not a git repository' }],
+    }),
+    '.weekly-report/associations.json': remember({ gps: 'Beta' }),
+  });
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await expect(project(page, 'Beta')).toContainText('commit c0ffee1 in gps: Bring up the ADC');
+  await expect(page.locator('#ev-fresh'))
+    .toContainText('gps: 1 record, but part could not be read (broken: not a git repository)');
+  await expect(page.locator('#olist')).toContainText('stale: pc1 could not read all of gps');
+});

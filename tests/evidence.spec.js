@@ -49,7 +49,7 @@ const git = (dir, args, more = {}) =>
 
 async function repo(name, email = ME) {
   const dir = join(work, name);
-  await mkdir(dir);
+  await mkdir(dir, { recursive: true });
   git(dir, ['init', '-q', '-b', 'main']);
   git(dir, ['config', 'user.name', 'Someone']);
   if (email) git(dir, ['config', 'user.email', email]);
@@ -173,6 +173,44 @@ test('an unreadable repo says why; a repo without the author\'s commits has no r
     { name: 'quiet', kind: 'repo', status: 'ok', records: 0 },
   ]);
   expect(s.commits).toEqual([]);
+});
+
+test('the repos in one work directory are one source, each commit counted once', async () => {
+  const radio = await repo('gps/radio');
+  const first = commit(radio, 'Bring up the ADC', noon(3));
+  git(radio, ['worktree', 'add', '-q', '-b', 'chain', join(work, 'gps', 'radio-chain')]);
+  const lib = commit(await repo('gps/modules/lib'), 'Add the driver', noon(2));
+  commit(await repo('gps/a/b/too-deep'), 'Vendored copy', noon(2));
+  /* a rebased branch holds the same work under another hash */
+  const second = commit(radio, 'Tune the AGC', noon(1));
+  git(radio, ['checkout', '-q', '-b', 'rebased', first]);
+  git(radio, ['cherry-pick', '--allow-empty', second],
+    { GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_DATE: noon(0) });
+
+  expect(helper().status).toBe(0);
+  const s = await summary();
+  expect(s.sources.filter(x => x.kind === 'repo'))
+    .toEqual([{ name: 'gps', kind: 'repo', status: 'ok', records: 3 }]);
+  expect(s.commits).toEqual([
+    { repo: 'gps', date: ago(3), hash: first, subject: 'Bring up the ADC' },
+    { repo: 'gps', date: ago(2), hash: lib, subject: 'Add the driver' },
+    { repo: 'gps', date: ago(1), hash: second, subject: 'Tune the AGC' },
+  ]);
+});
+
+test('an unreadable repo is named without hiding the others beside it', async () => {
+  const hash = commit(await repo('gps/radio'), 'Bench work', noon(1));
+  await mkdir(join(work, 'gps', 'broken'));
+  await writeFile(join(work, 'gps', 'broken', '.git'), 'gitdir: /nowhere\n');
+
+  const run = helper();
+  expect(run.status).toBe(0);
+  expect(run.stderr).toContain('gps: unreadable: broken: ');
+  const s = await summary();
+  expect(s.sources.filter(x => x.kind === 'repo')).toEqual([{
+    name: 'gps', kind: 'repo', status: 'unreadable',
+    reason: expect.stringMatching(/^broken: not a git repository/) }]);
+  expect(s.commits.map(c => c.hash)).toEqual([hash]);
 });
 
 test('each machine writes only its own summary', async () => {

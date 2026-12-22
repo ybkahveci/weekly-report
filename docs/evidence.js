@@ -121,11 +121,13 @@ function readEvidence({ capture, summaries, dates, previous }) {
     const start = summary.window?.first ?? '';
     for (const source of summary.sources || []) {
       const origin = `${machine}:${source.kind}:${source.name}`;
+      const read = all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start);
+      records.push(...read);
       if (source.status !== 'ok') {
-        keep(origin, { unreadable: source.reason || 'unreadable' });
+        /* records: what one unreadable repo beside others left readable */
+        keep(origin, { unreadable: source.reason || 'unreadable', records: read.length });
         continue;
       }
-      records.push(...all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start));
       /* the summary no longer speaks for dates before its window */
       records.push(...kept(origin).filter(r => r.date < start));
       origins[origin] = { available: summary.written, window: start };

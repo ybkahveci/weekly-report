@@ -3646,8 +3646,9 @@ function staleOrigins(snap) {
     const when = info.available ? `so this is as of ${timeLabel(info.available)}` : 'so it gave nothing';
     const [machine, , source] = origin.split(':');
     stale.set(origin, origin === 'capture' ? `capture.txt is missing, ${when}`
-      : info.unreadable ? `${machine} could not read ${source}, ${when}`
-        : `${machine} has no summary, ${when}`);
+      : info.unreadable && info.records ? `${machine} could not read all of ${source}`
+        : info.unreadable ? `${machine} could not read ${source}, ${when}`
+          : `${machine} has no summary, ${when}`);
   }
   return stale;
 }
@@ -3764,7 +3765,9 @@ function staleNotes(origins) {
     }
     const [machine, , source] = origin.split(':');
     if (info.unreadable) {
-      notes.push(`${machine} could not read ${source}: its records are ${when}`);
+      notes.push(info.records
+        ? `${machine} could not read all of ${source}: some of its records may be ${when}`
+        : `${machine} could not read ${source}: its records are ${when}`);
     } else if (info.missing && !machines.has(machine)) {
       machines.set(machine, when);
     }
@@ -3806,8 +3809,9 @@ function freshnessLines(snap, dates) {
       .filter(([origin]) => originMachine(origin) === machine)
       .map(([origin, o]) => {
         const name = origin.split(':')[2];
-        return o.unreadable ? `${name}: could not be read (${o.unreadable})`
-          : `${name}: ${count(o.records, 'record')}`;
+        if (!o.unreadable) return `${name}: ${count(o.records, 'record')}`;
+        return `${name}: ${o.records ? `${plural(o.records, 'record')}, but part ` : ''}` +
+          `could not be read (${o.unreadable})`;
       });
     if (sources.length) add(sources.join(' · '), 'evsources');
     if (info.window?.first > dates[0]) {
@@ -3840,7 +3844,7 @@ function evidenceRow(p, { projects, items, targets, partners, dated, item }) {
   row.className = 'evrec';
   const origin = snap.origins[r.origin] || {};
   row.classList.toggle('new', snap.added.includes(r.id));
-  row.classList.toggle('stale', Boolean(origin.missing || origin.unreadable));
+  row.classList.toggle('stale', Boolean(origin.missing || (origin.unreadable && !origin.records)));
 
   const parts = [recordLabel(r)];
   if (dated) parts.unshift(workDay(r.date).label);

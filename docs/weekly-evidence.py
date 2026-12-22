@@ -15,8 +15,10 @@
 #   a systemd user timer, hourly and at login; uninstall removes both.
 #   The setting file, ${XDG_CONFIG_HOME:-~/.config}/weekly-report/config,
 #   holds one "key = value" per line: "reports" names the Reports folder,
-#   "work" the directory holding the repos (default ~/work) and "off" a
+#   "work" the directory holding the work (default ~/work) and "off" a
 #   comma-separated list of sources never to read, as "sources" names them.
+#   Each directory in "work" is one source with all the repos in it, under
+#   the name its agent sessions also get.
 #   "sources" also says where each source it reads is.
 #
 # Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
@@ -30,7 +32,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import partial
@@ -75,6 +77,8 @@ SESSION_DIRS = {
     "pi": ".pi/agent/sessions",
 }
 RECORDS = {"repo": "commits", "sessions": "sessions"}
+# a repo in work, in a workspace there, or in a workspace's modules directory
+REPO_LEVELS = 3
 GENERATED = ("<local-command-", "<task-notification>", "[Request interrupted")
 # claude -p runs are prompted by a script or another agent, not typed
 HEADLESS = "sdk-cli"
@@ -88,7 +92,11 @@ class Refusal(Exception):
 
 
 class Unreadable(Exception):
-    pass
+    """A source, or part of it, could not be read; found is what could."""
+
+    def __init__(self, reason: str, found: Sequence[dict] = ()) -> None:
+        super().__init__(reason)
+        self.found = found
 
 
 @dataclass
@@ -145,11 +153,38 @@ def git(repo: Path, *args: str) -> str:
     return run.stdout
 
 
-def repos(work: Path) -> list[Path]:
-    return sorted(p for p in work.iterdir() if (p / ".git").exists())
+def repos(top: Path, levels: int = REPO_LEVELS) -> list[Path]:
+    try:
+        found = [top] if (top / ".git").exists() else []
+        inside = sorted(top.iterdir()) if levels > 1 else []
+    except OSError:  # a container's data directory, say: no repo of the author's
+        return []
+    for path in inside:
+        if path.is_dir() and not path.is_symlink() and not path.name.startswith("."):
+            found += repos(path, levels - 1)
+    return found
 
 
-def commits(repo: Path, first: date, last: date) -> list[dict]:
+def commits(top: Path, inside: list[Path], first: date, last: date) -> list[dict]:
+    found, failed = {}, []
+    for repo in inside:
+        try:
+            for written, short, day, subject in own_commits(repo, first, last):
+                # clones, worktrees and rebased branches repeat the same work
+                found.setdefault(
+                    (written, subject),
+                    {"repo": top.name, "date": day, "hash": short, "subject": subject},
+                )
+        except Unreadable as e:
+            where = "" if repo == top else f"{repo.relative_to(top)}: "
+            failed.append(f"{where}{e}")
+    if failed:
+        raise Unreadable("; ".join(failed), list(found.values()))
+    return list(found.values())
+
+
+def own_commits(repo: Path, first: date, last: date) -> Iterator[list[str]]:
+    """Author time, short hash, local date and subject, oldest first."""
     email = git(repo, "config", "--default", "", "user.email").strip().lower()
     if not email:
         raise Unreadable("user.email is not set")
@@ -162,17 +197,13 @@ def commits(repo: Path, first: date, last: date) -> list[dict]:
         "--no-show-signature",
         f"--since={first - timedelta(days=1)}",
         "--date=format-local:%Y-%m-%d",
-        "--format=%h%x00%ae%x00%ad%x00%s",
+        "--format=%ae%x00%at%x00%h%x00%ad%x00%s",
     )
-    found = []
     # not splitlines(): a subject may hold a form feed or U+2028
     for line in reversed(log.split("\n")[:-1]):
-        short, author, day, subject = line.split("\0", 3)
-        if author.lower() == email and str(first) <= day <= str(last):
-            found.append(
-                {"repo": repo.name, "date": day, "hash": short, "subject": subject}
-            )
-    return found
+        author, *commit = line.split("\0", 4)
+        if author.lower() == email and str(first) <= commit[2] <= str(last):
+            yield commit
 
 
 def text_of(content: object) -> str | None:
@@ -302,9 +333,10 @@ def sessions(tool: str, work: Path, first: date, last: date) -> list[dict]:
 
 
 def all_sources(setting: Setting) -> list[Source]:
-    found = [
-        Source(r.name, "repo", r, partial(commits, r)) for r in repos(setting.work)
-    ]
+    found = []
+    for top in sorted(p for p in setting.work.iterdir() if p.is_dir()):
+        if inside := repos(top):
+            found.append(Source(top.name, "repo", top, partial(commits, top, inside)))
     for tool in SESSION_DIRS:
         read = partial(sessions, tool, setting.work)
         found.append(Source(tool, "sessions", session_dir(tool), read))
@@ -331,6 +363,7 @@ def summarise(setting: Setting) -> dict:
             found = source.read(first, last)
         except Unreadable as e:
             entry |= {"status": "unreadable", "reason": str(e)}
+            summary[RECORDS[source.kind]] += e.found
         except OSError as e:
             entry |= {"status": "unreadable", "reason": f"{e.strerror}: {e.filename}"}
         else:

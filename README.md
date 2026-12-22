@@ -71,15 +71,18 @@ download, from the same release as the editor. It needs Python 3.11 and
 the last 30 days:
 
 - your own commits (repo, local date, short hash and subject, nothing
-  more) from every local branch of each repo directly under the work
-  directory, by that repo's `user.email`;
+  more) from every local branch of the repos in the work directory, by
+  each repo's `user.email`. Each directory there is one source holding
+  all the repos in it, three levels deep at most, and gets the name its
+  sessions get. Copies of a commit in clones, worktrees and rebased
+  branches count once;
 - your Claude Code, omp and pi sessions (tool, repo, the local dates you
   wrote in it and your first message on one line, nothing more). Subagent
   and `claude -p` runs are left out: a script or another agent wrote
   those prompts.
 
-A source it cannot read is listed as unreadable with the reason, never as
-an idle one. Each machine writes only its own file, and each run rewrites
+A source it cannot read, or can read only in part, is listed as unreadable
+with the reason, never as an idle one. Each machine writes only its own file, and each run rewrites
 it from scratch.
 
 ```sh
