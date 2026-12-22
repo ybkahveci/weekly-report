@@ -834,6 +834,8 @@ async function createReport(period) {
   await writeFile(name, scaffold(previous ? await readFile(previous) : null,
     periodLabel(period)));
   await loadList(name);
+  /* evidence is prepared once at creation; after that only on Refresh */
+  await refreshEvidence({ quiet: true });
   /* the first Project's work section, so typing starts there */
   const ed = $('editor');
   const at = ed.value.indexOf('\n- \n');
@@ -1702,6 +1704,8 @@ async function openFile(name) {
   $('dirty').hidden = true;
   setStatus('');
   renderOutline();
+  await loadEvidence(name);
+  if (state.current === name) renderEvidence();
   await refresh();
 }
 
@@ -1926,6 +1930,7 @@ function scheduleSave() {
   $('dirty').hidden = false;
   setStatus('…');
   renderOutline();
+  renderEvidence();
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(
     () => save().catch(e => setStatus('Save failed: ' + e.message)), 600);
@@ -2829,14 +2834,14 @@ async function copyEmail() {
     return;
   }
   if (copyRich(html, plain, $('editor'))) {
-    setStatus('Copied: paste into your mail compose window');
+    setStatus('Copied: paste into your mail compose window' + evidenceWarning());
     flashButton($('copy'), 'Copied ✓');
   } else {
     navigator.clipboard.write([new ClipboardItem({
       'text/html': new Blob([html], { type: 'text/html' }),
       'text/plain': new Blob([plain], { type: 'text/plain' }),
     })]).then(() => {
-      setStatus('Copied (fallback path, styling may degrade)');
+      setStatus('Copied (fallback path, styling may degrade)' + evidenceWarning());
       flashButton($('copy'), 'Copied ✓');
     }, e => setStatus('Copy failed: ' + e.message));
   }
@@ -2872,7 +2877,7 @@ $('eml').addEventListener('click', async () => {
     const eml = buildEml(state.lastEmail, emailSubject());
     download(state.current.replace(/\.md$/, '.eml'),
       new Blob([eml], { type: 'message/rfc822' }));
-    setStatus('Saved .eml: open it to get a ready draft in Outlook');
+    setStatus('Saved .eml: open it to get a ready draft in Outlook' + evidenceWarning());
   } catch (e) {
     setStatus('Export failed: ' + e.message);
   }
@@ -3373,6 +3378,410 @@ $('edfont').addEventListener('click', () => {
   applyEditorFont(!$('edwrap').classList.contains('sans'));
 });
 applyEditorFont(localStorage.getItem('edfont') === 'sans');
+
+/* ----------------------------------------------------------------- evidence */
+
+const CAPTURE_FILE = 'capture.txt';
+const HIDDEN_DIR = '.weekly-report';
+const ASSOCIATIONS_FILE = `${HIDDEN_DIR}/associations.json`;
+const snapshotPath = name => `${HIDDEN_DIR}/snapshots/${name.replace(/\.md$/, '')}.json`;
+const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
+
+/* snapshot: the open Report's Evidence snapshot, or null before its first
+   Refresh; associations: the repo and hint associations the author asked
+   to remember, for every Report */
+const ev = { snapshot: null, associations: { repos: {}, hints: {} }, aliases: {} };
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function dayLabel(date) {
+  const d = new Date(`${date}T00:00:00Z`);
+  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+function timeLabel(iso) {
+  const d = new Date(iso);
+  const pad = n => String(n).padStart(2, '0');
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function durationLabel(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h ? `${h}h` : ''}${m || !h ? `${m}m` : ''}`;
+}
+
+function periodDays(file) {
+  const r = reportWeeks(file);
+  if (!r) return [];
+  const monday = isoMonday(r.year, r.first).getTime();
+  return Array.from({ length: (r.last - r.first + 1) * 7 },
+    (_, i) => new Date(monday + i * DAY_MS).toISOString().slice(0, 10));
+}
+
+/* the list items a record can support: a Project's This week items, or all
+   of its items when it has no section labels */
+function projectItems(project) {
+  const segments = splitBody(project.bodyMd);
+  const work = segments.some(([label]) => label === 'this week')
+    ? segments.filter(([label]) => label === 'this week')
+    : segments.filter(([label]) => label === null);
+  return work.flatMap(([, md]) => md.split('\n'))
+    .map(line => line.match(/^(?:[-*+]|\d+\.)\s+(.*\S)/)?.[1])
+    .filter(Boolean);
+}
+
+async function readJsonAt(path, fallback) {
+  try {
+    return JSON.parse(await (await fileAt(path)).text());
+  } catch {
+    return fallback;
+  }
+}
+
+async function readEvidenceSources() {
+  let capture = null;
+  try {
+    const f = await fileAt(CAPTURE_FILE);
+    capture = { text: await f.text(), modified: new Date(f.lastModified).toISOString() };
+  } catch { /* no Capture entries yet */ }
+  const summaries = [];
+  let dir = null;
+  try {
+    dir = await (await state.dir.getDirectoryHandle(HIDDEN_DIR)).getDirectoryHandle('evidence');
+  } catch { /* no helper has run */ }
+  for await (const entry of dir ? dir.values() : []) {
+    /* the helper writes through a temporary file whose name starts with a dot */
+    if (entry.kind !== 'file' || entry.name.startsWith('.') || !entry.name.endsWith('.json')) {
+      continue;
+    }
+    try {
+      const summary = JSON.parse(await (await entry.getFile()).text());
+      if (summary.format === EVIDENCE_FORMAT) {
+        summaries.push({ machine: entry.name.slice(0, -5), summary });
+      }
+    } catch { /* half synced: the machine's earlier records are kept */ }
+  }
+  return { capture, summaries };
+}
+
+async function loadEvidence(name) {
+  ev.snapshot = reportWeeks(name) ? await readJsonAt(snapshotPath(name), null) : null;
+  ev.associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  ev.aliases = await readAliases();
+}
+
+/* decisions come faster than writes finish; two writes of one file in
+   flight could land oldest last, so they run one at a time in call order */
+let evidenceWrites = Promise.resolve();
+function queueWrite(path, text) {
+  const run = evidenceWrites.then(() => writePath(path, text));
+  evidenceWrites = run.catch(() => {});
+  return run;
+}
+
+const writeSnapshot = name =>
+  queueWrite(snapshotPath(name), JSON.stringify(ev.snapshot, null, 1) + '\n');
+
+/* decisions about records that are gone would only collect */
+function prunedDecisions(decisions, records) {
+  const ids = new Set(records.map(r => r.id));
+  const keep = obj => Object.fromEntries(Object.entries(obj).filter(([id]) => ids.has(id)));
+  return {
+    assign: keep(decisions.assign),
+    ignore: decisions.ignore.filter(id => ids.has(id)),
+    same: decisions.same.filter(pair => pair.every(id => ids.has(id))),
+    links: keep(decisions.links),
+  };
+}
+
+async function refreshEvidence({ quiet = false } = {}) {
+  const name = state.current;
+  if (!name || !reportWeeks(name)) return;
+  const sources = await readEvidenceSources();
+  const read = readEvidence({ ...sources, dates: periodDays(name), previous: ev.snapshot });
+  if (state.current !== name) return;
+  ev.snapshot = {
+    format: EVIDENCE_FORMAT, refreshed: new Date().toISOString(), ...read,
+    decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records),
+  };
+  await writeSnapshot(name);
+  renderEvidence();
+  if (!quiet) setStatus(`Evidence refreshed: ${plural(read.records.length, 'record')}`);
+}
+
+async function decide(change) {
+  const name = state.current;
+  change(ev.snapshot.decisions);
+  renderEvidence();
+  await writeSnapshot(name);
+}
+
+async function rememberAssociation(kind, key, project) {
+  /* another Report may have remembered something since this one opened */
+  const next = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  next[kind] = { ...next[kind], [key]: project };
+  ev.associations = next;
+  renderEvidence();
+  await queueWrite(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
+}
+
+function placedEvidence() {
+  const snap = ev.snapshot;
+  if (!snap || !state.current) return [];
+  const projects = parseReport($('editor').value).projects.map(p => p.name);
+  return placeRecords(snap.records, projects, snap.decisions, ev.associations,
+    n => resolveAlias(n, ev.aliases));
+}
+
+const unassignedRecords = () => placedEvidence().filter(p => !p.project && !p.ignored);
+
+/* the export status's tail: unassigned records warn, never block */
+function evidenceWarning() {
+  const n = unassignedRecords().length;
+  return n ? ` · ${plural(n, 'Evidence record')} unassigned` : '';
+}
+
+function staleNotes(origins) {
+  const notes = [];
+  const machines = new Map();
+  for (const [origin, info] of Object.entries(origins)) {
+    const when = info.available ? `as of ${timeLabel(info.available)}` : 'not available yet';
+    if (origin === 'capture') {
+      if (info.missing) notes.push(`capture.txt is missing: its entries are ${when}`);
+      continue;
+    }
+    const [machine, , source] = origin.split(':');
+    if (info.unreadable) {
+      notes.push(`${machine} could not read ${source} (${info.unreadable}): its records are ${when}`);
+    } else if (info.missing && !machines.has(machine)) {
+      machines.set(machine, when);
+    }
+  }
+  for (const [machine, when] of machines) {
+    notes.push(`${machine} has no summary: its records are ${when}`);
+  }
+  return notes;
+}
+
+function recordLabel(r) {
+  if (r.kind === 'commit') return `commit ${r.hash} in ${r.repo}: ${r.text}`;
+  if (r.kind === 'session') return `${r.tool} session in ${r.repo}: ${r.text}`;
+  return r.minutes === null ? r.text : `${r.text} · ${durationLabel(r.minutes)}`;
+}
+
+function evidenceRow(p, { projects, items, partners, byId, dated }) {
+  const { record: r } = p;
+  const snap = ev.snapshot;
+  const row = document.createElement('div');
+  row.className = 'evrec';
+  const origin = snap.origins[r.origin] || {};
+  row.classList.toggle('new', snap.added.includes(r.id));
+  row.classList.toggle('stale', Boolean(origin.missing || origin.unreadable));
+
+  const parts = [recordLabel(r)];
+  if (dated) parts.unshift(dayLabel(r.date));
+  if (p.reason) parts.push(p.reason);
+  else if (r.kind === 'capture' && r.hint && !p.ignored) parts.push(`hint @${r.hint}`);
+  if (p.candidates?.length) parts.push(`candidates: ${p.candidates.join(', ')}`);
+  if (p.note) parts.push(p.note);
+  const pair = snap.decisions.same.find(ids => ids.includes(r.id));
+  const partner = pair && byId.get(pair.find(id => id !== r.id));
+  if (partner) parts.push(`same work as "${partner.text}": counted once`);
+  const link = snap.decisions.links[r.id];
+  if (link) {
+    parts.push(items.includes(link) ? `supports "${link}"`
+      : `supports "${link}", which is no longer an item: review the link`);
+  }
+  const text = document.createElement('span');
+  text.className = 'evtext';
+  text.textContent = parts.join(' · ');
+
+  const acts = document.createElement('span');
+  acts.className = 'evacts';
+  const select = (cls, title, options, value, onchange) => {
+    const s = document.createElement('select');
+    s.className = cls;
+    s.title = title;
+    for (const [v, label] of options) s.add(new Option(label, v));
+    s.value = value;
+    s.onchange = () => onchange(s.value);
+    acts.append(s);
+  };
+  const button = (cls, label, title, onclick) => {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = label;
+    b.title = title;
+    b.onclick = onclick;
+    acts.append(b);
+  };
+  if (p.ignored) {
+    button('ev-restore', 'Restore', 'Count this record again',
+      () => decide(d => { d.ignore = d.ignore.filter(id => id !== r.id); }));
+  } else {
+    select('ev-assign', 'The Project this record belongs to',
+      [['', p.project ? 'Not assigned' : 'Assign to…'], ...projects.map(n => [n, n])],
+      p.project || '', v => decide(d => {
+        if (v) d.assign[r.id] = v;
+        else delete d.assign[r.id];
+      }));
+    if (partners.length) {
+      select('ev-same', 'A record of the same date that describes the same work',
+        [['', 'Is the same as…'], ...partners.map(o => [o.id, o.text])],
+        partner?.id ?? '', v => decide(d => {
+          d.same = d.same.filter(ids => !ids.includes(r.id));
+          if (v) d.same.push([r.id, v]);
+        }));
+    }
+    if (p.project && items.length) {
+      select('ev-link', 'The This week item this record supports',
+        [['', 'Supports…'], ...items.map(t => [t, t])], link ?? '', v => decide(d => {
+          if (v) d.links[r.id] = v;
+          else delete d.links[r.id];
+        }));
+    }
+    const key = r.kind === 'capture' ? r.hint && hintKey(r.hint) : r.repo;
+    const kind = r.kind === 'capture' ? 'hints' : 'repos';
+    if (p.reason === 'your assignment' && key && ev.associations[kind][key] !== p.project) {
+      const what = r.kind === 'capture' ? `@${r.hint}` : r.repo;
+      button('ev-remember', `Remember ${what} → ${p.project}`,
+        `Put ${what} under ${p.project} in every Report from now on`,
+        () => rememberAssociation(kind, key, p.project));
+    }
+    button('ev-ignore', 'Ignore', 'Leave this record out of this Report',
+      () => decide(d => {
+        delete d.assign[r.id];
+        delete d.links[r.id];
+        d.same = d.same.filter(ids => !ids.includes(r.id));
+        d.ignore.push(r.id);
+      }));
+  }
+  row.append(text, acts);
+  return row;
+}
+
+function renderEvidence() {
+  if ($('evpane').hidden) return;
+  const body = $('ev-body');
+  body.innerHTML = '';
+  $('ev-stale').innerHTML = '';
+  $('ev-bad').innerHTML = '';
+  $('ev-count').textContent = '';
+  const name = state.current;
+  const snap = ev.snapshot;
+  $('ev-refresh').disabled = !name || !reportWeeks(name);
+  if (!name) {
+    $('ev-when').textContent = '';
+    return;
+  }
+  if (!reportWeeks(name)) {
+    $('ev-when').textContent = `${name} is not a Report, so it has no Evidence`;
+    return;
+  }
+  if (!snap) {
+    $('ev-when').textContent = 'No Evidence read for this Report yet: Refresh reads it';
+    return;
+  }
+  $('ev-when').textContent = `Evidence as of ${timeLabel(snap.refreshed)}`;
+  const note = (box, text) => {
+    const d = document.createElement('div');
+    d.textContent = text;
+    $(box).append(d);
+  };
+  for (const text of staleNotes(snap.origins)) note('ev-stale', text);
+
+  const report = parseReport($('editor').value);
+  const projects = report.projects.map(p => p.name);
+  const placed = placedEvidence().sort((a, b) => a.record.date.localeCompare(b.record.date) ||
+    KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind]);
+  const byId = new Map(snap.records.map(r => [r.id, r]));
+  const heading = text => {
+    const h = document.createElement('h4');
+    h.textContent = text;
+    return h;
+  };
+  for (const project of report.projects) {
+    const box = document.createElement('div');
+    box.className = 'evproj';
+    box.dataset.project = project.name;
+    box.append(heading(project.name));
+    const mine = placed.filter(p => p.project === project.name);
+    if (!mine.length) {
+      const none = document.createElement('div');
+      none.className = 'evnone';
+      none.textContent = 'No Evidence';
+      box.append(none);
+    }
+    const items = projectItems(project);
+    for (const date of [...new Set(mine.map(p => p.record.date))]) {
+      const day = document.createElement('div');
+      day.className = 'evdate';
+      const label = document.createElement('div');
+      label.className = 'evday';
+      label.textContent = dayLabel(date);
+      day.append(label);
+      const same = mine.filter(p => p.record.date === date);
+      for (const p of same) {
+        const partners = same.map(o => o.record).filter(o => o.id !== p.record.id);
+        day.append(evidenceRow(p, { projects, items, partners, byId }));
+      }
+      box.append(day);
+    }
+    body.append(box);
+  }
+
+  const open = placed.filter(p => !p.project && !p.ignored);
+  const loose = document.createElement('div');
+  loose.id = 'ev-unassigned';
+  loose.append(heading(`Unassigned (${open.length})`));
+  for (const p of open) {
+    loose.append(evidenceRow(p, { projects, items: [], partners: [], byId, dated: true }));
+  }
+  body.append(loose);
+  $('ev-count').textContent = open.length ? `${plural(open.length, 'record')} unassigned` : '';
+
+  const ignored = placed.filter(p => p.ignored);
+  if (ignored.length) {
+    const box = document.createElement('details');
+    box.id = 'ev-ignored';
+    const summary = document.createElement('summary');
+    summary.textContent = `Ignored (${ignored.length})`;
+    box.append(summary);
+    for (const p of ignored) {
+      box.append(evidenceRow(p, { projects, items: [], partners: [], byId, dated: true }));
+    }
+    body.append(box);
+  }
+}
+
+function showEvidence(on) {
+  $('pwrap').classList.toggle('evidence', on);
+  $('evpane').hidden = !on;
+  $('evidence').classList.toggle('on', on);
+  try {
+    localStorage.setItem('evidencepane', on ? '1' : '');
+  } catch { /* storage blocked: the pane just does not stay open */ }
+  if (on && localStorage.getItem('previewhidden') === '1') {
+    localStorage.setItem('previewhidden', '');
+    applyLayout();
+  }
+  renderEvidence();
+}
+
+$('evidence').addEventListener('click', () => showEvidence($('evpane').hidden));
+$('ev-refresh').addEventListener('click', () => {
+  setStatus('Reading Evidence…');
+  refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+    e.preventDefault();
+    showEvidence($('evpane').hidden);
+  }
+});
+showEvidence(localStorage.getItem('evidencepane') === '1');
 
 /* offline + installable; service workers need https or localhost */
 if ('serviceWorker' in navigator && window.isSecureContext) {

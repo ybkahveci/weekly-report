@@ -20,7 +20,9 @@ offline.
    chats for those dates in their own applications, and `capture` any
    outcome you missed with `-d` for the day it happened. The editor reads
    none of them and keeps nothing from them.
-3. Review the Report on the left and the Email preview on the right.
+3. Review the Report on the left and the Email preview on the right;
+   **Evidence** (Ctrl+Shift+E) shows the week's evidence in the preview's
+   place.
 4. Click **Copy email** (Ctrl+Shift+C) and paste into your mail compose
    window.
 5. Check it there and send.
@@ -97,6 +99,33 @@ It reads the same setting file as `capture`; two more keys apply:
 work = ~/work                 # where the repos live (the default)
 off = secret-project, pi      # sources never read, as sources names them
 ```
+
+## Evidence in the Draft
+
+**Evidence** shows the Capture entries, commits and sessions of the
+Report's period under its Projects, by the local date the work happened.
+New week reads them once when it creates the Draft; after that only
+**Refresh** reads them, so a backdated entry reaches its Report on the
+next Refresh, never just by opening it.
+
+- A Capture entry's `@hint` is matched ignoring case, spaces, `-` and
+  `_`: an exact Project name or a History alias first, then a hint you
+  asked to remember, then a prefix of exactly one Project. Competing
+  matches are never guessed, and an entry without a hint is never
+  credited to anything: it waits under **Unassigned**.
+- Commits and sessions go under a Project only by a repo association
+  you asked to remember. A repo's name merely suggests a candidate.
+- Assigning a record, linking it to a This week item, marking two records
+  of a date as the same work and ignoring a record apply to this Report
+  only; **Remember** turns an assignment into an association for every
+  Report. Records new since the last Refresh are highlighted.
+- When the Capture file or a machine's summary goes missing, or a source
+  turns unreadable, its last records stay, marked with when they were
+  last available. Unassigned records warn on export but never block it.
+
+The decisions live in `.weekly-report/snapshots/<Report>.json` and the
+remembered associations in `.weekly-report/associations.json`, never in
+the Report.
 
 ## Deploy
 

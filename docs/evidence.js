@@ -1,0 +1,193 @@
+/*
+ * evidence: the Draft's Evidence, from the Capture file and machine summaries.
+ *
+ * Pure functions over text and JSON. readEvidence turns the sources into the
+ * records of one Reporting period, keeping the last snapshot's records for a
+ * source that has gone missing, so missing evidence never reads as no work.
+ * placeRecords puts each record under a Project, with the reason, or leaves
+ * it unassigned with its candidates: a match is never guessed. The editor
+ * owns the files, the snapshot and the page.
+ *
+ * Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+'use strict';
+
+const EVIDENCE_FORMAT = 1;
+/* the capture command's duration tokens: 30m, 3h, 1h30m, 1.5h */
+const DURATION_RE = /^(?:(\d+(?:\.\d+)?)h|(\d+)m|(\d+)h(\d+)m)$/;
+
+function durationMinutes(word) {
+  const m = word.match(DURATION_RE);
+  if (!m) return null;
+  if (m[1]) return Math.round(parseFloat(m[1]) * 60);
+  if (m[2]) return Number(m[2]);
+  return Number(m[3]) * 60 + Number(m[4]);
+}
+
+function realDate(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/* "YYYY-MM-DD outcome [@hint] [duration]" per line; a line without a real
+   date is returned for correction, never dropped or moved to today */
+function parseCapture(text) {
+  const entries = [];
+  const bad = [];
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line) return;
+    const [date, ...words] = line.split(/\s+/);
+    if (!realDate(date) || !words.length) {
+      bad.push({ line: i + 1, text: line });
+      return;
+    }
+    let hint = null;
+    let minutes = null;
+    const outcome = [];
+    for (const w of words) {
+      if (hint === null && /^@\S/.test(w)) hint = w.slice(1);
+      else if (minutes === null && durationMinutes(w) !== null) minutes = durationMinutes(w);
+      else outcome.push(w);
+    }
+    entries.push({
+      id: `capture:${date} ${words.join(' ')}`, kind: 'capture', origin: 'capture',
+      date, text: outcome.join(' '), hint, minutes,
+    });
+  });
+  return { entries, bad };
+}
+
+function summaryRecords(machine, summary) {
+  const out = [];
+  for (const c of summary.commits || []) {
+    out.push({
+      id: `commit:${c.repo}:${c.hash}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
+      date: c.date, repo: c.repo, hash: c.hash, text: c.subject,
+    });
+  }
+  for (const s of summary.sessions || []) {
+    for (const date of s.dates) {
+      out.push({
+        id: `session:${machine}:${s.tool}:${s.repo}:${s.dates[0]}:${s.first}@${date}`,
+        kind: 'session', origin: `${machine}:sessions:${s.tool}`,
+        date, repo: s.repo, tool: s.tool, text: s.first,
+      });
+    }
+  }
+  return out;
+}
+
+const originMachine = origin => origin.slice(0, origin.indexOf(':'));
+
+/* capture: {text, modified} or null when the file is missing; summaries:
+   [{machine, summary}]; dates: the Reporting period; previous: the last
+   snapshot or null. Re-reading a record adds nothing: records are keyed. */
+function readEvidence({ capture, summaries, dates, previous }) {
+  const period = new Set(dates);
+  const before = previous?.records || [];
+  const kept = origin => before.filter(r => r.origin === origin);
+  const records = [];
+  const origins = {};
+  const keep = (origin, how) => {
+    records.push(...kept(origin));
+    origins[origin] = { ...previous?.origins?.[origin], ...how };
+  };
+
+  if (capture) {
+    records.push(...parseCapture(capture.text).entries.filter(r => period.has(r.date)));
+    origins.capture = { available: capture.modified };
+  } else if (previous?.origins?.capture) {
+    keep('capture', { missing: true });
+  }
+
+  const machines = new Set();
+  for (const { machine, summary } of summaries) {
+    machines.add(machine);
+    const all = summaryRecords(machine, summary);
+    const start = summary.window?.first ?? '';
+    for (const source of summary.sources || []) {
+      const origin = `${machine}:${source.kind}:${source.name}`;
+      if (source.status !== 'ok') {
+        keep(origin, { unreadable: source.reason || 'unreadable' });
+        continue;
+      }
+      records.push(...all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start));
+      /* the summary no longer speaks for dates before its window */
+      records.push(...kept(origin).filter(r => r.date < start));
+      origins[origin] = { available: summary.written, window: start };
+    }
+  }
+  for (const origin of Object.keys(previous?.origins || {})) {
+    if (origin !== 'capture' && !machines.has(originMachine(origin))) {
+      keep(origin, { missing: true });
+    }
+  }
+
+  /* one commit can come from two machines; a fresh copy beats a kept one */
+  const stale = r => Boolean(origins[r.origin]?.missing || origins[r.origin]?.unreadable);
+  const unique = new Map();
+  for (const r of [...records.filter(r => !stale(r)), ...records.filter(stale)]) {
+    if (!unique.has(r.id)) unique.set(r.id, r);
+  }
+  const known = new Set(before.map(r => r.id));
+  const list = [...unique.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    records: list,
+    origins,
+    added: previous ? list.filter(r => !known.has(r.id)).map(r => r.id) : [],
+  };
+}
+
+/* hints cannot hold spaces, so names compare without them */
+const hintKey = s => s.toLowerCase().replace(/[\s_-]+/g, '');
+
+/* exact name or alias first, then an association the author asked to
+   remember, then a unique prefix; competing matches are never guessed */
+function matchProject(word, projects, { canonical = n => n, remembered = {} } = {}) {
+  const key = hintKey(word);
+  const alias = hintKey(canonical(word));
+  const exact = projects.filter(p => hintKey(p) === key || hintKey(canonical(p)) === alias);
+  if (exact.length === 1) return { project: exact[0], how: 'name' };
+  const known = remembered[key];
+  if (known && projects.includes(known)) return { project: known, how: 'remembered' };
+  if (exact.length) return { candidates: exact };
+  const prefix = projects.filter(p => hintKey(p).startsWith(key));
+  return prefix.length === 1 ? { project: prefix[0], how: 'prefix' } : { candidates: prefix };
+}
+
+const NO_DECISIONS = () => ({ assign: {}, ignore: [], same: [], links: {} });
+
+/* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
+function placeRecords(records, projects, decisions, associations, canonical) {
+  const repos = associations.repos || {};
+  return records.map(record => {
+    if (decisions.ignore.includes(record.id)) return { record, ignored: true };
+    const chosen = decisions.assign[record.id];
+    if (chosen) {
+      return projects.includes(chosen)
+        ? { record, project: chosen, reason: 'your assignment' }
+        : { record, candidates: [], note: `assigned to ${chosen}, which is not a Project here` };
+    }
+    if (record.kind === 'capture') {
+      /* a missing hint is not evidence for whichever Project was active */
+      if (!record.hint) return { record, candidates: [] };
+      const m = matchProject(record.hint, projects, { canonical, remembered: associations.hints });
+      if (!m.project) return { record, candidates: m.candidates };
+      const how = m.how === 'remembered' ? 'remembered for hint' : 'hint';
+      return { record, project: m.project, reason: `${how} @${record.hint}` };
+    }
+    const remembered = repos[record.repo];
+    if (remembered) {
+      return projects.includes(remembered)
+        ? { record, project: remembered, reason: `remembered for repo ${record.repo}` }
+        : { record, candidates: [], note: `remembered for ${remembered}, which is not a Project here` };
+    }
+    /* a repo's name only suggests a Project */
+    const m = matchProject(record.repo, projects, { canonical });
+    return { record, candidates: m.project ? [m.project] : m.candidates };
+  });
+}

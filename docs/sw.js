@@ -23,7 +23,7 @@ const PREFIX = 'weekly-report';
 const CACHE = `${PREFIX}-${RELEASE}`;
 const V = `?v=${RELEASE}`;
 const SHELL = [
-  './', 'index.html', `app.js${V}`, `zip.js${V}`, `weekly-evidence.py${V}`,
+  './', 'index.html', `app.js${V}`, `zip.js${V}`, `evidence.js${V}`, `weekly-evidence.py${V}`,
   'manifest.webmanifest',
   'vendor/marked-14.min.js', 'vendor/highlight-11.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',

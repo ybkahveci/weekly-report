@@ -39,6 +39,7 @@ stamp() {	# file, tracked text, stamped text
 stamp app.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
 stamp sw.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
 stamp index.html '<script src="zip.js"></script>' "<script src=\"zip.js?v=$id\"></script>"
+stamp index.html '<script src="evidence.js"></script>' "<script src=\"evidence.js?v=$id\"></script>"
 stamp index.html '<script src="app.js"></script>' "<script src=\"app.js?v=$id\"></script>"
 stamp index.html 'href="weekly-evidence.py"' "href=\"weekly-evidence.py?v=$id\""
 stamp weekly-evidence.py 'RELEASE = "dev"' "RELEASE = \"$id\""
