@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, editor, openBoardWith, readStored, remembered, strip, summaryJson,
+  block, blocks, editor, openBoardWith, readStored, reload, remembered, strip, summaryJson,
 } from './helpers.js';
 
 const commit = (repo, day, hash) => ({ repo, date: `2026-12-${day}`, hash, subject: `Work ${hash}` });
@@ -62,7 +62,7 @@ test('what is set in the second week stays, and one press confirms both', async 
   await expect.poll(() => readStored(page, '2026-W50-51.md')).toContain('- Planning');
   await expect.poll(async () => JSON.parse(await readStored(page, '.weekly-report/snapshots/2026-W50-51.json')).decisions.time)
     .toEqual({ '2026-12-15': { Beta: 420 } });
-  await page.reload();
+  await reload(page);
   await expect(week(page, 51)).toBeVisible();
   await week(page, 51).click();
   expect(await blocks(page, '2026-12-14')).toEqual([['Sick leave', '8h']]);

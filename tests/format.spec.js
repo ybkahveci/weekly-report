@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
   caretAfter, clickEml, clipboard, copyEmail, downloadEml, editor, openText, openWith, preview, readStored,
-  setClipboard, showEmail, showText, strip,
+  reload, setClipboard, showEmail, showText, strip,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -104,7 +104,7 @@ test('~0 still needs review after saving and reopening; 0 does not', async ({ pa
   await caretAfter(page, '## Others - 0 days');
   await page.keyboard.type('\n- Nothing this week');
   await expect(status(page)).toHaveText('Saved');
-  await page.reload();
+  await reload(page);
   const states = page.locator('#bstrip .bp small');
   await expect(states).toHaveText([/^not confirmed/, /^confirmed/]);
   await expectRefused(page, 'Delta lab: Proposed Days need review');

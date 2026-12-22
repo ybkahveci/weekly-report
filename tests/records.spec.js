@@ -11,8 +11,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, choose, copyEmail, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith, readStored,
-  record, recordMenu, refreshBoard, remembered, removeStored, summaryJson, writeStored,
+  block, blocks, choose, copyEmail, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith,
+  readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored, summaryJson, writeStored,
 } from './helpers.js';
 
 /* 2026-W51 runs from Mon 14 Dec to Sun 20 Dec 2026 */
@@ -63,7 +63,7 @@ test('a backdated entry appears in the Report covering its date on Refresh, not 
   await expect(block(page, '15', 'Beta')).toContainText('reviewed the plan');
 
   await writeStored(page, { 'capture.txt': '2026-12-15 @beta 2h reviewed the plan\n2026-12-18 @alphar 3h bench test\n' });
-  await page.reload();
+  await reload(page);
   await expect(block(page, '15', 'Beta')).toContainText('reviewed the plan');
   await expect(page.locator('#bweek')).not.toContainText('bench test');
 
@@ -175,7 +175,7 @@ test('answers, text links and what was left out survive reopening and Refresh', 
   await check();
   await expect.poll(async () => (await decisions(page))?.links)
     .toEqual({ 'commit:rx-fw:c0ffee1': 'Bring up the ADC' });
-  await page.reload();
+  await reload(page);
   await check();
   await writeStored(page, { 'capture.txt': `${capture}2026-12-17 @beta wrote the test plan\n` });
   await refreshBoard(page);

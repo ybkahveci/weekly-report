@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, editor, listStored, OLD_BROWSER_STORAGE, openWith, PNG, readStored, removeStored,
+  boardMenu, editor, listStored, OLD_BROWSER_STORAGE, openWith, PNG, readStored, reload, removeStored,
   stubFolderPicker, writeStored,
 } from './helpers.js';
 
@@ -15,7 +15,7 @@ const REPORT = '---\nweek: 41\n---\n\n## Alpha receiver - 3 days\nThis week:\n- 
 
 test('reloading reopens the granted folder without asking', async ({ page }) => {
   await openWith(page, { '2026-W41.md': REPORT });
-  await page.reload();
+  await reload(page);
   await expect(page.locator('#gate')).toBeHidden();
   await expect(editor(page)).toHaveValue(REPORT);
   await boardMenu(page, 'Storage');
@@ -68,7 +68,7 @@ test('Reports left in browser storage are offered once and copied', async ({ pag
   expect(await readStored(page, '2026-W41.md')).toBe(MINE);
   expect(await readStored(page, 'images/plot.png')).toBe(PNG.toString());
   expect(await listStored(page, OLD_BROWSER_STORAGE)).toEqual(['2026-W40.md', '2026-W41.md']);
-  await page.reload();
+  await reload(page);
   await expect(editor(page)).not.toHaveValue('');
   expect(asked).toHaveLength(1);
 });
@@ -81,7 +81,7 @@ test('declined, the offer does not come back', async ({ page }) => {
   /* the Report is shown before the offer is made */
   await expect.poll(() => asked).toHaveLength(1);
   expect(await listStored(page)).toEqual(['2026-W41.md']);
-  await page.reload();
+  await reload(page);
   await expect(editor(page)).toHaveValue(MINE);
   expect(asked).toHaveLength(1);
 });

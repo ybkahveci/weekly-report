@@ -110,7 +110,7 @@ test('one day\'s work and one record can go elsewhere without changing the rule'
   await row.locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: /^Alpha$/ }).click();
   await expect(block(page, '15', 'Beta')).toHaveCount(0);
-  expect((await json(page, 'associations.json')).repos).toEqual({ radio: 'Alpha', tools: 'Beta' });
+  await expect.poll(async () => (await json(page, 'associations.json'))?.repos).toEqual({ radio: 'Alpha', tools: 'Beta' });
 
   /* two records of a day can be the same work */
   await block(page, '15', 'Alpha').click();

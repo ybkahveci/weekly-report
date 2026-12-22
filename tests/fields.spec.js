@@ -8,7 +8,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  editor, field, openBoardWith, openFile, openWeek, openWith, PNG, readStored, remembered, strip, summaryJson,
+  editor, field, openBoardWith, openFile, openWeek, openWith, PNG, readStored, reload, remembered, strip,
+  summaryJson,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -147,7 +148,7 @@ test('a record put in stays marked after its bullet is reworded', async ({ page 
   await field(page, 'this week').fill('- The converter answers over SPI');
   await expect(row).toContainText('in the text');
   await expect.poll(() => readStored(page, '2026-W51.md')).toContain('- The converter answers over SPI');
-  await page.reload();
+  await reload(page);
   await expect(row).toContainText('in the text');
   await row.hover();
   await row.locator('[data-more]').click();

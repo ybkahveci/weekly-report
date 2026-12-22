@@ -155,6 +155,9 @@ test('a repo turned off is neither read nor listed in the summary', async () => 
   ].join('\n'));
 });
 
+/* newer git versions word it differently */
+const NO_REPO = /not a git repository|gitfile does not point to a valid repository/;
+
 test('an unreadable repo says why; a repo without the author\'s commits has no records', async () => {
   await mkdir(join(work, 'broken'));
   await writeFile(join(work, 'broken', '.git'), 'gitdir: /nowhere\n');
@@ -167,7 +170,7 @@ test('an unreadable repo says why; a repo without the author\'s commits has no r
   expect(run.stderr).toContain('broken: unreadable: ');
   const s = await summary();
   expect(s.sources.filter(x => x.kind === 'repo')).toEqual([
-    { name: 'broken', kind: 'repo', status: 'unreadable', reason: expect.stringContaining('not a git repository') },
+    { name: 'broken', kind: 'repo', status: 'unreadable', reason: expect.stringMatching(NO_REPO) },
     { name: 'fresh', kind: 'repo', status: 'ok', records: 0 },
     { name: 'nameless', kind: 'repo', status: 'unreadable', reason: 'user.email is not set' },
     { name: 'quiet', kind: 'repo', status: 'ok', records: 0 },
@@ -209,7 +212,7 @@ test('an unreadable repo is named without hiding the others beside it', async ()
   const s = await summary();
   expect(s.sources.filter(x => x.kind === 'repo')).toEqual([{
     name: 'gps', kind: 'repo', status: 'unreadable',
-    reason: expect.stringMatching(/^broken: not a git repository/) }]);
+    reason: expect.stringMatching(new RegExp(`^broken: (${NO_REPO.source})`)) }]);
   expect(s.commits.map(c => c.hash)).toEqual([hash]);
 });
 

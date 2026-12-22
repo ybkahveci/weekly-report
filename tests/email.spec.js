@@ -8,7 +8,7 @@
 import { expect, test } from '@playwright/test';
 import {
   boardMenu, caretAfter, clickEml, clipboard, copyEmail, downloadEml, editor, inspectHtml, openWith, PNG,
-  preview, readStored, setClipboard, SETTINGS, showText, strip,
+  preview, readStored, reload, setClipboard, SETTINGS, showText, strip,
 } from './helpers.js';
 
 const REPORT = `---
@@ -225,6 +225,6 @@ test('edits are saved to the Report and survive reopening', async ({ page }) => 
   await page.keyboard.type('\n- Reviewed a design');
   await expect(page.locator('#status')).toHaveText('Saved');
   expect(await readStored(page, '2026-W50.md')).toContain('- Reviewed a design');
-  await page.reload();
+  await reload(page);
   await expect(editor(page)).toHaveValue(/- Reviewed a design/);
 });

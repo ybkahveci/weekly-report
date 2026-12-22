@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, openBoardWith, readStored, refreshBoard, remembered, strip, summaryJson, writeStored,
+  block, blocks, openBoardWith, readStored, refreshBoard, reload, remembered, strip, summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n${['Alpha', 'Beta', 'Gamma'].map(n =>
@@ -88,7 +88,7 @@ test('set time stays when a Refresh brings new records, which share the rest', a
   /* nothing is left of Monday, so Gamma's block asks */
   await expect(block(page, '14', 'Gamma')).toContainText('How long was it?');
   await expect.poll(() => time(page)).toEqual({ '2026-12-14': { Alpha: 120, Beta: 360 }, '2026-12-15': { Alpha: 300 } });
-  await page.reload();
+  await reload(page);
   await expect(block(page, '15', 'Gamma')).toBeVisible();
   expect((await blocks(page, '2026-12-14')).slice(0, 2)).toEqual([['Alpha', '2h'], ['Beta', '6h']]);
 });
@@ -119,7 +119,7 @@ test('a shortened day shares less and lowers the Days due', async ({ page }) => 
   expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '≈2h'], ['Beta', '≈2h']]);
   await expect(page.locator('#btotal')).toHaveText('1.5 of 4.5 days');
   await expect.poll(async () => (await decisions(page))?.hours).toEqual({ '2026-12-14': 240 });
-  await page.reload();
+  await reload(page);
   await expect(page.locator('#btotal')).toHaveText('1.5 of 4.5 days');
 });
 

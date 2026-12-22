@@ -9,7 +9,7 @@
 import { expect, test } from '@playwright/test';
 import {
   boardMenu, caretAfter, editor, field, insertAfter, leaveOut, openBoardWith, openFile, openText, openWith,
-  readStored, record, refreshBoard, remembered, removeStored, renameReport, summaryJson, writeStored,
+  readStored, record, refreshBoard, reload, remembered, removeStored, renameReport, summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---
@@ -52,7 +52,7 @@ test('reopened, the board shows the last Refresh at once, and newer Evidence wai
 
   await removeStored(page, 'capture.txt');
   await removeStored(page, SUMMARY);
-  await page.reload();
+  await reload(page);
   await expect(page.locator('#bread')).toHaveText(when);
   await expect(record(page, 'bench bring-up')).toBeVisible();
   await expect(leftOut(page)).toHaveText('Left out1 record');
@@ -216,7 +216,7 @@ test('a half synced snapshot is never replaced by an empty one', async ({ page }
   const whole = await readStored(page, SNAPSHOT);
   const half = whole.slice(0, whole.length / 2);
   await writeStored(page, { [SNAPSHOT]: half });
-  await page.reload();
+  await reload(page);
   await page.click('#bmain');
   await expect(page.locator('#status')).toHaveText(/^The decisions about this Report cannot be read/);
   await caretAfter(page, '- Integration');

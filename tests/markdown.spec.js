@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAfter, editor, field, openWith, PNG, readStored, writeStored,
+  caretAfter, editor, field, openWith, PNG, readStored, reload, writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n## Alpha - 1 day\nThis week:\n- Bench work\n\nStatus:\n- Ongoing\n
@@ -38,7 +38,7 @@ test('an edit in one view is in the other, with one history', async ({ page }) =
   await expect(field(page, 'this week')).toHaveValue('- Bench work done');
 
   await view(page, 'Markdown').click();
-  await page.reload();
+  await reload(page);
   await expect(editor(page)).toBeVisible();
 });
 

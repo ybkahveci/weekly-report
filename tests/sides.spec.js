@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  clipboard, downloadEml, field, openBoardWith, openWith, preview, remembered, summaryJson,
+  clipboard, downloadEml, field, openBoardWith, openWith, preview, reload, remembered, summaryJson,
 } from './helpers.js';
 
 const report = days => `---\nweek: 51\nproductivity: steady\n---\n\n## Alpha - ${days}\n> Bench prototype\n\nThis week:\n- Brought up the **front end**
@@ -66,7 +66,7 @@ test('the divider moves by pointer and keys, and each side remembers its place',
   const wide = await width(page, '#pwrap');
   await side(page, 'Records').click();
   expect(await width(page, '#pwrap')).toBe(records);
-  await page.reload();
+  await reload(page);
   await side(page, 'Email').click();
   expect(await width(page, '#pwrap')).toBe(wide);
 
