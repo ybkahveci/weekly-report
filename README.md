@@ -65,12 +65,20 @@ beside the Reports folder by an older version moves into it by hand.
 Optional, once per machine: Settings offers `weekly-evidence.py` for
 download, from the same release as the editor. It needs Python 3.11 and
 `git`, nothing else. Each run writes this machine's summary to
-`.weekly-report/evidence/<hostname>.json` in the Reports folder: your own
-commits of the last 30 days (repo, local date, short hash and subject,
-nothing more) from every local branch of each repo directly under the
-work directory, by that repo's `user.email`. A repo it cannot read is
-listed as unreadable with the reason, never as an idle one. Each machine
-writes only its own file, and each run rewrites it from scratch.
+`.weekly-report/evidence/<hostname>.json` in the Reports folder, covering
+the last 30 days:
+
+- your own commits (repo, local date, short hash and subject, nothing
+  more) from every local branch of each repo directly under the work
+  directory, by that repo's `user.email`;
+- your Claude Code, omp and pi sessions (tool, repo, the local dates you
+  wrote in it and your first message on one line, nothing more). Subagent
+  and `claude -p` runs are left out: a script or another agent wrote
+  those prompts.
+
+A source it cannot read is listed as unreadable with the reason, never as
+an idle one. Each machine writes only its own file, and each run rewrites
+it from scratch.
 
 ```sh
 python3 weekly-evidence.py            # write the summary now
@@ -81,7 +89,7 @@ It reads the same setting file as `capture`; two more keys apply:
 
 ```ini
 work = ~/work                 # where the repos live (the default)
-off = secret-project, scratch # sources never read, as sources names them
+off = secret-project, pi      # sources never read, as sources names them
 ```
 
 ## Deploy

@@ -10,7 +10,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -63,6 +63,26 @@ function commit(dir, subject, when, by = ME) {
   return git(dir, ['rev-parse', '--short', 'HEAD']);
 }
 
+/* each line one entry, as the tools append them */
+async function session(path, entries) {
+  await mkdir(join(home, path, '..'), { recursive: true });
+  await writeFile(join(home, path), entries.map(e => JSON.stringify(e) + '\n').join(''));
+}
+const at = (n, time = '09:00') => `${ago(n)}T${time}:00.000Z`;
+const claudeSaid = (n, content, more = {}) => ({
+  type: 'user', message: { role: 'user', content }, timestamp: at(n),
+  cwd: join(work, 'alpha', 'host'), isSidechain: false, origin: { kind: 'human' }, ...more,
+});
+const piSaid = (n, text) => ({
+  type: 'message', timestamp: at(n), message: { role: 'user', content: [{ type: 'text', text }] },
+});
+const piReplied = n => ({
+  type: 'message', timestamp: at(n),
+  message: { role: 'assistant', content: [{ type: 'text', text: 'Assistant reply' }] },
+});
+const NO_SESSIONS = ['claude', 'omp', 'pi'].map(name =>
+  ({ name, kind: 'sessions', status: 'ok', records: 0 }));
+
 const evidence = join('.weekly-report', 'evidence');
 const summary = async () =>
   JSON.parse(await readFile(join(reports, evidence, `${hostname()}.json`), 'utf8'));
@@ -88,12 +108,13 @@ test('only the author\'s own commits, with local date, short hash and subject', 
     release: 'dev',
     written: s.written,
     window: { first: ago(29, 4), last: ago(0, 4) },
-    sources: [{ name: 'alpha', kind: 'repo', status: 'ok', records: 3 }],
+    sources: [{ name: 'alpha', kind: 'repo', status: 'ok', records: 3 }, ...NO_SESSIONS],
     commits: [
       { repo: 'alpha', date: ago(5), hash: first, subject: 'Bring up the receiver' },
       { repo: 'alpha', date: ago(4), hash: topic, subject: 'Try a wider filter' },
       { repo: 'alpha', date: ago(2), hash: late, subject: 'Calibrate the bench' },
     ],
+    sessions: [],
   });
 });
 
@@ -109,7 +130,8 @@ test('the summary covers 30 days and each run rewrites it', async () => {
   const s = await summary();
   expect(s.window).toEqual({ first: ago(29), last: ago(0) });
   expect(s.commits.map(c => c.hash)).toEqual([old, today]);
-  expect(s.sources).toEqual([{ name: 'alpha', kind: 'repo', status: 'ok', records: 2 }]);
+  expect(s.sources.filter(x => x.kind === 'repo'))
+    .toEqual([{ name: 'alpha', kind: 'repo', status: 'ok', records: 2 }]);
 });
 
 test('a repo turned off is neither read nor listed in the summary', async () => {
@@ -121,11 +143,14 @@ test('a repo turned off is neither read nor listed in the summary', async () => 
   const text = await readFile(join(reports, evidence, `${hostname()}.json`), 'utf8');
   expect(text).not.toContain('secret');
   expect(text).not.toContain('Private');
-  expect(JSON.parse(text).sources.map(s => s.name)).toEqual(['alpha']);
+  expect(JSON.parse(text).sources.map(s => s.name)).toEqual(['alpha', 'claude', 'omp', 'pi']);
 
   const listed = helper(['sources']);
   expect(listed.status).toBe(0);
-  expect(listed.stdout).toBe('on   repo  alpha\noff  repo  secret\noff  ?     gone: no such source\n');
+  expect(listed.stdout).toBe([
+    'on   repo     alpha', 'off  repo     secret', 'on   sessions claude', 'on   sessions omp',
+    'on   sessions pi', 'off  ?        gone: no such source', '',
+  ].join('\n'));
 });
 
 test('an unreadable repo says why; a repo without the author\'s commits has no records', async () => {
@@ -139,7 +164,7 @@ test('an unreadable repo says why; a repo without the author\'s commits has no r
   expect(run.status).toBe(0);
   expect(run.stderr).toContain('broken: unreadable: ');
   const s = await summary();
-  expect(s.sources).toEqual([
+  expect(s.sources.filter(x => x.kind === 'repo')).toEqual([
     { name: 'broken', kind: 'repo', status: 'unreadable', reason: expect.stringContaining('not a git repository') },
     { name: 'fresh', kind: 'repo', status: 'ok', records: 0 },
     { name: 'nameless', kind: 'repo', status: 'unreadable', reason: 'user.email is not set' },
@@ -173,4 +198,92 @@ test('without the setting or the Reports folder nothing is written', async () =>
     }
   }
   expect(existsSync(join(reports, '.weekly-report'))).toBe(false);
+});
+
+test('a Claude Code session gives its dates with author messages and its first one', async () => {
+  const dir = '.claude/projects/-work-alpha-host';
+  await session(`${dir}/s1.jsonl`, [
+    { type: 'summary', summary: 'Generated title' },
+    claudeSaid(3, 'Bring up the\n  receiver on the bench'),
+    { type: 'assistant', message: { role: 'assistant', content: 'Assistant reply' }, timestamp: at(3) },
+    claudeSaid(3, [{ type: 'tool_result', content: 'Tool output' }], { origin: undefined }),
+    claudeSaid(1, 'Caveat: generated', { isMeta: true }),
+    claudeSaid(1, '<task-notification>done</task-notification>', { origin: { kind: 'task-notification' } }),
+    claudeSaid(1, 'Sidechain prompt', { isSidechain: true }),
+    claudeSaid(2, [{ type: 'text', text: 'Now tune the filter' }], { cwd: join(work, 'beta') }),
+  ]);
+  await session(`${dir}/s1/subagents/agent-1.jsonl`, [claudeSaid(0, 'Subagent prompt')]);
+  /* claude -p: a script or another agent typed the prompt */
+  await session(`${dir}/s0.jsonl`, [claudeSaid(1, 'Scripted prompt', { entrypoint: 'sdk-cli' })]);
+  await session(`${dir}/s2.jsonl`, [
+    claudeSaid(35, 'Long-running topic', { cwd: join(home, 'notes') }),
+    claudeSaid(1, 'Back to it', { cwd: join(home, 'notes') }),
+  ]);
+  await session(`${dir}/s3.jsonl`, [claudeSaid(1, '<command-message>wayfinder</command-message>\n'
+    + '<command-name>/wayfinder</command-name>\n<command-args>map 1</command-args>')]);
+
+  expect(helper().status).toBe(0);
+  const s = await summary();
+  expect(s.sessions).toEqual([
+    { tool: 'claude', repo: 'alpha', dates: [ago(3), ago(2)], first: 'Bring up the receiver on the bench' },
+    { tool: 'claude', repo: 'notes', dates: [ago(1)], first: 'Long-running topic' },
+    { tool: 'claude', repo: 'alpha', dates: [ago(1)], first: '/wayfinder map 1' },
+  ]);
+  expect(s.sources).toContainEqual({ name: 'claude', kind: 'sessions', status: 'ok', records: 3 });
+  const text = JSON.stringify(s);
+  for (const hidden of ['Assistant', 'Tool output', 'Caveat', 'done', 'Sidechain', 'Subagent', 'Scripted', 'Generated']) {
+    expect(text).not.toContain(hidden);
+  }
+});
+
+test('omp and pi give top-level sessions only, each line cut to a fixed length', async () => {
+  const long = 'Review ' + 'the parser '.repeat(20);
+  await session('.omp/agent/sessions/-elsewhere-beta-tools/2026_a.jsonl', [
+    { type: 'session', cwd: join(home, 'elsewhere', 'beta-tools'), timestamp: at(1) },
+    piSaid(1, long), piReplied(1),
+  ]);
+  await session('.omp/agent/sessions/-elsewhere-beta-tools/2026_a/Review.jsonl', [
+    { type: 'session', cwd: join(home, 'elsewhere', 'beta-tools'), timestamp: at(0) },
+    piSaid(0, 'Subagent task'),
+  ]);
+  await session('.pi/agent/sessions/--work-alpha--/2026_b.jsonl', [
+    { type: 'session', cwd: join(work, 'alpha'), timestamp: at(40) },
+    piSaid(40, 'Before the window'), piReplied(1),
+  ]);
+
+  expect(helper().status).toBe(0);
+  const s = await summary();
+  expect(s.sessions).toHaveLength(1);
+  const [omp] = s.sessions;
+  expect(omp).toEqual({ tool: 'omp', repo: 'beta-tools', dates: [ago(1)], first: omp.first });
+  expect(omp.first).toHaveLength(120);
+  expect(omp.first).toMatch(/^Review the parser the parser .*…$/);
+  expect(s.sources.filter(x => x.kind === 'sessions')).toEqual([
+    { name: 'claude', kind: 'sessions', status: 'ok', records: 0 },
+    { name: 'omp', kind: 'sessions', status: 'ok', records: 1 },
+    { name: 'pi', kind: 'sessions', status: 'ok', records: 0 },
+  ]);
+});
+
+test('a session tool turned off is never read; an unreadable one says why', async () => {
+  const omp = join(home, '.omp', 'agent', 'sessions');
+  await session('.omp/agent/sessions/-work-alpha/2026_a.jsonl', [piSaid(1, 'Private omp work')]);
+  await session('.claude/projects/-work-alpha/s1.jsonl', [claudeSaid(1, 'Visible work')]);
+  await mkdir(join(home, '.claude', 'projects', '-work-locked'));
+  await chmod(join(home, '.claude', 'projects', '-work-locked'), 0o000);
+  await chmod(omp, 0o000);
+  await setting('off = omp\n');
+  try {
+    expect(helper().status).toBe(0);
+    const s = await summary();
+    expect(JSON.stringify(s)).not.toContain('omp');
+    expect(s.sessions).toEqual([]);
+    expect(s.sources.filter(x => x.kind === 'sessions')).toEqual([
+      { name: 'claude', kind: 'sessions', status: 'unreadable', reason: expect.stringContaining('Permission denied') },
+      { name: 'pi', kind: 'sessions', status: 'ok', records: 0 },
+    ]);
+  } finally {
+    await chmod(omp, 0o755);
+    await chmod(join(home, '.claude', 'projects', '-work-locked'), 0o755);
+  }
 });
