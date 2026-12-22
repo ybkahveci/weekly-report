@@ -35,6 +35,7 @@ async function fill(c) {
   await c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
   const own = [['./', `app.js${V}`], ['index.html', `app.js${V}`],
     [`app.js${V}`, `const RELEASE = '${RELEASE}';`],
+    [`zip.js${V}`, `/* release ${RELEASE} */`], [`evidence.js${V}`, `/* release ${RELEASE} */`],
     [`prompt.js${V}`, `"release":"${RELEASE}"`],
     [`weekly-evidence.py${V}`, `RELEASE = "${RELEASE}"`]];
   for (const [u, mark] of own) {

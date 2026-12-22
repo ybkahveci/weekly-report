@@ -47,6 +47,12 @@ stamp index.html '<script src="app.js"></script>' "<script src=\"app.js?v=$id\">
 stamp index.html 'href="weekly-evidence.py"' "href=\"weekly-evidence.py?v=$id\""
 stamp weekly-evidence.py 'RELEASE = "dev"' "RELEASE = \"$id\""
 
+# these name no release themselves, and the service worker must tell a script
+# of another release apart
+for script in zip.js evidence.js; do
+	echo "/* release $id */" >>"$out/$script"
+done
+
 # the release and the format travel in one line, so a prompt can never name
 # one release and carry the format of another
 node --input-type=commonjs -e '

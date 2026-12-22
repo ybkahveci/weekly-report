@@ -118,9 +118,11 @@ test('an update served with the previous page waits for its own', async ({ page 
   await expect.poll(() => caches(page)).toEqual([`weekly-report-${A}`]);
 
   net.root = roots.b;
-  net.stale = { root: roots.a, paths: ['/', '/index.html'] };
-  await checkForUpdate(page);
-  expect(await caches(page)).toEqual([`weekly-report-${A}`]);
+  for (const paths of [['/', '/index.html'], ['/evidence.js'], ['/zip.js'], ['/prompt.js']]) {
+    net.stale = { root: roots.a, paths };
+    await checkForUpdate(page);
+    expect(await caches(page)).toEqual([`weekly-report-${A}`]);
+  }
 
   net.stale = null;
   await checkForUpdate(page);
