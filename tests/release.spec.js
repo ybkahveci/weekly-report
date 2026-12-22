@@ -97,6 +97,14 @@ test('an interrupted update keeps the last complete release', async ({ page }) =
   await page.reload();
   await expect(page.locator('#appver')).toHaveText('aaaaaaa');
   await expect(editor(page)).toHaveValue(REPORT);
+  /* the board and its typefaces are part of the release */
+  await page.click('#layout');
+  await expect(page.locator('#bstrip .bp')).toHaveCount(1);
+  expect(await page.evaluate(async () => {
+    const faces = await Promise.all(['400 14px Barlow', '600 14px Barlow', '600 28px "Barlow Condensed"']
+      .map(f => document.fonts.load(f)));
+    return faces.map(f => f.map(x => x.status));
+  })).toEqual([['loaded'], ['loaded'], ['loaded']]);
 
   net.offline = false;
   net.missing = null;
@@ -118,7 +126,7 @@ test('an update served with the previous page waits for its own', async ({ page 
   await expect.poll(() => caches(page)).toEqual([`weekly-report-${A}`]);
 
   net.root = roots.b;
-  for (const paths of [['/', '/index.html'], ['/evidence.js'], ['/zip.js'], ['/prompt.js']]) {
+  for (const paths of [['/', '/index.html'], ['/evidence.js'], ['/zip.js'], ['/board.js'], ['/prompt.js']]) {
     net.stale = { root: roots.a, paths };
     await checkForUpdate(page);
     expect(await caches(page)).toEqual([`weekly-report-${A}`]);

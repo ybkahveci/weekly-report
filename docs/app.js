@@ -1713,6 +1713,7 @@ async function openFile(name) {
   setStatus('');
   /* until its own snapshot is read, the last Report's must not answer */
   ev.snapshot = ev.view = null;
+  ev.ready = false;
   showNewEvidence(false);
   renderOutline();
   await loadEvidence(name);
@@ -2182,6 +2183,7 @@ function renderOutline() {
   t.classList.toggle('warn',
     Boolean(expected && !pending && Math.abs(total - expected) > 1e-9));
   $('ounassigned').textContent = unassignedSummary();
+  renderBoard();
 
   const box = $('opending');
   box.innerHTML = '';
@@ -3431,11 +3433,18 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
    whole Report by date, or null for every Project; saved: the snapshot's
    text on disk as last read or written here; undo: the decisions
    before each decision taken since the Report opened; changed: the
-   headings the last estimate rewrote, as they were */
+   headings the last estimate rewrote, as they were; ready: all of this
+   was read for the open Report */
 const ev = {
   snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, view: null,
-  saved: null, undo: [], changed: new Map(),
+  saved: null, undo: [], changed: new Map(), ready: false,
 };
+
+/* a Report whose Evidence was never read */
+const NO_SNAPSHOT = () => ({
+  format: EVIDENCE_FORMAT, refreshed: null, records: [], origins: {}, machines: {}, bad: [],
+  added: [], decisions: NO_DECISIONS(), proposals: {},
+});
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -3521,6 +3530,7 @@ async function loadEvidence(name) {
   if (state.current !== name) return;
   Object.assign(ev, {
     snapshot: parseSnapshot(saved), saved, associations, aliases, undo: [], changed: new Map(),
+    ready: true,
   });
   renderOutline();
   renderEvidence();
@@ -3656,7 +3666,7 @@ function staleOrigins(snap) {
 /* the estimate from the snapshot's records and decisions and the
    headings as they stand: {heads, per (dailyShares), proposals} */
 function currentEstimate() {
-  const snap = ev.snapshot;
+  const snap = ev.snapshot ?? NO_SNAPSHOT();
   const heads = splitSections($('editor').value).sections.map(s => parseHeading(s.name));
   const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
   const placed = placedEvidence();
@@ -3724,13 +3734,18 @@ async function reestimate() {
   }
 }
 
+/* each field merges into what is on disk: another Report or machine may have
+   remembered something since this one opened */
+async function saveAssociations(change) {
+  const next = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  for (const [field, value] of Object.entries(change)) next[field] = { ...next[field], ...value };
+  await queueWrite(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
+  return next;
+}
+
 async function rememberAssociation(kind, key, project) {
   const name = state.current;
-  /* another Report may have remembered something since this one opened */
-  const next = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
-  next[kind] = { ...next[kind], [key]: project };
-  await queueWrite(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
-  ev.associations = next;
+  ev.associations = await saveAssociations({ [kind]: { [key]: project } });
   if (state.current === name) await reestimate();
 }
 
@@ -4314,6 +4329,7 @@ document.addEventListener('keydown', e => {
   }
 });
 showEvidence(localStorage.getItem('evidencepane') === '1');
+initBoard();
 
 /* offline + installable; service workers need https or localhost */
 if ('serviceWorker' in navigator && window.isSecureContext) {

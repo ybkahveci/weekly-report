@@ -123,6 +123,24 @@ export async function refreshEvidence(page) {
   await page.click('#ev-refresh');
   await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
 }
+/* the week board, with the open Report's Evidence read */
+export async function openBoard(page) {
+  await page.click('#layout');
+  await expect(page.locator('#board')).toBeVisible();
+}
+export async function openBoardWith(page, files) {
+  await openWith(page, files);
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await openBoard(page);
+}
+/* a day's blocks as [name, time], top to bottom */
+export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .bk`)
+  .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt').textContent]));
+/* each Project's figure on the strip */
+export const strip = page => page.locator('#bstrip .bp')
+  .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));
+
 export const preview = page => page.frameLocator('#preview');
 
 /* places the caret after the first occurrence of text */

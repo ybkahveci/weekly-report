@@ -23,9 +23,11 @@ const PREFIX = 'weekly-report';
 const CACHE = `${PREFIX}-${RELEASE}`;
 const V = `?v=${RELEASE}`;
 const SHELL = [
-  './', 'index.html', `app.js${V}`, `zip.js${V}`, `evidence.js${V}`, `prompt.js${V}`,
+  './', 'index.html', `app.js${V}`, `zip.js${V}`, `evidence.js${V}`, `prompt.js${V}`, `board.js${V}`,
   `weekly-evidence.py${V}`, 'manifest.webmanifest',
   'vendor/marked-14.min.js', 'vendor/highlight-11.min.js',
+  ...['barlow-400', 'barlow-600', 'barlow-condensed-600']
+    .flatMap(f => [`vendor/fonts/${f}.woff2`, `vendor/fonts/${f}-ext.woff2`]),
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -36,6 +38,7 @@ async function fill(c) {
   const own = [['./', `app.js${V}`], ['index.html', `app.js${V}`],
     [`app.js${V}`, `const RELEASE = '${RELEASE}';`],
     [`zip.js${V}`, `/* release ${RELEASE} */`], [`evidence.js${V}`, `/* release ${RELEASE} */`],
+    [`board.js${V}`, `/* release ${RELEASE} */`],
     [`prompt.js${V}`, `"release":"${RELEASE}"`],
     [`weekly-evidence.py${V}`, `RELEASE = "${RELEASE}"`]];
   for (const [u, mark] of own) {
