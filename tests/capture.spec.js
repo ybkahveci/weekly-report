@@ -108,3 +108,9 @@ test('the setting lives in ~/.config unless XDG_CONFIG_HOME moves it', async () 
   expect(run.status).toBe(0);
   expect(await lines()).toEqual([`${iso(Date.now())} fixed the bench rig`]);
 });
+
+test('an entry never joins a last line saved without a newline', async () => {
+  await writeFile(file, '2026-12-14 edited by hand');
+  expect(capture(['-d', '2026-12-15', 'bench test']).status).toBe(0);
+  expect(await lines()).toEqual(['2026-12-14 edited by hand', '2026-12-15 bench test']);
+});

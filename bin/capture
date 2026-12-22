@@ -89,5 +89,10 @@ if [[ ! -d $reports ]]; then
 	exit 1
 fi
 line="$day ${words[*]}"
-printf '%s\n' "$line" >>"$reports/capture.txt"
+file=$reports/capture.txt
+# a last line saved by hand without a newline would swallow this one
+if [[ -s $file && -n $(tail -c 1 -- "$file") ]]; then
+	printf '\n' >>"$file"
+fi
+printf '%s\n' "$line" >>"$file"
 printf '%s\n' "$line"
