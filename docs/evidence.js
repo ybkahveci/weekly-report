@@ -181,8 +181,8 @@ function matchProject(word, projects, { canonical = n => n, remembered = {} } = 
 
 /* hours: date -> working minutes the author gave a short day, time off (0)
    or a worked weekend day; time: date -> Project -> minutes the author gave
-   it that day; leave: date -> kind of leave -> minutes; settled: Project -> the Days it had when the author confirmed
-   the week as the board showed it */
+   it that day; leave: date -> kind of leave -> minutes; settled: Project ->
+   the Days it had when the author confirmed the week as the board showed it */
 const NO_DECISIONS = () => ({
   assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
 });
@@ -236,12 +236,14 @@ function workDay(date) {
 }
 
 /* records the author marked as the same work count once: the group's
-   longest recorded duration, or untimed work when none has one */
+   longest recorded duration, or untimed work when none has one. Under two
+   Projects they are two pieces of work, or one of them would be nowhere. */
 function workGroups(placed, sameWork) {
   const parent = new Map(placed.map(p => [p.record.id, p.record.id]));
+  const project = new Map(placed.map(p => [p.record.id, p.project ?? null]));
   const root = id => (parent.get(id) === id ? id : root(parent.get(id)));
   for (const [a, b] of sameWork) {
-    if (parent.has(a) && parent.has(b)) parent.set(root(a), root(b));
+    if (parent.has(a) && parent.has(b) && project.get(a) === project.get(b)) parent.set(root(a), root(b));
   }
   const groups = new Map();
   for (const p of placed) {

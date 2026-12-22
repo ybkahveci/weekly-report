@@ -8,8 +8,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, clipboard, denseWeek, editor, field, openBoardWith, strip, stubFolderPicker, summaryJson,
-  writeStored,
+  block, boardMenu, clipboard, denseWeek, editor, field, openBoardWith, openWith, strip, stubFolderPicker,
+  summaryJson, writeStored,
 } from './helpers.js';
 
 const EVIDENCE = {
@@ -35,6 +35,14 @@ async function firstVisit(page) {
   await writeStored(page, EVIDENCE);
   await expect(page.locator('#gate h1')).toHaveText('Where are your weekly Reports?');
 }
+
+test('without a Report the menu says what is missing', async ({ page }) => {
+  await openWith(page, {});
+  await boardMenu(page, 'Refresh');
+  await expect(page.locator('#status')).toHaveText('Open a Report first');
+  await boardMenu(page, 'Agent prompt');
+  await expect(page.locator('#status')).toHaveText('No Agent prompt: open a Report first');
+});
 
 test('with the mouse alone', async ({ page }) => {
   await firstVisit(page);

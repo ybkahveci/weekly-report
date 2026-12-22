@@ -11,7 +11,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, choose, copyEmail, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith, readStored,
+  block, blocks, choose, copyEmail, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith, readStored,
   record, recordMenu, refreshBoard, remembered, removeStored, summaryJson, writeStored,
 } from './helpers.js';
 
@@ -124,6 +124,25 @@ test('an entry and a session are the same work only when said so', async ({ page
 
   await recordMenu(page, 'Debug the bench test', 'Count it on its own');
   await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('≈8h');
+});
+
+test('one of two records of the same work can go to another Project', async ({ page }) => {
+  await openBoardWith(page, {
+    '2026-W51.md': report(),
+    'capture.txt': '2026-12-18 @beta 3h bench test\n',
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      commits: [{ repo: 'tools', date: '2026-12-18', hash: 'b1b1b1b', subject: 'Log the bench test' }],
+    }),
+    '.weekly-report/associations.json': remembered({ tools: 'Beta' }),
+  });
+  await choose(page, 'Beta');
+  await recordMenu(page, 'Log the bench test', 'bench test');
+  await expect(block(page, '18', 'Beta').locator('.bkt')).toHaveText('3h');
+  await recordMenu(page, 'Log the bench test', 'Others');
+  expect(await blocks(page, '2026-12-18')).toEqual([['Beta', '3h'], ['Others', '≈5h']]);
+  await choose(page, 'Others');
+  await expect(record(page, 'Log the bench test')).toBeVisible();
+  await expect(record(page, 'Log the bench test')).not.toContainText('counted once');
 });
 
 test('answers, text links and what was left out survive reopening and Refresh', async ({ page }) => {

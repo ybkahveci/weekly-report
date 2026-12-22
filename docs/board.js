@@ -793,9 +793,10 @@ function moveBlock(id, project) {
   });
 }
 
-const moveRecords = (records, project) => takeStep(
-  records.length === 1 ? `Moved to ${project}` : `${plural(records.length, 'record')} moved to ${project}`,
-  d => { for (const r of records) d.assign[r.id] = project; });
+const moveRecord = (record, project) => takeStep(`Moved to ${project}`, d => {
+  d.assign[record.id] = project;
+  d.same = d.same.filter(ids => !ids.includes(record.id));
+});
 
 /* the Report's dates with their blocks, one per Project and one per place
    that has no Project yet: [{date, blocks: [{id, project, place, minutes,
@@ -1390,6 +1391,10 @@ function placeUnder(pop, anchor, side = 'right') {
 }
 
 function refreshNow() {
+  if (!reportWeeks(state.current ?? '')) {
+    setStatus('Open a Report first');
+    return;
+  }
   setStatus('Reading Evidence…');
   refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
 }
@@ -1569,7 +1574,7 @@ function openRecordMenu(anchor, record) {
   const [item, head] = [popItem, popHead];
   const used = ev.snapshot.decisions.links[record.id];
   popUnder(anchor, [
-    head('Move to'), ...names.map(n => item(n, () => moveRecords([record], n))),
+    head('Move to'), ...names.map(n => item(n, () => moveRecord(record, n))),
     ...(others.length ? [head('Same work as'), ...others.map(o => item(o.text,
       () => takeStep('Counted once', d => { d.same.push([record.id, o.id]); })))] : []),
     ...(sameWorkAs(record) ? [item('Count it on its own',
