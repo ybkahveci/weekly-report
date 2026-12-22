@@ -4,16 +4,17 @@ Editor that turns a Markdown weekly report into Outlook-safe HTML email.
 
 **https://ybkahveci.github.io/weekly-report/**
 
-Open it in any current browser: nothing to install or sign up for.
+Open it in Chrome or Edge, which can open a folder on disk: nothing to
+install or sign up for.
 Everything runs in the browser (marked + highlight.js, vendored), so no
 report content ever leaves your machine. It is installable and works
 offline.
 
 ## Weekly loop
 
-1. Open your Reports folder. In Chrome or Edge, pick the folder on disk
-   (the browser remembers it; with Chrome's "allow on every visit" it
-   opens straight away). Elsewhere, choose browser storage.
+1. Open your Reports folder in Chrome or Edge, the browsers that can open a
+   folder on disk (the browser remembers it; with Chrome's "allow on every
+   visit" it opens straight away).
 2. Optionally, recall Off-repo work you did not capture: the Report picker
    shows the period's dates, so look through your calendar, sent mail and
    chats for those dates in their own applications, and `capture` any
@@ -24,9 +25,10 @@ offline.
    window.
 5. Check it there and send.
 
-**Storage…** switches between a folder and browser storage, imports a
-folder or `.zip`, and exports everything as a `.zip` (the backup for
-browser storage, which lives in that one browser only).
+**Storage…** opens another folder, imports a folder or `.zip` into this
+one, and exports everything as a `.zip`, as a backup or to move it all.
+Reports an older version kept in the browser's own storage are offered
+once for copying into the folder; nothing there is overwritten or deleted.
 
 ## Capture
 

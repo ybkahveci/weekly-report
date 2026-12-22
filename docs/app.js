@@ -1496,7 +1496,7 @@ function isoWeek(d) {
    compares the file with; disk: null, 'conflict' or 'missing' while writes
    to the open Report are paused */
 const state = {
-  dir: null, mode: null, current: null, files: [], dirty: false, saveTimer: null,
+  dir: null, current: null, files: [], dirty: false, saveTimer: null,
   lastEmail: null, renderedText: null, renderGen: 0,
   base: null, disk: null, diskText: null,
 };
@@ -1588,13 +1588,6 @@ async function saveSettings(raw) {
   await writeFile(SETTINGS_FILE, JSON.stringify(changedSettings(), null, 2) + '\n');
 }
 
-async function browserStorageDir() {
-  const root = await navigator.storage.getDirectory();
-  /* without it the browser may evict the reports under storage pressure;
-     not awaited: Firefox asks the user and the promise waits for the answer */
-  navigator.storage.persist?.().catch(() => {});
-  return root.getDirectoryHandle('weekly-reports', { create: true });
-}
 
 /* .git and other dot entries stay out of exports */
 const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE]);
@@ -2467,49 +2460,67 @@ async function openImagePanel() {
 
 /* storage gate */
 
-async function start(dir, mode) {
+async function start(dir) {
   state.dir = dir;
-  state.mode = mode;
   imageCache.clear();
-  localStorage.setItem('storage', mode);
   $('gate').style.display = 'none';
   await loadSettings();
   await loadList();
+  await offerBrowserReports();
+}
+
+const OFFERED_KEY = 'browser-storage-offered';
+
+/* Reports kept in this browser's storage before it was retired: offered once,
+   copied without overwriting anything, and never deleted */
+async function offerBrowserReports() {
+  try {
+    if (localStorage.getItem(OFFERED_KEY)) return;
+  } catch { return; }
+  let old;
+  try {
+    old = await (await navigator.storage.getDirectory()).getDirectoryHandle('weekly-reports');
+  } catch { return; }
+  const entries = (await collectFiles(old)).filter(e => IMPORTABLE.test(e.path));
+  const reports = entries.filter(e => e.path.endsWith('.md')).length;
+  if (!reports) return;
+  try {
+    localStorage.setItem(OFFERED_KEY, '1');
+  } catch { /* without storage the offer may come back, which loses nothing */ }
+  if (!confirm(`This browser's storage still holds ${reports} Report` +
+      `${reports === 1 ? '' : 's'} from before. Copy them into "${state.dir.name}"? ` +
+      'Nothing is overwritten or deleted.')) return;
+  const kept = [];
+  for (const { path, file } of entries) {
+    if (await fileAt(path).then(() => true, () => false)) kept.push(path);
+    else await writePath(path, file);
+  }
+  await loadSettings();
+  await loadList(state.current);
+  const copied = entries.length - kept.length;
+  setStatus(`Copied ${copied} file${copied === 1 ? '' : 's'} from browser storage` +
+    (kept.length ? `; kept the folder's own ${kept.join(', ')}` : ''));
 }
 
 async function pickFolder() {
   const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
   await flushSave();
   await idbSet('dir', dir);
-  await start(dir, 'folder');
-}
-
-async function useBrowserStorage() {
-  await flushSave();
-  await start(await browserStorageDir(), 'browser');
+  await start(dir);
 }
 
 async function init() {
-  const canPick = Boolean(window.showDirectoryPicker);
-  const canStore = Boolean(navigator.storage && navigator.storage.getDirectory);
-  $('open-folder').hidden = !canPick;
-  $('use-browser').hidden = !canStore;
-  $('gate-note').hidden = canPick;
-  if (!canPick && !canStore) {
+  if (!window.showDirectoryPicker) {
+    $('open-folder').hidden = true;
     $('gate-err').textContent =
-      'This browser cannot store files; use a current Chrome, Edge, Firefox or Safari.';
+      'This browser cannot open a folder: use a current Chrome or Edge.';
     return;
   }
-  if (canStore && localStorage.getItem('storage') === 'browser') {
-    await start(await browserStorageDir(), 'browser');
-    return;
-  }
-  if (!canPick) return;
   const stored = await idbGet('dir').catch(() => null);
   if (!stored) return;
   /* Chrome's "allow on every visit" keeps the grant across sessions */
   if (await stored.queryPermission({ mode: 'readwrite' }) === 'granted') {
-    await start(stored, 'folder');
+    await start(stored);
     return;
   }
   const btn = $('reopen-folder');
@@ -2518,7 +2529,7 @@ async function init() {
   btn.onclick = async () => {
     try {
       const perm = await stored.requestPermission({ mode: 'readwrite' });
-      if (perm === 'granted') await start(stored, 'folder');
+      if (perm === 'granted') await start(stored);
       else $('gate-err').textContent = 'Permission denied.';
     } catch (e) { $('gate-err').textContent = e.message; }
   };
@@ -2529,21 +2540,12 @@ $('open-folder').addEventListener('click', () => {
     if (e.name !== 'AbortError') $('gate-err').textContent = e.message;
   });
 });
-$('use-browser').addEventListener('click', () => {
-  useBrowserStorage().catch(e => { $('gate-err').textContent = e.message; });
-});
 
 /* storage dialog */
 
 function openStorage() {
-  const browser = state.mode === 'browser';
-  $('st-where').textContent = browser
-    ? 'Browser storage: the reports live inside this browser only. Export a ' +
-      'zip now and then as a backup, or to move them to another machine.'
-    : `Folder "${state.dir.name}" on your disk.`;
-  $('st-folder').hidden = !window.showDirectoryPicker;
-  $('st-folder').textContent = browser ? 'Open a folder…' : 'Open another folder…';
-  $('st-browser').hidden = browser || !navigator.storage?.getDirectory;
+  $('st-where').textContent = `Folder "${state.dir.name}" on your disk.`;
+  $('st-folder').textContent = 'Open another folder…';
   $('st-msg').textContent = '';
   $('storeview').classList.add('open');
 }
@@ -2567,10 +2569,6 @@ $('st-folder').addEventListener('click', () => {
   pickFolder().then(() => $('storeview').classList.remove('open'), e => {
     if (e.name !== 'AbortError') $('st-msg').textContent = e.message;
   });
-});
-$('st-browser').addEventListener('click', () => {
-  useBrowserStorage().then(() => $('storeview').classList.remove('open'),
-    e => { $('st-msg').textContent = e.message; });
 });
 $('st-import-dir').addEventListener('click', () => $('importdir').click());
 $('st-import-zip').addEventListener('click', () => $('importzip').click());

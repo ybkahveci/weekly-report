@@ -20,11 +20,13 @@ export const PNG = Buffer.from(
 
 /* what the stubbed folder picker returns */
 export const FOLDER = 'granted-folder';
+/* where the editor kept Reports before browser storage was retired */
+export const OLD_BROWSER_STORAGE = 'weekly-reports';
 
 export const SETTINGS = JSON.stringify({ name: 'Ada Example', to: 'team@example.com' });
 
 /* files: { 'path/in/reports': string | Buffer } */
-export async function writeStored(page, files) {
+export async function writeStored(page, files, folder = FOLDER) {
   const entries = Object.entries(files)
     .map(([path, data]) => [path, Buffer.from(data).toString('base64')]);
   await page.evaluate(async ([entries, folder]) => {
@@ -38,7 +40,7 @@ export async function writeStored(page, files) {
       await w.write(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
       await w.close();
     }
-  }, [entries, FOLDER]);
+  }, [entries, folder]);
 }
 
 export async function removeStored(page, path) {
@@ -48,28 +50,28 @@ export async function removeStored(page, path) {
   }, [path, FOLDER]);
 }
 
-export async function readStored(page, path) {
+export async function readStored(page, path, folder = FOLDER) {
   return page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();
     let dir = await root.getDirectoryHandle(folder);
     const parts = path.split('/');
     for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
     return (await (await dir.getFileHandle(parts.at(-1))).getFile()).text();
-  }, [path, FOLDER]);
+  }, [path, folder]);
 }
 
-export async function listStored(page) {
+export async function listStored(page, folder = FOLDER) {
   return page.evaluate(async folder => {
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle(folder);
     const names = [];
     for await (const e of dir.values()) if (e.kind === 'file') names.push(e.name);
     return names.sort();
-  }, FOLDER);
+  }, folder);
 }
 
 /* the author's pick, on every load of the page, as a real grant would persist */
-async function stubFolderPicker(page) {
+export async function stubFolderPicker(page) {
   await page.addInitScript(folder => {
     window.showDirectoryPicker = async () =>
       (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });

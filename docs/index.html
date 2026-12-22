@@ -615,7 +615,6 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <p id="st-where" class="dhint"></p>
     <div class="dsection">
       <button id="st-folder"></button>
-      <button id="st-browser">Use browser storage</button>
     </div>
     <h4>Import</h4>
     <p class="dhint">Copies reports, images and settings in. Files that already
@@ -687,8 +686,8 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
        anywhere.</p>
     <ol class="gate-steps">
       <li><b>Pick where reports live</b>: a folder on your disk (one
-        <code>.md</code> file per week; an empty folder is fine) or this
-        browser's own storage. Either is remembered next time.</li>
+        <code>.md</code> file per week; an empty folder is fine). It is
+        remembered next time.</li>
       <li><b>New week</b> creates the report below, ready to fill in. One
         <code>##</code> heading per project with its day count; the total is
         summed for you.</li>
@@ -708,15 +707,11 @@ Upcoming:
     <div class="gate-actions">
       <button id="open-folder">Open a folder…</button>
       <button id="reopen-folder" class="alt" hidden>Reopen last folder</button>
-      <button id="use-browser" class="alt">Use browser storage</button>
     </div>
     <p class="gate-small"><b>Folder</b> (Chrome, Edge): reports are plain .md
-      files you can sync with git or a cloud drive. <b>Browser storage</b>
-      (any browser): nothing to set up; Storage… exports a backup zip. Later
-      on: <b>History</b> charts days per project across every week, and
-      <kbd>?</kbd> lists the editor shortcuts.</p>
-    <p id="gate-note" class="gate-small" hidden>This browser cannot open folders
-      on disk, so reports are kept in browser storage.</p>
+      files you can sync with git or a cloud drive; Storage… exports a backup
+      zip. Later on: <b>History</b> charts days per project across every
+      week, and <kbd>?</kbd> lists the editor shortcuts.</p>
     <div class="err" id="gate-err"></div>
   </div>
 </div>
