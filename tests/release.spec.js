@@ -128,3 +128,14 @@ test('an update served with the previous page waits for its own', async ({ page 
   await page.reload();
   await expect(page.locator('#appver')).toHaveText('bbbbbbb');
 });
+
+test('Settings offers the evidence helper of its own release', async ({ page }) => {
+  Object.assign(net, { root: roots.a, missing: null, stale: null, offline: false });
+  await openWith(page, { '2026-W48.md': REPORT });
+  await page.click('#settings');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#set-helper')]);
+  expect(download.suggestedFilename()).toBe('weekly-evidence.py');
+  const helper = await readFile(await download.path(), 'utf8');
+  expect(helper).toContain(`RELEASE = "${A}"`);
+  expect(helper).not.toContain('RELEASE = "dev"');
+});

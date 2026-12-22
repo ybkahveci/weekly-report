@@ -239,6 +239,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .dialog legend { font-size: 11px; font-weight: 700; letter-spacing: .8px;
                  text-transform: uppercase; color: var(--muted); padding: 0 4px; }
 .dialog code { background: var(--kbd); padding: 0 4px; border-radius: 3px; }
+.dialog a { color: var(--accent); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
 .themes { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 10px; }
@@ -575,6 +576,16 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
       </div>
       <small>Tags put each section name on a light tag; colored sections mark
         This week, Status and Upcoming in green, blue and amber.</small>
+    </fieldset>
+    <fieldset>
+      <legend>Evidence helper</legend>
+      <a id="set-helper" href="weekly-evidence.py" download="weekly-evidence.py">Download
+        weekly-evidence.py</a>
+      <small>Optional, once per machine: it summarises your own commits of the
+        last 30 days into this folder for the Draft. It needs Python 3.11 and
+        git and reads the folder from <code>~/.config/weekly-report/config</code>.
+        Run <code>python3 weekly-evidence.py</code>; <code>sources</code> lists
+        what it reads.</small>
     </fieldset>
     <div class="dactions">
       <button type="button" id="set-reset">Reset to defaults</button>

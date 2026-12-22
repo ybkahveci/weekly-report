@@ -20,6 +20,7 @@ export const TYPES = {
   '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.py': 'text/x-python; charset=utf-8',
 };
 
 /* resolve(root, path) of the request, or null when it escapes root */

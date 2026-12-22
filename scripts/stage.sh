@@ -3,8 +3,9 @@
 # stage — package the editor in docs/ for publication, stamped by commit.
 #
 # The stamp goes into the staged copy only, never the tracked sources: the
-# full commit ID names the release in the script URLs and the service
-# worker's cache, and its first seven digits show in the header. The same
+# full commit ID names the release in the script URLs, the evidence helper
+# and the service worker's cache, and its first seven digits show in the
+# header. The same
 # commit always stamps the same ID. Files are copied over OUT, never
 # deleted, so restaging into the same directory refreshes it.
 #
@@ -39,3 +40,5 @@ stamp app.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
 stamp sw.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
 stamp index.html '<script src="zip.js"></script>' "<script src=\"zip.js?v=$id\"></script>"
 stamp index.html '<script src="app.js"></script>' "<script src=\"app.js?v=$id\"></script>"
+stamp index.html 'href="weekly-evidence.py"' "href=\"weekly-evidence.py?v=$id\""
+stamp weekly-evidence.py 'RELEASE = "dev"' "RELEASE = \"$id\""

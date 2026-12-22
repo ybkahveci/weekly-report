@@ -60,6 +60,30 @@ reports = ~/OneDrive/Documents/weekly-reports
 Without it `capture` refuses and records nothing. A `capture.txt` kept
 beside the Reports folder by an older version moves into it by hand.
 
+## Evidence helper
+
+Optional, once per machine: Settings offers `weekly-evidence.py` for
+download, from the same release as the editor. It needs Python 3.11 and
+`git`, nothing else. Each run writes this machine's summary to
+`.weekly-report/evidence/<hostname>.json` in the Reports folder: your own
+commits of the last 30 days (repo, local date, short hash and subject,
+nothing more) from every local branch of each repo directly under the
+work directory, by that repo's `user.email`. A repo it cannot read is
+listed as unreadable with the reason, never as an idle one. Each machine
+writes only its own file, and each run rewrites it from scratch.
+
+```sh
+python3 weekly-evidence.py            # write the summary now
+python3 weekly-evidence.py sources    # what it reads and what is off
+```
+
+It reads the same setting file as `capture`; two more keys apply:
+
+```ini
+work = ~/work                 # where the repos live (the default)
+off = secret-project, scratch # sources never read, as sources names them
+```
+
 ## Deploy
 
 The repo must be public for free GitHub Pages; `weekly-reports/` is
