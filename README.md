@@ -183,9 +183,11 @@ count disagrees with their *This week* items.
 AI or network. It creates one week at a time. It suggests the previous ISO
 week from Monday to Wednesday and the current one from Thursday on, shows
 the dates, and lets you pick another week. Missing weeks, the weeks among
-the 8 before the suggested one that no Report covers, come first: the
-button counts them (`New week · 2 missing`) and the dialog lists them and
-selects the oldest. A week belongs to at most one Report: if the selected
+the 8 before the suggested one that no Report covers and that are not
+Leave weeks, come first: the button counts them (`New week · 2 missing`)
+and the dialog lists them and selects the oldest. **Leave** marks the
+selected week as not worked, in `leave.txt` (see `REPORT-FORMAT.md`), and
+**Unmark** takes the mark back. A week belongs to at most one Report: if the selected
 week is already covered, it shows the covering Report (**Open existing**)
 and creates nothing. Rename can still combine weeks into one Report. The Draft
 starts from the nearest Report that ends before the new period (not the

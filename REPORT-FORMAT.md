@@ -84,6 +84,24 @@ The editor writes a spaced hyphen, a decimal point, and `day` for 1 or
 and `Day`/`Days` in any case. Opening a Report never rewrites it; **Tidy**
 normalizes the spelling of a heading, never its value or review state.
 
+## Leave weeks
+
+`leave.txt` in the Reports folder marks Leave weeks: whole ISO weeks the
+author did not work, so no Report is due for them. One week per line as
+`YYYY-Www`; blank lines and lines starting with `#` are skipped, and any
+other line is reported and ignored. New week's **Leave** and **Unmark** add
+and remove lines, and the file can be edited by hand. A Report covering a
+marked week counts and the mark is ignored. The file is never a Report and
+never reaches an Email.
+
+### Leave file
+
+```text
+# summer
+2026-W31
+2026-W32
+```
+
 ## Examples
 
 ### Confirmed Report

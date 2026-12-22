@@ -1599,7 +1599,7 @@ async function browserStorageDir() {
 /* .git and other dot entries stay out of exports */
 const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE]);
 const IMPORTABLE =
-  /^(?:[^/]+\.md|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif))$/i;
+  /^(?:[^/]+\.md|leave\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif))$/i;
 
 async function collectFiles(dir, prefix = '') {
   const out = [];
@@ -1659,7 +1659,7 @@ const setStatus = t => { $('status').textContent = t; };
 async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
-  showMissingCount(files);
+  showMissingCount(files, (await readLeave()).weeks);
   const el = $('file');
   el.innerHTML = '';
   for (const f of files) {
@@ -3133,25 +3133,47 @@ function suggestedWeek(today) {
   return isoWeek(ref);
 }
 
-/* of the 8 ISO weeks before the suggested one, those no Report covers, oldest
-   first; older gaps are history, not a Report still owed */
-function missingWeeks(files, suggested) {
+const LEAVE_FILE = 'leave.txt';
+const leaveKey = (year, week) => `${year}-W${String(week).padStart(2, '0')}`;
+
+/* blank and # lines are skipped; any other line that is not a real ISO week
+   is reported, never guessed at */
+async function readLeave() {
+  const text = await readFile(LEAVE_FILE).catch(() => '');
+  const weeks = new Set();
+  const bad = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^(\d{4})-W(\d{2})$/);
+    const real = m && Number(m[2]) >= 1 && Number(m[2]) <= weeksInYear(Number(m[1]));
+    if (real) weeks.add(line);
+    else bad.push(line);
+  }
+  return { text, weeks, bad };
+}
+
+/* of the 8 ISO weeks before the suggested one, those neither covered nor on
+   leave, oldest first; older gaps are history, not a Report still owed */
+function missingWeeks(files, suggested, leave) {
   const thursday = isoMonday(suggested.year, suggested.week).getTime() + 3 * DAY_MS;
   const missing = [];
   for (let back = 8; back >= 1; back--) {
     /* read in local time, a Thursday stays in its ISO week at any UTC offset */
     const w = isoWeek(new Date(thursday - back * 7 * DAY_MS));
-    if (!coveredBy(files, w.year, w.week)) missing.push(w);
+    if (!coveredBy(files, w.year, w.week) && !leave.has(leaveKey(w.year, w.week))) {
+      missing.push(w);
+    }
   }
   return missing;
 }
 
-function showMissingCount(files) {
-  const n = missingWeeks(files, suggestedWeek(new Date())).length;
+function showMissingCount(files, leave) {
+  const n = missingWeeks(files, suggestedWeek(new Date()), leave).length;
   $('new').textContent = n ? `New week · ${n} missing` : 'New week';
 }
 
-const wk = { files: [], suggested: null, missing: [] };
+const wk = { files: [], suggested: null, missing: [], leave: null };
 
 function selectedPeriod() {
   const year = Number($('wk-year').value);
@@ -3169,6 +3191,12 @@ function periodProblem(p) {
 function renderMissing() {
   const box = $('wk-missing');
   box.innerHTML = '';
+  for (const line of wk.leave.bad) {
+    const bad = document.createElement('p');
+    bad.textContent = `${LEAVE_FILE}: "${line}" is not an ISO week like 2026-W41, ` +
+      'so it is ignored';
+    box.append(bad);
+  }
   if (!wk.missing.length) return;
   const head = document.createElement('p');
   head.textContent = `No Report yet for ${wk.missing.length === 1 ? 'this week' : 'these weeks'}:`;
@@ -3195,9 +3223,10 @@ function renderWeekDialog() {
   cover.innerHTML = '';
   $('wk-msg').textContent = problem || '';
   $('wk-dates').textContent = '';
-  for (const row of $('wk-missing').children) {
+  for (const row of $('wk-missing').querySelectorAll('button')) {
     row.classList.toggle('primary', row.dataset.week === `${p.year}-${p.first}`);
   }
+  $('wk-leave').hidden = true;
   if (problem) {
     $('wk-create').disabled = true;
     return;
@@ -3206,6 +3235,14 @@ function renderWeekDialog() {
 
   const covering = coveringAll(wk.files, p.year, p.first);
   $('wk-create').disabled = covering.length > 0;
+  const onLeave = wk.leave.weeks.has(leaveKey(p.year, p.first));
+  $('wk-leave').hidden = covering.length > 0;
+  $('wk-leave').textContent = onLeave ? 'Unmark' : 'Leave';
+  if (onLeave && !covering.length) {
+    const note = document.createElement('p');
+    note.textContent = `Week ${p.first} is a Leave week: no Report is due`;
+    cover.append(note);
+  }
   for (const f of wk.files) {
     const r = reportWeeks(copiedReport(f) || '');
     if (!r || r.year !== p.year || r.last < p.first || p.last < r.first) continue;
@@ -3249,8 +3286,9 @@ async function openWeekDialog() {
   await flushSave();
   wk.files = await listFiles();
   wk.suggested = suggestedWeek(new Date());
-  wk.missing = missingWeeks(wk.files, wk.suggested);
-  showMissingCount(wk.files);
+  wk.leave = await readLeave();
+  wk.missing = missingWeeks(wk.files, wk.suggested, wk.leave.weeks);
+  showMissingCount(wk.files, wk.leave.weeks);
   const start = wk.missing[0] || wk.suggested;
   $('wk-year').value = start.year;
   $('wk-first').value = start.week;
@@ -3268,6 +3306,24 @@ for (const id of ['wk-year', 'wk-first']) {
   $(id).addEventListener('input', renderWeekDialog);
 }
 $('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
+$('wk-leave').addEventListener('click', async () => {
+  const p = selectedPeriod();
+  const key = leaveKey(p.year, p.first);
+  try {
+    const { text, weeks } = await readLeave();
+    await writeFile(LEAVE_FILE, weeks.has(key)
+      ? text.split('\n').filter(line => line.trim() !== key).join('\n')
+      : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}\n`);
+    wk.leave = await readLeave();
+  } catch (e) {
+    $('wk-msg').textContent = `Leave failed: ${e.message}`;
+    return;
+  }
+  wk.missing = missingWeeks(wk.files, wk.suggested, wk.leave.weeks);
+  showMissingCount(wk.files, wk.leave.weeks);
+  renderMissing();
+  renderWeekDialog();
+});
 $('wk-form').addEventListener('submit', async e => {
   e.preventDefault();
   renderWeekDialog();

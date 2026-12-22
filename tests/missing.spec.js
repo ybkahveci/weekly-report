@@ -6,6 +6,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { openWith, readStored } from './helpers.js';
 
 const report = (week, project) =>
@@ -109,4 +110,85 @@ test('New week creates one week; a multi-week Report still covers and seeds', as
   const text = await readStored(page, '2026-W44.md');
   expect(text).toMatch(/^---\nweek: 44\n/);
   expect(text).toContain('## Alpha receiver - _ days');
+});
+
+const leave = page => page.locator('#wk-leave');
+const cover = page => page.locator('#wk-cover');
+
+test('Leave marks a Missing week and Unmark removes only its line', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W44);
+  await openWith(page, { ...GAP, 'leave.txt': '# trip\n2026-W30\n' });
+  await button(page).click();
+  await rows(page).nth(1).click();
+  await expect(leave(page)).toHaveText('Leave');
+  await leave(page).click();
+  await expect(button(page)).toHaveText('New week · 2 missing');
+  await expect(rows(page)).toHaveText([/^Week 40 /, /^Week 43 /]);
+  expect(await readStored(page, 'leave.txt')).toBe('# trip\n2026-W30\n2026-W41\n');
+  await expect(cover(page)).toContainText('Week 41 is a Leave week: no Report is due');
+  await expect(leave(page)).toHaveText('Unmark');
+  await leave(page).click();
+  await expect(button(page)).toHaveText('New week · 3 missing');
+  expect(await readStored(page, 'leave.txt')).toBe('# trip\n2026-W30\n');
+});
+
+test('a future week can be marked as a Leave week', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W44);
+  await openWith(page, GAP);
+  await button(page).click();
+  await first(page).fill('47');
+  await leave(page).click();
+  await expect(leave(page)).toHaveText('Unmark');
+  expect(await readStored(page, 'leave.txt')).toBe('2026-W47\n');
+  await first(page).fill('46');
+  await first(page).fill('47');
+  await expect(cover(page)).toContainText('Week 47 is a Leave week: no Report is due');
+});
+
+test('a Report for a marked week covers it and the mark stays', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W44);
+  await openWith(page, { ...GAP, 'leave.txt': '2026-W43\n' });
+  await expect(button(page)).toHaveText('New week · 2 missing');
+  await button(page).click();
+  await first(page).fill('42');
+  await expect(leave(page)).toBeHidden();
+  await first(page).fill('43');
+  await create(page).click();
+  await expect(page.locator('#file')).toHaveValue('2026-W43.md');
+  expect(await readStored(page, 'leave.txt')).toBe('2026-W43\n');
+  await button(page).click();
+  await first(page).fill('43');
+  await expect(leave(page)).toBeHidden();
+  await expect(page.locator('#wk-cover .wkopen code')).toHaveText(['2026-W43.md']);
+});
+
+test('a line that is not an ISO week is reported and ignored', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W44);
+  await openWith(page, { ...GAP, 'leave.txt': '2026-W41\nweek 43\n\n' });
+  await expect(button(page)).toHaveText('New week · 2 missing');
+  await button(page).click();
+  await expect(rows(page)).toHaveText([/^Week 40 /, /^Week 43 /]);
+  await expect(page.locator('#wk-missing'))
+    .toContainText('leave.txt: "week 43" is not an ISO week like 2026-W41, so it is ignored');
+});
+
+test('the format\'s Leave file example marks its weeks', async ({ page }) => {
+  const format = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
+  const example = format.match(/### Leave file\n\n```text\n([\s\S]*?)```/)[1];
+  await page.clock.setFixedTime(new Date('2026-08-20T09:00:00Z'));
+  await openWith(page, {
+    '2026-W26-30.md': report('26, 27, 28, 29 & 30', 'Alpha receiver'),
+    '2026-W33.md': report(33, 'Alpha receiver'),
+    'leave.txt': example,
+  });
+  await expect(button(page)).toHaveText('New week');
+});
+
+test('zip export carries the Leave file', async ({ page }) => {
+  await openWith(page, { ...GAP, 'leave.txt': '2026-W41\n' });
+  await page.click('#storage');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#st-export')]);
+  const zip = await readFile(await dl.path());
+  expect(zip.includes('weekly-reports/leave.txt')).toBe(true);
+  expect(zip.includes('2026-W41\n')).toBe(true);
 });
