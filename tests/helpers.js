@@ -123,6 +123,13 @@ export async function openWith(page, files) {
 
 export const editor = page => page.locator('#editor');
 
+/* loads the page again once nothing waits to be written, which the editor
+   itself tells: until then it warns whoever leaves */
+export async function reload(page) {
+  await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  await page.reload();
+}
+
 /* the same, with the whole Report as Markdown instead of the fields */
 export async function openText(page, files) {
   await openWith(page, files);

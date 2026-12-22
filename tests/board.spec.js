@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, caretAfter, denseWeek, openBoardWith, openText, openWeek, openWith, readStored, remembered,
-  strip, summaryJson,
+  block, blocks, caretAfter, denseWeek, openBoardWith, openText, openWeek, openWith, readStored, reload,
+  remembered, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -54,6 +54,14 @@ test('the board stacks each day\'s time in the estimate\'s own figures', async (
 });
 
 test('a Project keeps its color wherever a Report lists it', async ({ page }) => {
+  /* a synced folder can take its time, and the next Report opens meanwhile */
+  await page.addInitScript(() => {
+    const original = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.createWritable = async function (...args) {
+      await new Promise(ok => setTimeout(ok, 300));
+      return original.apply(this, args);
+    };
+  });
   await openWith(page, FILES);
   const seen = {};
   for (const name of ['Alpha', 'Beta', 'Others']) {
@@ -64,7 +72,7 @@ test('a Project keeps its color wherever a Report lists it', async ({ page }) =>
   for (const [name, color] of Object.entries(seen)) {
     await expect(project(page, name)).toHaveCSS('border-top-color', color);
   }
-  await page.reload();
+  await reload(page);
   await expect(page.locator('#board')).toBeVisible();
   for (const [name, color] of Object.entries(seen)) {
     await expect(project(page, name)).toHaveCSS('border-top-color', color);
@@ -77,7 +85,7 @@ test('a name still being typed takes no color', async ({ page }) => {
   await page.keyboard.type('\n\n\n## Gamma - 1 day');
   await expect(project(page, 'Gamma')).toBeVisible();
   await page.locator('#bname').focus();
-  const colors = () => readStored(page, '.weekly-report/associations.json').then(t => Object.keys(JSON.parse(t).colors));
+  const colors = () => readStored(page, '.weekly-report/associations.json').then(t => Object.keys(JSON.parse(t).colors ?? {}));
   await expect.poll(colors).toEqual(['Alpha', 'Beta', 'Others', 'Gamma']);
 });
 

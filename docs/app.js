@@ -3330,6 +3330,8 @@ const removeCapture = lines => inTurn(async () => {
 });
 
 async function loadEvidence(name) {
+  /* what was decided in the last Report can still be on its way to the folder */
+  while (evidencePending) await evidenceWrites;
   const saved = reportWeeks(name) ? await readSnapshot(name) : null;
   const associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
   const aliases = await readAliases();
