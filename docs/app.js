@@ -1595,7 +1595,11 @@ async function loadList(preferred) {
   el.innerHTML = '';
   for (const f of files) {
     const o = document.createElement('option');
-    o.value = o.textContent = f;
+    o.value = f;
+    const r = reportWeeks(f);
+    /* a name for a week its year lacks has no dates to show */
+    o.textContent = r && r.first >= 1 && r.last <= weeksInYear(r.year)
+      ? `${f} · ${periodDates(r)}` : f;
     el.appendChild(o);
   }
   /* typing with no file open would be silently lost */
@@ -3026,6 +3030,14 @@ function isoMonday(year, week) {
   return new Date(jan4 + ((week - 1) * 7 - ((new Date(jan4).getUTCDay() || 7) - 1)) * DAY_MS);
 }
 
+/* "Mon 5 Oct 2026 to Sun 18 Oct 2026": calendars find a period by date, not ISO week */
+function periodDates({ year, first, last }) {
+  const fmt = d => `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ` +
+    `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const sunday = new Date(isoMonday(year, last).getTime() + 6 * DAY_MS);
+  return `${fmt(isoMonday(year, first))} to ${fmt(sunday)}`;
+}
+
 /* Monday to Wednesday the report is usually for the week just ended;
    from Thursday on, for the week in progress */
 function suggestedWeek(today) {
@@ -3065,11 +3077,7 @@ function renderWeekDialog() {
     $('wk-create').disabled = true;
     return;
   }
-  const fmt = d => `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ` +
-    `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-  const monday = isoMonday(p.year, p.first);
-  const sunday = new Date(isoMonday(p.year, p.last).getTime() + 6 * DAY_MS);
-  $('wk-dates').textContent = `${fmt(monday)} to ${fmt(sunday)}`;
+  $('wk-dates').textContent = periodDates(p);
 
   const covering = [];
   const uncovered = [];

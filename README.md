@@ -14,10 +14,15 @@ offline.
 1. Open your Reports folder. In Chrome or Edge, pick the folder on disk
    (the browser remembers it; with Chrome's "allow on every visit" it
    opens straight away). Elsewhere, choose browser storage.
-2. Review the Report on the left and the Email preview on the right.
-3. Click **Copy email** (Ctrl+Shift+C) and paste into your mail compose
+2. Optionally, recall Off-repo work you did not capture: the Report picker
+   shows the period's dates, so look through your calendar, sent mail and
+   chats for those dates in their own applications, and `capture` any
+   outcome you missed with `-d` for the day it happened. The editor reads
+   none of them and keeps nothing from them.
+3. Review the Report on the left and the Email preview on the right.
+4. Click **Copy email** (Ctrl+Shift+C) and paste into your mail compose
    window.
-4. Check it there and send.
+5. Check it there and send.
 
 **Storage…** switches between a folder and browser storage, imports a
 folder or `.zip`, and exports everything as a `.zip` (the backup for
