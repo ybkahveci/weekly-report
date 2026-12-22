@@ -7,7 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  blocks, denseWeek, openBoard, openBoardWith, openWith, readStored, remembered, strip, summaryJson,
+  block, blocks, denseWeek, openBoard, openBoardWith, openWith, readStored, remembered, strip,
+  summaryJson,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -83,8 +84,6 @@ test('switching layouts leaves the Report as it was', async ({ page }) => {
 });
 
 const column = (page, day) => page.locator(`.bcol[data-date="2026-12-${day}"]`);
-const block = (page, day, name) => column(page, day).locator('.bk')
-  .filter({ has: page.locator('.bkn', { hasText: name }) });
 
 test('a day with more than fifty records stays readable', async ({ page }) => {
   await openBoardWith(page, denseWeek());

@@ -509,6 +509,40 @@ body.board #outline { display: none; }
 .bpw { min-width: 0; }
 .bpn { display: block; font-weight: 600; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; }
 .bp small { color: var(--b-muted); font-size: 12px; }
+#board button, #board select, #btoast button, .brec button { font: inherit; }
+#bhead button, #bline button, #bline select { border: 1px solid var(--b-line-2); background: var(--b-panel); color: var(--b-text);
+  padding: 4px 12px; cursor: pointer; }
+#bhead button:hover, #bline button:hover { border-color: var(--b-text); }
+#bhead .bprimary { background: var(--b-text); border-color: var(--b-text); color: var(--b-bg); font-weight: 600; padding: 6px 18px; }
+#board :focus-visible, #brecords :focus-visible { outline: 2.5px solid var(--b-text); outline-offset: 1px; }
+#bline { flex-wrap: wrap; }
+#bline b { color: var(--b-text); font-weight: 600; }
+#bline.ask { background: var(--b-text); color: var(--b-bg); padding: 4px 12px; }
+#bline.ask b { color: inherit; }
+#bline button, #bline select { font-size: 13px; padding: 2px 10px; }
+.bchips { display: flex; flex-wrap: wrap; gap: 4px; }
+#bline .bchips button { background: none; color: inherit; border-color: color-mix(in srgb, currentColor 45%, transparent); }
+#bstrip.ask .bp, #bstrip.drop .bp { background: color-mix(in srgb, var(--t) 24%, var(--b-panel)); }
+#bstrip.ask .bp:hover, #bstrip .bp.hot { background: color-mix(in srgb, var(--t) 55%, var(--b-panel)); }
+.bp kbd { float: left; margin-right: 6px; border: 0; border-radius: 0; background: var(--b-text); color: var(--b-bg);
+          font: 600 12px/17px Barlow, sans-serif; padding: 0 5px; }
+.bk.ghost { position: fixed; z-index: 50; height: 46px !important; pointer-events: none; opacity: .92; box-shadow: var(--shadow); }
+.brec button { align-self: center; border: 0; background: none; color: var(--b-muted); cursor: pointer; padding: 0 6px;
+               opacity: 0; white-space: nowrap; }
+.brec:hover button, .brec button:focus-visible, .brec button[data-restore] { opacity: 1; }
+.brec button[data-more]::before { content: "\00b7\00b7\00b7"; font-weight: 600; letter-spacing: 1px; }
+.brec button:hover { color: var(--b-text); }
+#bmenu { position: fixed; inset: auto; margin: 0; max-width: 340px; max-height: 70vh; overflow: auto; padding: 6px;
+         font: 14px/1.4 Barlow, system-ui, sans-serif; color: var(--b-text); background: var(--b-panel);
+         border: 1.5px solid var(--b-text); }
+#bmenu h4 { margin: 0; padding: 5px 9px 1px; font-size: 12px; font-weight: 400; color: var(--b-muted); }
+#bmenu button { display: block; width: 100%; font: inherit; color: inherit; text-align: left; border: 0; background: none;
+                padding: 4px 9px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bmenu button:hover, #bmenu button:focus-visible { background: var(--b-sunk); outline: none; }
+#btoast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 25; display: flex; gap: 14px;
+          align-items: center; padding: 7px 16px; background: var(--b-text); color: var(--b-bg);
+          font: 14px Barlow, system-ui, sans-serif; box-shadow: var(--shadow); }
+#btoast button { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
 #btabs, #brecords { display: none; }
 body.board #pwrap { display: flex; flex-direction: column; background: var(--b-bg); padding: 0 22px 0 8px; }
 body.board #btabs { display: flex; gap: 14px; padding: 7px 6px 4px; }
@@ -573,9 +607,11 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
   <div id="bhead">
     <h1 id="bname"></h1><span id="bdates"></span><span id="bfolder" title="The folder this Report is in"></span>
     <span class="grow"></span><span id="btotal"></span>
+    <button id="brefresh" title="Read the Capture file and the machine summaries into this Report">Refresh</button>
+    <button id="bmain" class="bprimary" hidden></button>
   </div>
   <div id="bweek"></div>
-  <div id="bline"><span class="bkey"><i class="sure"></i>recorded</span><span class="bkey"><i></i>≈ estimated from records</span><span class="bkey"><i class="raw"></i>no Project yet</span></div>
+  <div id="bline"></div>
   <div id="bstrip"></div>
 </section>
 <main>
@@ -807,6 +843,9 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     </div>
   </form>
 </div>
+
+<div id="bmenu" popover role="menu"></div>
+<div id="btoast" role="status" hidden><span></span><button title="Take this back (Ctrl+Z)">Undo</button></div>
 
 <div id="promptview" class="modal">
   <div class="dialog wide">

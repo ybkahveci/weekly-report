@@ -177,6 +177,8 @@ export function denseWeek() {
 /* a day's blocks as [name, time], top to bottom */
 export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .bk`)
   .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt').textContent]));
+export const block = (page, day, name) => page.locator(`.bcol[data-date="2026-12-${day}"] .bk`)
+  .filter({ has: page.locator('.bkn', { hasText: name }) });
 /* each Project's figure on the strip */
 export const strip = page => page.locator('#bstrip .bp')
   .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));

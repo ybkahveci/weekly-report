@@ -2222,6 +2222,13 @@ function renderOutline() {
 /* execCommand keeps the edit on the native undo stack (and fires input);
    setRangeText and assigning .value bypass it */
 function replaceRange(ed, start, end, text) {
+  if (bd.on) {
+    /* the board keeps its own history, and its buttons keep the focus */
+    textWillChange();
+    ed.setRangeText(text, start, end, 'end');
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
   ed.focus();
   ed.setSelectionRange(start, end);
   const ok = text
@@ -3528,6 +3535,7 @@ async function loadEvidence(name) {
   const aliases = await readAliases();
   /* a slow read must not put one Report's snapshot under the next */
   if (state.current !== name) return;
+  clearSteps();
   Object.assign(ev, {
     snapshot: parseSnapshot(saved), saved, associations, aliases, undo: [], changed: new Map(),
     ready: true,
@@ -3573,11 +3581,12 @@ async function moveSnapshot(from, to) {
 /* decisions come faster than writes finish; two writes of one file in
    flight could land oldest last, so they run one at a time in call order */
 let evidenceWrites = Promise.resolve();
-function queueWrite(path, text) {
-  const run = evidenceWrites.then(() => writePath(path, text));
+function inTurn(task) {
+  const run = evidenceWrites.then(task);
   evidenceWrites = run.catch(() => {});
   return run;
 }
+const queueWrite = (path, text) => inTurn(() => writePath(path, text));
 
 /* the Report first, so its headings on disk show the snapshot's proposals
    and reopening knows which figures are still untouched; a Report that
@@ -3613,6 +3622,7 @@ async function refreshEvidence({ quiet = false } = {}) {
   const dates = periodDays(name);
   const read = readEvidence({ ...sources, dates, previous: ev.snapshot });
   if (state.current !== name) return;
+  clearSteps();
   ev.snapshot = {
     format: EVIDENCE_FORMAT, refreshed: new Date().toISOString(), ...read,
     decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records, dates),
@@ -3734,14 +3744,23 @@ async function reestimate() {
   }
 }
 
-/* each field merges into what is on disk: another Report or machine may have
-   remembered something since this one opened */
-async function saveAssociations(change) {
-  const next = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
-  for (const [field, value] of Object.entries(change)) next[field] = { ...next[field], ...value };
-  await queueWrite(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
+/* an undefined value forgets its key */
+function mergeAssociations(base, change) {
+  const next = { repos: {}, hints: {}, ...base };
+  for (const [field, value] of Object.entries(change)) {
+    next[field] = Object.fromEntries(Object.entries({ ...next[field], ...value })
+      .filter(([, v]) => v !== undefined));
+  }
   return next;
 }
+
+/* each field merges into what is on disk: another Report or machine may have
+   remembered something since this one opened */
+const saveAssociations = change => inTurn(async () => {
+  const next = mergeAssociations(await readJsonAt(ASSOCIATIONS_FILE, {}), change);
+  await writePath(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
+  return next;
+});
 
 async function rememberAssociation(kind, key, project) {
   const name = state.current;

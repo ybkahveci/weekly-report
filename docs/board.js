@@ -14,8 +14,14 @@
 'use strict';
 
 /* on: the board is the layout; at: the Project chosen on the strip; sel:
-   the chosen block; open: the folds the author opened */
-const bd = { on: false, at: 0, sel: null, side: 'records', open: new Set() };
+   the chosen block, or 'few' for the small places asked about together;
+   alone: small places the author wants to answer one by one; open: the
+   folds the author opened; before: the text an edit is about to replace;
+   acting: a step is changing it */
+const bd = {
+  on: false, at: 0, sel: null, side: 'records', alone: new Set(), open: new Set(),
+  before: null, acting: false, toast: null,
+};
 
 const COLORS = 8;
 /* pixels per minute: an eight-hour day is 240 tall */
@@ -39,12 +45,193 @@ function projectColors(names) {
   return colors;
 }
 
+/* ------------------------------------------------------------------- steps */
+
+/* what can be taken back, latest last, and what was: each holds the text,
+   the decisions and the associations of the moment it returns to */
+const steps = [];
+const undone = [];
+const TYPING_MS = 1000;
+
+function clearSteps() {
+  steps.length = undone.length = 0;
+}
+
+const textWillChange = () => { bd.before = $('editor').value; };
+
+const momentNow = label => ({
+  label, text: $('editor').value, decisions: structuredClone(ev.snapshot?.decisions),
+  proposals: structuredClone(ev.snapshot?.proposals), associations: ev.associations,
+});
+
+/* typing is one step until the author pauses */
+function noteTyping() {
+  if (!bd.on || bd.acting || bd.before === null) return;
+  const last = steps.at(-1);
+  undone.length = 0;
+  if (!last?.typed || Date.now() - last.typed > TYPING_MS) {
+    steps.push({ ...momentNow('typing'), text: bd.before, typed: Date.now() });
+  } else {
+    last.typed = Date.now();
+  }
+  bd.before = null;
+}
+
+/* one change of the decisions, with everything that follows from it.
+   associations: what to remember for every Report, {field: {key: value}} */
+async function takeStep(label, change, associations = null) {
+  if (!ev.snapshot) ev.snapshot = NO_SNAPSHOT();
+  steps.push(momentNow(label));
+  undone.length = 0;
+  acting(() => {
+    change(ev.snapshot.decisions);
+    if (associations) ev.associations = mergeAssociations(ev.associations, associations);
+    proposeDays();
+  });
+  say(label);
+  await keepStep(associations);
+}
+
+function acting(fn) {
+  bd.acting = true;
+  try {
+    fn();
+  } finally {
+    bd.acting = false;
+  }
+}
+
+async function keepStep(associations) {
+  try {
+    if (associations) await saveAssociations(associations);
+    await saveEvidence(state.current, ev.snapshot);
+  } catch (e) {
+    setStatus('Save failed: ' + e.message);
+  }
+}
+
+/* what turns one set of associations into the other */
+function associationsBetween(from, to) {
+  const change = {};
+  for (const field of ['repos', 'hints']) {
+    for (const key of new Set([...Object.keys(from[field] ?? {}), ...Object.keys(to[field] ?? {})])) {
+      if (from[field]?.[key] !== to[field]?.[key]) (change[field] ??= {})[key] = to[field]?.[key];
+    }
+  }
+  return Object.keys(change).length ? change : null;
+}
+
+async function moveInTime(from, to) {
+  const moment = from.pop();
+  if (!moment) return;
+  to.push(momentNow(moment.label));
+  const associations = associationsBetween(ev.associations, moment.associations);
+  acting(() => {
+    if (ev.snapshot && moment.decisions) {
+      Object.assign(ev.snapshot, { decisions: moment.decisions, proposals: moment.proposals });
+    }
+    ev.associations = moment.associations;
+    setText($('editor'), moment.text);
+    renderOutline();
+  });
+  say(null);
+  await keepStep(associations);
+}
+const undoStep = () => moveInTime(steps, undone);
+const redoStep = () => moveInTime(undone, steps);
+
+const TOAST_MS = 6000;
+let toastTimer = null;
+function say(text) {
+  bd.toast = text;
+  clearTimeout(toastTimer);
+  $('btoast').hidden = !text;
+  $('btoast').firstElementChild.textContent = text ?? '';
+  if (text) toastTimer = setTimeout(() => say(null), TOAST_MS);
+}
+
+/* ------------------------------------------------------------------ places */
+
 const placeOf = r => (r.kind === 'capture' ? r.id : r.repo);
+
+/* where records without a Project come from: [{place, records}], each a repo,
+   a working directory or one note */
+function openPlaces(placed) {
+  const places = new Map();
+  for (const p of placed) {
+    if (p.project || p.ignored) continue;
+    const place = placeOf(p.record);
+    places.set(place, [...(places.get(place) ?? []), p.record]);
+  }
+  return [...places].map(([place, records]) => ({ place, records }));
+}
+
+/* many places with a record or two are one question */
+function fewPlaces(places) {
+  const few = places.filter(p => p.records[0].kind !== 'capture' && p.records.length <= 2 &&
+    !bd.alone.has(p.place));
+  return few.length > 2 ? few : [];
+}
+
+/* the places the chosen block asks about, or nothing */
+function askedPlaces(places) {
+  if (bd.sel === 'few') return fewPlaces(places);
+  const [, kind, ...place] = (bd.sel ?? '').split('|');
+  return kind === 'r' ? places.filter(p => p.place === place.join('|')) : [];
+}
+
+function askNext() {
+  const places = openPlaces(placedEvidence());
+  const few = fewPlaces(places);
+  const next = places.find(p => !few.includes(p));
+  bd.sel = next ? blockIdOf(next) : few.length ? 'few' : null;
+}
+const blockIdOf = p => `${p.records[0].date}|r|${p.place}`;
+
+/* a repo's answer holds for every Report; a note's for its own entry */
+function answerPlaces(project) {
+  const asked = askedPlaces(openPlaces(placedEvidence()));
+  if (!asked.length) return;
+  const repos = {};
+  const notes = {};
+  for (const { place, records } of asked) {
+    if (records[0].kind === 'capture') notes[place] = project;
+    else repos[place] = project;
+  }
+  const label = asked.length > 1 ? `${asked.length} places go to ${project} from now on`
+    : asked[0].records[0].kind === 'capture' ? `Placed under ${project}`
+      : `${asked[0].place} goes to ${project} from now on`;
+  takeStep(label, d => {
+    Object.assign(d.assign, notes);
+    /* an exception made earlier would hide the rule just given */
+    for (const { records } of asked) for (const r of records) if (!(r.id in notes)) delete d.assign[r.id];
+  }, Object.keys(repos).length ? { repos } : null);
+  bd.at = projectIndex(project);
+  askNext();
+  renderBoard();
+}
+
+function leaveOutPlaces() {
+  const asked = askedPlaces(openPlaces(placedEvidence()));
+  if (!asked.length) return;
+  const ids = asked.flatMap(p => p.records.map(r => r.id));
+  takeStep(`${plural(ids.length, 'record')} left out of this Report`, d => { d.ignore.push(...ids); });
+  askNext();
+  renderBoard();
+}
+
+const projectIndex = name =>
+  splitSections($('editor').value).sections.findIndex(s => parseHeading(s.name).name === name);
+
+const moveRecords = (records, project) => takeStep(
+  records.length === 1 ? `Moved to ${project}` : `${plural(records.length, 'record')} moved to ${project}`,
+  d => { for (const r of records) d.assign[r.id] = project; });
 
 /* the Report's dates with their blocks, one per Project and one per place
    that has no Project yet: [{date, blocks: [{id, project, place, minutes,
    timed, records}], minutes}] */
 function boardDates({ per, placed }) {
+  const few = new Set(fewPlaces(openPlaces(placed)).map(p => p.place));
   return periodDays(state.current).map(date => {
     const on = name => per.get(name)?.dates.find(d => d.date === date);
     const records = placed.filter(p => !p.ignored && p.record.date === date);
@@ -57,16 +244,21 @@ function boardDates({ per, placed }) {
         timed: d.timed, records: records.filter(p => p.project === name).map(p => p.record),
       });
     }
-    const loose = records.filter(p => !p.project).map(p => p.record);
-    const places = [...new Set(loose.map(placeOf))].map(place => {
-      const mine = loose.filter(r => placeOf(r) === place);
-      return { place, mine, timed: mine.reduce((s, r) => s + (r.minutes ?? 0), 0) };
-    });
-    const untimed = places.filter(x => !x.timed).length;
-    for (const { place, mine, timed } of places) {
+    const places = openPlaces(records)
+      .map(p => ({ ...p, timed: p.records.reduce((s, r) => s + (r.minutes ?? 0), 0) }));
+    const share = (on(null)?.share ?? 0) / places.filter(p => !p.timed).length;
+    const small = places.filter(p => few.has(p.place));
+    for (const p of places.filter(p => !small.includes(p))) {
       blocks.push({
-        id: `${date}|r|${place}`, project: null, place, records: mine, timed,
-        minutes: timed || (on(null)?.share ?? 0) / untimed,
+        id: `${date}|r|${p.place}`, project: null, place: p.place, records: p.records,
+        timed: p.timed, minutes: p.timed || share,
+      });
+    }
+    if (small.length) {
+      blocks.push({
+        id: 'few', project: null, place: small.length > 1 ? `${small.length} other places` : small[0].place,
+        records: small.flatMap(p => p.records), names: small.map(p => p.place),
+        timed: 0, minutes: small.length * share,
       });
     }
     return { date, blocks, minutes: blocks.reduce((s, b) => s + b.minutes, 0) };
@@ -123,8 +315,8 @@ const LINE = 17;
 const placeName = b => (b.records[0].kind === 'capture' ? b.records[0].text : b.place);
 
 /* as many lines as the block has room for, the last one counting the rest */
-function blockLines(records, room) {
-  const lines = gist(records);
+function blockLines({ records, names }, room) {
+  const lines = names?.length > 1 ? names.map(name => ({ label: null, records: [{ text: name }] })) : gist(records);
   const shown = lines.length > room ? lines.slice(0, Math.max(0, room - 1)) : lines;
   const rest = lines.slice(shown.length).reduce((s, l) => s + l.records.length, 0);
   const html = shown.map(l => (l.label
@@ -145,7 +337,7 @@ function blockHtml(b, colors) {
     `title="${esc(b.records.map(r => r.text).join('\n'))}" style="height:${height}px` +
     `${b.project ? `;--t:var(--c${colors[b.project] + 1})` : ''}">` +
     `<span class="bkh"><span class="bkn">${esc(name)}</span><span class="bkt">${timeText(b)}</span></span>` +
-    `${blockLines(b.records, room)}</button>`;
+    `${blockLines(b, room)}</button>`;
 }
 
 function columnHtml(c, colors) {
@@ -167,12 +359,14 @@ const RECORD_ICONS = {
   capture: '<path d="M3 13l1-3 7-7 2 2-7 7z"/>',
 };
 
-function recordHtml(r, withPlace) {
-  const meta = [r.minutes == null ? '' : durationText(r.minutes), withPlace && r.repo ? r.repo : '']
-    .filter(Boolean).join(' · ');
+function recordHtml(r, withPlace, out = false) {
+  const meta = [sameWorkAs(r) ? 'counted once' : '', r.minutes == null ? '' : durationText(r.minutes),
+    withPlace && r.repo ? r.repo : ''].filter(Boolean).join(' · ');
   return `<div class="brec" data-record="${esc(r.id)}">` +
     `<svg viewBox="0 0 16 16" aria-hidden="true">${RECORD_ICONS[r.kind]}</svg>` +
-    `<span class="brt">${esc(r.text)}</span>${meta ? `<span class="brm">${esc(meta)}</span>` : ''}</div>`;
+    `<span class="brt">${esc(r.text)}</span>${meta ? `<span class="brm">${esc(meta)}</span>` : ''}` +
+    (out ? '<button data-restore>Count it again</button>'
+      : '<button data-more aria-haspopup="menu" aria-label="More" title="What else to do with this record"></button>') + '</div>';
 }
 
 /* the chosen Project's records by date, folded as in its blocks */
@@ -203,6 +397,16 @@ function recordsHtml(name, dates) {
   }).join('') || '<p class="bnone">Nothing recorded for this Project in this period.</p>';
 }
 
+/* records left out belong to no Project any more, so every list ends with them */
+function leftOutHtml() {
+  const out = placedEvidence().filter(p => p.ignored).map(p => p.record);
+  if (!out.length) return '';
+  const open = bd.open.has('out');
+  return `<button class="bfold" data-fold="out" aria-expanded="${open}"><span>Left out</span>` +
+    `<span class="brm">${plural(out.length, 'record')}</span></button>` +
+    (open ? `<div class="bin">${out.map(r => recordHtml(r, true, true)).join('')}</div>` : '');
+}
+
 function renderSide(name, dates) {
   const count = dates.reduce((s, c) => s + (c.blocks.find(b => b.project === name)?.records.length ?? 0), 0);
   $('pwrap').classList.toggle('records', bd.side === 'records');
@@ -212,19 +416,53 @@ function renderSide(name, dates) {
   const list = $('brecords');
   const key = `${state.current}|${name}`;
   const top = list.dataset.key === key ? list.scrollTop : 0;
-  list.innerHTML = recordsHtml(name, dates);
+  list.innerHTML = recordsHtml(name, dates) + leftOutHtml();
   list.dataset.key = key;
   list.scrollTop = top;
 }
 
-function stripHtml(heads, proposals, colors) {
+/* while something waits for a Project, the strip is where it is answered */
+function stripHtml(heads, proposals, colors, asked) {
   return heads.map((h, i) => {
     const days = h.state === 'malformed' ? null : daysOf(h, proposals);
-    return `<button class="bp${i === bd.at ? ' on' : ''}" data-at="${i}" style="--t:var(--c${colors[h.name] + 1})">` +
-      `<span class="bpd">${days === null ? '?' : fmtNum(days)}</span>` +
-      `<span class="bpw"><span class="bpn">${esc(h.name)}</span>` +
-      `<small>${h.state === 'confirmed' ? 'confirmed' : 'not confirmed'}</small></span></button>`;
+    const note = asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
+      : h.state === 'confirmed' ? 'confirmed' : 'not confirmed';
+    return `<button class="bp${i === bd.at && !asked.length ? ' on' : ''}" data-at="${i}" ` +
+      `style="--t:var(--c${colors[h.name] + 1})"><span class="bpd">${days === null ? '?' : fmtNum(days)}</span>` +
+      `<span class="bpw">${asked.length && i < 9 ? `<kbd>${i + 1}</kbd>` : ''}<span class="bpn">${esc(h.name)}</span>` +
+      `<small>${note}</small></span></button>`;
   }).join('');
+}
+
+const KEY = '<span class="bkey"><i class="sure"></i>recorded</span>' +
+  '<span class="bkey"><i></i>≈ estimated from records</span><span class="bkey"><i class="raw"></i>no Project yet</span>';
+
+/* the line under the board: the question, what is chosen, or the key */
+function lineHtml(asked, chosen, names) {
+  if (asked.length > 1) {
+    return `<b>Where do these ${asked.length} belong?</b><span class="bchips">${asked.map(p =>
+      `<button data-alone="${esc(p.place)}" title="Ask about it on its own: ${esc(p.records.map(r => r.text).join('; '))}">` +
+      `${esc(p.place)}</button>`).join('')}</span><span class="grow"></span><button data-out>Not for the Report</button>`;
+  }
+  if (asked.length) {
+    const [{ place, records }] = asked;
+    const note = records[0].kind === 'capture';
+    return `<b>Where does ${note ? `“${esc(records[0].text)}”` : esc(place)} belong?</b><span>` +
+      (note ? 'Pick a Project below.' : `Pick a Project below: ${records.length === 1 ? 'its record goes'
+        : `all ${records.length} records go`} there, now and in later weeks.`) +
+      '</span><span class="grow"></span><button data-out>Not for the Report</button>';
+  }
+  if (chosen) {
+    const { b, date } = chosen;
+    const estimated = b.records.filter(r => r.minutes == null).length;
+    return `<b>${workDay(date).label}, ${esc(b.project)}: ${timeText(b) || 'no time'}</b><span>` +
+      [b.timed ? `${durationText(b.timed)} recorded` : '',
+        b.minutes > b.timed ? `${aboutText(b.minutes - b.timed)} estimated from ${plural(estimated, 'record')}` : '']
+        .filter(Boolean).join(', ') + '</span><span class="grow"></span>' +
+      `<select data-move title="Give this day's records to another Project"><option value="">Move to…</option>${
+        names.filter(n => n !== b.project).map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
+  }
+  return KEY;
 }
 
 function renderBoard() {
@@ -242,15 +480,25 @@ function renderBoard() {
     $('pwrap').classList.remove('records');
     return;
   }
+  if (bd.file !== file) Object.assign(bd, { file, at: 0, sel: null, alone: new Set(), open: new Set() });
   const { heads, per, proposals } = currentEstimate();
   bd.at = Math.max(0, Math.min(bd.at, heads.length - 1));
   const colors = projectColors(heads.map(h => h.name));
-  const every = boardDates({ per, placed: placedEvidence() });
+  const placed = placedEvidence();
+  const places = openPlaces(placed);
+  const asked = askedPlaces(places);
+  const every = boardDates({ per, placed });
   const dates = every.filter(c => workDay(c.date).weekday || c.blocks.length);
   $('bweek').style.gridTemplateColumns = dates
     .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
   $('bweek').innerHTML = dates.map(c => columnHtml(c, colors)).join('');
-  $('bstrip').innerHTML = stripHtml(heads, proposals, colors);
+  const chosen = every.flatMap(c => c.blocks.filter(b => b.project && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
+  $('bline').classList.toggle('ask', asked.length > 0);
+  $('bline').innerHTML = lineHtml(asked, chosen, heads.map(h => h.name));
+  $('bstrip').classList.toggle('ask', asked.length > 0);
+  $('bstrip').innerHTML = stripHtml(heads, proposals, colors, asked);
+  $('bmain').hidden = !places.length;
+  $('bmain').textContent = `Place ${plural(places.length, 'thing')}`;
   renderSide(heads[bd.at]?.name, every);
   const total = heads.reduce((s, h) => s + (daysOf(h, proposals) ?? 0), 0);
   const due = dueDays(every);
@@ -260,13 +508,156 @@ function renderBoard() {
 /* a block leads to its Project and, in the list, to its day */
 function chooseBlock(id) {
   bd.sel = bd.sel === id ? null : id;
-  const name = bd.sel?.split('|')[1] === 'p' ? bd.sel.split('|').slice(2).join('|') : null;
-  if (name) {
-    bd.at = splitSections($('editor').value).sections.findIndex(s => parseHeading(s.name).name === name);
-    bd.side = 'records';
-  }
+  const name = projectOf(bd.sel);
+  if (name) Object.assign(bd, { at: projectIndex(name), side: 'records' });
   renderBoard();
   document.querySelector('#brecords .bday.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+const projectOf = id => (id?.split('|')[1] === 'p' ? id.split('|').slice(2).join('|') : null);
+
+/* the strip's Project i: the answer to a question, or the one to look at */
+function chooseProject(i) {
+  const heads = splitSections($('editor').value).sections;
+  if (!heads[i]) return;
+  if (askedPlaces(openPlaces(placedEvidence())).length) {
+    answerPlaces(parseHeading(heads[i].name).name);
+    return;
+  }
+  Object.assign(bd, { at: i, sel: null });
+  renderBoard();
+}
+
+const recordById = id => ev.snapshot?.records.find(r => r.id === id);
+
+/* the rarer things to do with one record */
+function openRecordMenu(anchor, record) {
+  const placed = placedEvidence();
+  const project = placed.find(p => p.record.id === record.id)?.project;
+  const names = [...new Set(currentEstimate().heads.map(h => h.name))].filter(n => n !== project);
+  const others = sameWorkAs(record) ? [] : placed.filter(p => p.project === project &&
+    p.record.date === record.date && p.record.id !== record.id).map(p => p.record);
+  const item = (label, act) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => { $('bmenu').hidePopover(); act(); };
+    return b;
+  };
+  const head = text => Object.assign(document.createElement('h4'), { textContent: text });
+  $('bmenu').replaceChildren(
+    head('Move to'), ...names.map(n => item(n, () => moveRecords([record], n))),
+    ...(others.length ? [head('Same work as'), ...others.map(o => item(o.text,
+      () => takeStep('Counted once', d => { d.same.push([record.id, o.id]); })))] : []),
+    ...(sameWorkAs(record) ? [item('Count it on its own',
+      () => takeStep('Counted on its own', d => { d.same = d.same.filter(ids => !ids.includes(record.id)); }))] : []),
+    item('Leave it out of this Report', () => takeStep('Left out of this Report', d => {
+      delete d.assign[record.id];
+      d.same = d.same.filter(ids => !ids.includes(record.id));
+      d.ignore.push(record.id);
+    })));
+  $('bmenu').showPopover();
+  const at = anchor.getBoundingClientRect();
+  const box = $('bmenu').getBoundingClientRect();
+  $('bmenu').style.left = `${Math.max(8, at.right - box.width)}px`;
+  $('bmenu').style.top = `${Math.max(8, Math.min(at.bottom + 2, innerHeight - box.height - 8))}px`;
+  $('bmenu').querySelector('button')?.focus();
+}
+
+/* a block dropped on a Project of the strip goes there */
+function startBlockDrag(e) {
+  const block = e.target.closest('.bk');
+  if (!block || e.button) return;
+  const from = { x: e.clientX, y: e.clientY };
+  let ghost = null;
+  const under = m => document.elementsFromPoint(m.clientX, m.clientY)
+    .map(n => n.closest('#bstrip .bp')).find(Boolean);
+  const move = m => {
+    if (!ghost) {
+      if (Math.hypot(m.clientX - from.x, m.clientY - from.y) < 7) return;
+      ghost = block.cloneNode(true);
+      ghost.classList.add('ghost');
+      ghost.style.width = `${block.offsetWidth}px`;
+      document.body.append(ghost);
+      $('bstrip').classList.add('drop');
+    }
+    ghost.style.left = `${m.clientX - 40}px`;
+    ghost.style.top = `${m.clientY - 14}px`;
+    const hot = under(m);
+    for (const b of $('bstrip').children) b.classList.toggle('hot', b === hot);
+  };
+  const stop = m => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+    if (!ghost) return;
+    ghost.remove();
+    $('bstrip').classList.remove('drop');
+    /* the click that ends a drag is not a choice */
+    addEventListener('click', c => c.stopPropagation(), { capture: true, once: true });
+    setTimeout(() => dispatchEvent(new Event('click')));
+    const to = m.type === 'pointerup' && under(m);
+    if (!to) { renderBoard(); return; }
+    const name = parseHeading(splitSections($('editor').value).sections[to.dataset.at].name).name;
+    if (projectOf(block.dataset.id)) {
+      moveRecords(boardRecords(block.dataset.id), name);
+      bd.sel = null;
+    } else {
+      bd.sel = block.dataset.id;
+      answerPlaces(name);
+    }
+    renderBoard();
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
+/* the records of a Project's block */
+function boardRecords(id) {
+  const date = id.split('|')[0];
+  return placedEvidence().filter(p => p.project === projectOf(id) && p.record.date === date).map(p => p.record);
+}
+
+/* the block beside the chosen one: dx columns along, dy blocks down */
+function moveChoice(dx, dy) {
+  const cols = [...$('bweek').children].map(c => [...c.querySelectorAll('.bk')].map(b => b.dataset.id));
+  let col = cols.findIndex(c => c.includes(bd.sel));
+  let row = col < 0 ? 0 : cols[col].indexOf(bd.sel) + dy;
+  if (col < 0) [col, dx] = [-1, 1];
+  if (dx) {
+    do col += dx; while (cols[col] && !cols[col].length);
+  }
+  if (!cols[col]) return;
+  row = Math.max(0, Math.min(row, cols[col].length - 1));
+  if (cols[col][row] === bd.sel) return;
+  bd.sel = null;
+  chooseBlock(cols[col][row]);
+}
+
+const MOVES = {
+  ArrowLeft: [-1, 0], h: [-1, 0], ArrowRight: [1, 0], l: [1, 0],
+  ArrowUp: [0, -1], k: [0, -1], ArrowDown: [0, 1], j: [0, 1],
+};
+
+function boardKeydown(e) {
+  if (!bd.on || document.querySelector('.modal.open, #histview.open')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && /^[zy]$/i.test(e.key)) {
+    e.preventDefault();
+    if (e.shiftKey || e.key.toLowerCase() === 'y') redoStep();
+    else undoStep();
+    return;
+  }
+  if (mod || e.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) || e.target.closest('#bmenu')) return;
+  if (e.key === 'Escape') {
+    bd.sel = null;
+    renderBoard();
+  } else if (/^[1-9]$/.test(e.key)) chooseProject(e.key - 1);
+  else if (e.key === 'x') leaveOutPlaces();
+  else if (e.key === 'u') undoStep();
+  else if (MOVES[e.key]) moveChoice(...MOVES[e.key]);
+  else return;
+  e.preventDefault();
 }
 
 function showBoard(on) {
@@ -284,11 +675,36 @@ function initBoard() {
   $('layout').addEventListener('click', () => showBoard(!bd.on));
   $('bstrip').addEventListener('click', e => {
     const b = e.target.closest('[data-at]');
+    if (b) chooseProject(Number(b.dataset.at));
+  });
+  $('bweek').addEventListener('pointerdown', startBlockDrag);
+  $('bmain').addEventListener('click', () => {
+    askNext();
+    renderBoard();
+  });
+  $('bline').addEventListener('click', e => {
+    const b = e.target.closest('button');
     if (!b) return;
-    bd.at = Number(b.dataset.at);
+    if ('out' in b.dataset) leaveOutPlaces();
+    else if (b.dataset.alone) {
+      bd.alone.add(b.dataset.alone);
+      const place = openPlaces(placedEvidence()).find(p => p.place === b.dataset.alone);
+      bd.sel = blockIdOf(place);
+      renderBoard();
+    }
+  });
+  $('bline').addEventListener('change', e => {
+    if (!('move' in e.target.dataset) || !e.target.value) return;
+    const { value } = e.target;
+    moveRecords(boardRecords(bd.sel), value);
     bd.sel = null;
     renderBoard();
   });
+  $('btoast').lastElementChild.addEventListener('click', undoStep);
+  $('brefresh').addEventListener('click', () => $('ev-refresh').click());
+  $('editor').addEventListener('beforeinput', textWillChange);
+  $('editor').addEventListener('input', noteTyping);
+  document.addEventListener('keydown', boardKeydown);
   $('bweek').addEventListener('click', e => {
     const b = e.target.closest('.bk');
     if (b) chooseBlock(b.dataset.id);
@@ -300,10 +716,16 @@ function initBoard() {
     renderBoard();
   });
   $('brecords').addEventListener('click', e => {
-    const b = e.target.closest('[data-fold]');
+    const b = e.target.closest('button');
     if (!b) return;
-    if (!bd.open.delete(b.dataset.fold)) bd.open.add(b.dataset.fold);
-    renderBoard();
+    const record = recordById(b.closest('[data-record]')?.dataset.record);
+    if (b.dataset.fold) {
+      if (!bd.open.delete(b.dataset.fold)) bd.open.add(b.dataset.fold);
+      renderBoard();
+    } else if ('more' in b.dataset) openRecordMenu(b, record);
+    else if ('restore' in b.dataset) {
+      takeStep('Counted again', d => { d.ignore = d.ignore.filter(id => id !== record.id); });
+    }
   });
   showBoard(localStorage.getItem('layout') === 'board');
 }
