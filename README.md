@@ -81,9 +81,15 @@ an idle one. Each machine writes only its own file, and each run rewrites
 it from scratch.
 
 ```sh
+python3 weekly-evidence.py install    # hourly and at login, from now on
 python3 weekly-evidence.py            # write the summary now
 python3 weekly-evidence.py sources    # what it reads and what is off
+python3 weekly-evidence.py uninstall  # stop; written summaries stay
 ```
+
+`install` copies the helper to `~/.local/share/weekly-report/`, so the
+download can go, and sets up a systemd user timer that also catches up a
+run missed while the machine was off. Installing again replaces it.
 
 It reads the same setting file as `capture`; two more keys apply:
 

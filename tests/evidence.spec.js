@@ -287,3 +287,66 @@ test('a session tool turned off is never read; an unreadable one says why', asyn
     await chmod(join(home, '.claude', 'projects', '-work-locked'), 0o755);
   }
 });
+
+/* systemctl stands in for systemd: it only logs how it was called */
+async function fakeSystemd() {
+  const bin = join(home, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'systemctl'), '#!/bin/sh\necho "$*" >> "$HOME/systemctl.log"\n', { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+const unitDir = () => join(config, 'systemd', 'user');
+const calls = async () => (await readFile(join(home, 'systemctl.log'), 'utf8').catch(() => ''))
+  .split('\n').filter(Boolean);
+
+test('install schedules the helper hourly and at login, once', async () => {
+  const systemd = await fakeSystemd();
+  commit(await repo('alpha'), 'Bench work', noon(1));
+  const run = helper(['install'], systemd);
+  expect(run.stderr).toBe('');
+  expect(run.status).toBe(0);
+  expect(run.stdout).toContain('on   repo     alpha');
+  expect(run.stdout).toContain(join(config, 'weekly-report', 'config'));
+  expect(helper(['install'], systemd).status).toBe(0);
+
+  expect((await readdir(unitDir())).sort()).toEqual(['weekly-evidence.service', 'weekly-evidence.timer']);
+  const timer = await readFile(join(unitDir(), 'weekly-evidence.timer'), 'utf8');
+  expect(timer).toMatch(/^OnCalendar=hourly$/m);
+  expect(timer).toMatch(/^Persistent=true$/m);
+  expect(timer).toMatch(/^OnStartupSec=\S+$/m);
+  expect(timer).toMatch(/^WantedBy=timers\.target$/m);
+  expect(await calls()).toEqual(Array(2).fill(['--user daemon-reload', '--user enable --now weekly-evidence.timer']).flat());
+
+  /* what the timer starts works without the downloaded file */
+  const service = await readFile(join(unitDir(), 'weekly-evidence.service'), 'utf8');
+  const [, exec] = service.match(/^ExecStart=(.*)$/m);
+  const [python, script, ...args] = [...exec.matchAll(/"([^"]*)"/g)].map(m => m[1]);
+  expect(await readFile(script, 'utf8')).toBe(await readFile(HELPER, 'utf8'));
+  await rm(join(reports, '.weekly-report'), { recursive: true });
+  const started = spawnSync(python, [script, ...args], { encoding: 'utf8', env: env() });
+  expect(started.status).toBe(0);
+  expect((await summary()).commits.map(c => c.subject)).toEqual(['Bench work']);
+});
+
+test('uninstall removes the timer and its service', async () => {
+  const systemd = await fakeSystemd();
+  expect(helper(['install'], systemd).status).toBe(0);
+  const service = await readFile(join(unitDir(), 'weekly-evidence.service'), 'utf8');
+  const script = [...service.match(/^ExecStart=(.*)$/m)[1].matchAll(/"([^"]*)"/g)][1][1];
+
+  const run = helper(['uninstall'], systemd);
+  expect(run.status).toBe(0);
+  expect(await readdir(unitDir())).toEqual([]);
+  expect(existsSync(script)).toBe(false);
+  expect((await calls()).slice(2)).toEqual(['--user disable --now weekly-evidence.timer', '--user daemon-reload']);
+});
+
+test('install without the setting refuses and installs nothing', async () => {
+  const systemd = await fakeSystemd();
+  await rm(join(config, 'weekly-report', 'config'));
+  const run = helper(['install'], systemd);
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain(join(config, 'weekly-report', 'config'));
+  expect(existsSync(unitDir())).toBe(false);
+  expect(await calls()).toEqual([]);
+});

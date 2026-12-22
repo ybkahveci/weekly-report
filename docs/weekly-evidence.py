@@ -10,7 +10,9 @@
 # diff or transcript reaches the synced folder. Each run rewrites the file
 # from current sources, and each machine writes only its own file.
 #
-# Usage: weekly-evidence.py [run | sources]
+# Usage: weekly-evidence.py [run | sources | install | uninstall]
+#   install copies the helper beside the user's data and schedules it with
+#   a systemd user timer, hourly and at login; uninstall removes both.
 #   The setting file, ${XDG_CONFIG_HOME:-~/.config}/weekly-report/config,
 #   holds one "key = value" per line: "reports" names the Reports folder,
 #   "work" the directory holding the repos (default ~/work) and "off" a
@@ -22,6 +24,7 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -37,7 +40,30 @@ FORMAT = 1
 WINDOW_DAYS = 30
 FIRST_LENGTH = 120
 EXAMPLE = '"reports = ~/OneDrive/Documents/weekly-reports"'
-USAGE = "usage: weekly-evidence.py [run | sources]"
+USAGE = "usage: weekly-evidence.py [run | sources | install | uninstall]"
+UNIT = "weekly-evidence"
+# OnStartupSec counts from the start of the user's service manager, which
+# is login; Persistent runs at once an hour that passed while switched off
+TIMER = """\
+[Unit]
+Description=Summarise weekly-report evidence hourly and at login
+
+[Timer]
+OnStartupSec=1min
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+SERVICE = """\
+[Unit]
+Description=Summarise this machine's evidence into the Reports folder
+
+[Service]
+Type=oneshot
+{environment}ExecStart={command}
+"""
 
 # under the home directory; each tool keeps one file per top-level session
 # directly in a directory named after its working directory, and subagent
@@ -56,8 +82,8 @@ COMMAND = re.compile(
 )
 
 
-class SettingError(Exception):
-    pass
+class Refusal(Exception):
+    """The command changed nothing; the message says why."""
 
 
 class Unreadable(Exception):
@@ -85,23 +111,21 @@ def setting_path() -> Path:
 
 def read_setting(path: Path) -> Setting:
     if not path.is_file():
-        raise SettingError(f"no setting file {path}; add a line such as {EXAMPLE}")
+        raise Refusal(f"no setting file {path}; add a line such as {EXAMPLE}")
     values = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         key, sep, value = line.partition("=")
         if sep and not key.lstrip().startswith("#"):
             values[key.strip()] = value.strip()
     if not values.get("reports"):
-        raise SettingError(
-            f"{path} names no Reports folder; add a line such as {EXAMPLE}"
-        )
+        raise Refusal(f"{path} names no Reports folder; add a line such as {EXAMPLE}")
     reports = Path(values["reports"]).expanduser()
     # sync creates the folder; creating it here would hide a wrong setting
     if not reports.is_dir():
-        raise SettingError(f"Reports folder {reports}, named in {path}, does not exist")
+        raise Refusal(f"Reports folder {reports}, named in {path}, does not exist")
     work = Path(values.get("work") or "~/work").expanduser()
     if not work.is_dir():
-        raise SettingError(f"work directory {work}, named in {path}, does not exist")
+        raise Refusal(f"work directory {work}, named in {path}, does not exist")
     off = {name.strip() for name in values.get("off", "").split(",") if name.strip()}
     return Setting(reports, work, off)
 
@@ -343,18 +367,80 @@ def sources(setting: Setting) -> int:
     return 0
 
 
-COMMANDS = {"run": run, "sources": sources}
+def unit_dir() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "systemd" / "user"
+
+
+def installed_copy() -> Path:
+    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    return Path(base) / "weekly-report" / "weekly-evidence.py"
+
+
+def unit_word(word: str) -> str:
+    escaped = word.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
+def systemctl(*args: str) -> None:
+    subprocess.run(["systemctl", "--user", *args], check=True)
+
+
+def install(setting: Setting) -> int:
+    if not shutil.which("systemctl"):
+        raise Refusal("install needs systemd, and systemctl is not on PATH")
+    # the timer must keep working after the downloaded file is cleaned away
+    copy = installed_copy()
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    if Path(__file__).resolve() != copy.resolve():
+        shutil.copyfile(__file__, copy)
+    environment = ""
+    if config_home := os.environ.get("XDG_CONFIG_HOME"):
+        environment = f"Environment={unit_word('XDG_CONFIG_HOME=' + config_home)}\n"
+    command = " ".join(unit_word(w) for w in (sys.executable, str(copy), "run"))
+    units = unit_dir()
+    units.mkdir(parents=True, exist_ok=True)
+    service = SERVICE.format(environment=environment, command=command)
+    (units / f"{UNIT}.service").write_text(service, encoding="utf-8")
+    (units / f"{UNIT}.timer").write_text(TIMER, encoding="utf-8")
+    systemctl("daemon-reload")
+    systemctl("enable", "--now", f"{UNIT}.timer")
+    print(f"scheduled {copy} hourly and at login; it reads:")
+    sources(setting)
+    print(f'turn a source off with "off = NAME" in {setting_path()}')
+    return run(setting)
+
+
+def uninstall() -> int:
+    timer = unit_dir() / f"{UNIT}.timer"
+    if timer.exists():
+        systemctl("disable", "--now", timer.name)
+    for path in (timer, unit_dir() / f"{UNIT}.service", installed_copy()):
+        path.unlink(missing_ok=True)
+    if shutil.which("systemctl"):
+        systemctl("daemon-reload")
+    print("removed the schedule; the summaries already written stay")
+    return 0
+
+
+COMMANDS = {"run": run, "sources": sources, "install": install}
 
 
 def main(argv: list[str]) -> int:
     command = argv[0] if argv else "run"
-    if len(argv) > 1 or command not in COMMANDS:
+    if len(argv) > 1 or command not in (*COMMANDS, "uninstall"):
         print(USAGE, file=sys.stderr)
         return 2
     try:
+        # uninstall must work even after the setting is gone
+        if command == "uninstall":
+            return uninstall()
         return COMMANDS[command](read_setting(setting_path()))
-    except SettingError as e:
+    except Refusal as e:
         print(f"weekly-evidence: {e}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as e:
+        print(f"weekly-evidence: {' '.join(e.cmd)} failed", file=sys.stderr)
         return 1
 
 
