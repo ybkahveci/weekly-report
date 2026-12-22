@@ -13,7 +13,8 @@
 
 'use strict';
 
-/* on: the board is the layout; at: the Project chosen on the strip; sel:
+/* on: the board is the layout; at: the Project chosen on the strip; week:
+   which week of the Report shows, from 0; sel:
    the chosen block, or 'few' for the small places asked about together;
    free: the days whose empty time is asked about; amount: how many minutes
    of it, or null for all; leave: the kind of leave that waits for its
@@ -27,7 +28,7 @@
    to replace;
    acting: a step is changing it */
 const bd = {
-  on: false, at: 0, sel: null, free: [], amount: null, leave: null, kinds: null, role: null, side: 'records', markdown: false, pane: null, alone: new Set(), open: new Set(),
+  on: false, at: 0, week: 0, sel: null, free: [], amount: null, leave: null, kinds: null, role: null, side: 'records', markdown: false, pane: null, alone: new Set(), open: new Set(),
   folded: null, before: null, acting: false, toast: null,
 };
 
@@ -866,7 +867,7 @@ function blockLines({ records, names }, room) {
 
 /* a Project's block whose work has no time: nothing was left of the day, or
    it was a weekend, and only the author knows */
-const asksTime = b => b.project && !b.leave && !b.minutes;
+const asksTime = b => Boolean(b.project && !b.leave && !b.minutes);
 const ANSWERS = [60, 120, 240];
 
 function blockHtml(b, colors) {
@@ -1124,7 +1125,7 @@ function renderBoard() {
   $('bprev').disabled = here < 1;
   $('bnext').disabled = here < 0 || here >= order.length - 1;
   if (!weeks) {
-    for (const id of ['bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold', 'bpadd']) $(id).hidden = true;
+    for (const id of ['bspan', 'bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold', 'bpadd']) $(id).hidden = true;
     $('bnote').textContent = '';
     for (const id of ['btotal', 'bstrip', 'btabs', 'brecords']) draw($(id), '');
     $('pwrap').classList.remove('records');
@@ -1133,7 +1134,7 @@ function renderBoard() {
   }
   if (bd.file !== file) {
     Object.assign(bd, {
-      file, at: 0, sel: null, free: [], leave: null, kinds: null, alone: new Set(), open: new Set(), folded: null,
+      file, at: 0, week: 0, sel: null, free: [], leave: null, kinds: null, alone: new Set(), open: new Set(), folded: null,
     });
     /* read ahead, so the choices do not move under the pointer later */
     readLeaveKinds().then(kinds => {
@@ -1149,16 +1150,23 @@ function renderBoard() {
   const places = openPlaces(placed);
   const asked = askedPlaces(places);
   const every = boardDates({ per, placed });
-  const dates = every.filter(c => workDay(c.date).weekday || c.blocks.length);
+  const shown = every.filter(c => workDay(c.date).weekday || c.blocks.length);
+  const weekOf = date => Math.floor(every.findIndex(c => c.date === date) / 7);
+  /* a question or a choice brings its own week up */
+  const chosenDate = every.find(c => c.blocks.some(b => b.id === bd.sel && b.id !== 'few'))?.date;
+  if (chosenDate && bd.shownFor !== bd.sel) bd.week = weekOf(chosenDate);
+  bd.shownFor = bd.sel;
+  const dates = shown.filter(c => weekOf(c.date) === bd.week);
+  draw($('bspan'), spanHtml(every, weeks));
   $('bpadd').hidden = false;
   $('bweek').style.gridTemplateColumns = dates
     .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
   draw($('bweek'), dates.map(c => columnHtml(c, colors)).join(''));
   const chosen = every.flatMap(c => c.blocks.filter(b => b.project && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
-  bd.free = bd.free.filter(date => dates.some(c => c.date === date && freeMinutes(c)));
+  bd.free = bd.free.filter(date => shown.some(c => c.date === date && freeMinutes(c)));
   const asking = asked.length > 0 || bd.free.length > 0;
   $('bline').classList.toggle('ask', asking);
-  renderLine(lineHtml(asked, chosen, heads.map(h => h.name), dates));
+  renderLine(lineHtml(asked, chosen, heads.map(h => h.name), shown));
   $('bstrip').classList.toggle('ask', asking);
   renderFields();
   const estimates = estimateOf({ heads, placed, confirmed: new Set() });
@@ -1172,13 +1180,24 @@ function renderBoard() {
   $('bconfirm').hidden = settled || !places.length;
   $('bnote').textContent = settled ? '' : uncounted(every);
   $('bweek').hidden = $('bline').hidden = folded && !asking;
+  $('bspan').hidden = $('bweek').hidden || every.length <= 7;
   $('bband').hidden = !folded || asking;
-  draw($('bband'), bandHtml(dates, colors));
+  draw($('bband'), bandHtml(shown, colors));
   $('bfold').textContent = folded ? 'Show the week' : 'Hide the week';
   renderSide(heads[bd.at]?.name, every);
   const total = heads.reduce((s, h) => s + (daysOf(h, proposals) ?? 0), 0);
   const due = dueDays(every);
   draw($('btotal'), `<b>${fmtNum(total)}</b> of ${fmtNum(due.days)} days${due.soFar ? ' so far' : ''}`);
+}
+
+/* the weeks of a longer Report, and what each still waits for */
+function spanHtml(every, { year, first }) {
+  return Array.from({ length: every.length / 7 }, (_, i) => {
+    const open = every.slice(7 * i, 7 * i + 7).flatMap(c => c.blocks)
+      .reduce((s, b) => s + (b.project ? Number(asksTime(b)) : b.records.length), 0);
+    return `<button data-week="${i}" class="${i === bd.week ? 'on' : ''}" title="${
+      esc(periodDates({ year, first: first + i, last: first + i }))}">Week ${first + i}${open ? ` · ${open} open` : ''}</button>`;
+  }).join('');
 }
 
 /* the line is drawn again while the author types in it */
@@ -1676,6 +1695,12 @@ function initBoard() {
     if (e.target.matches('.bpmore')) openProjectMenu(e.target, Number(b.dataset.at));
     else if (!asked && e.target.matches('button.bpd')) typeDays(e.target, Number(b.dataset.at));
     else if (e.target.closest('button')) chooseProject(Number(b.dataset.at));
+  });
+  $('bspan').addEventListener('click', e => {
+    const b = e.target.closest('[data-week]');
+    if (!b) return;
+    Object.assign(bd, { week: Number(b.dataset.week), sel: null });
+    renderBoard();
   });
   $('bweek').addEventListener('pointerdown', startBlockDrag);
   $('bmain').addEventListener('click', () => {

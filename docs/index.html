@@ -647,9 +647,10 @@ body.board #pwrap { display: flex; flex-direction: column; background: var(--b-b
 #btabs b { font-weight: 600; }
 #btext #brecords { display: block; margin-top: 18px; border-top: 1px solid var(--b-line); }
 body.board #btabs { display: flex; gap: 14px; padding: 7px 6px 4px; }
-#btabs button, #bviews button { font: inherit; border: 0; border-bottom: 2px solid transparent; background: none; padding: 1px 0;
+#bspan { display: flex; gap: 14px; padding: 0 0 5px; }
+#btabs button, #bviews button, #bspan button { font: inherit; border: 0; border-bottom: 2px solid transparent; background: none; padding: 1px 0;
                 color: var(--b-muted); cursor: pointer; }
-#btabs .on, #bviews .on { border-color: var(--b-text); color: var(--b-text); font-weight: 600; }
+#btabs .on, #bviews .on, #bspan .on { border-color: var(--b-text); color: var(--b-text); font-weight: 600; }
 #btabs span { font-weight: 400; color: var(--b-muted); font-variant-numeric: tabular-nums; }
 body.board #preview, body.board #brecords { flex: 1; min-height: 0; }
 body.board #zoombar { top: 44px; right: 40px; }
@@ -720,6 +721,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <button id="bmore" title="More" aria-label="More" aria-haspopup="menu"></button>
   </div>
   <div id="bnote"></div>
+  <div id="bspan" role="group" aria-label="Weeks of this Report"></div>
   <div id="bweek"></div>
   <div id="bline"></div>
   <div id="bband" title="The week, folded"></div>
