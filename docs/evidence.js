@@ -33,10 +33,12 @@ function realDate(s) {
 }
 
 /* "YYYY-MM-DD outcome [@hint] [duration]" per line; a line without a real
-   date is returned for correction, never dropped or moved to today */
+   date is returned for correction, never dropped or moved to today. Equal
+   lines are separate work until the author says otherwise. */
 function parseCapture(text) {
   const entries = [];
   const bad = [];
+  const seen = new Map();
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.trim();
     if (!line) return;
@@ -53,8 +55,11 @@ function parseCapture(text) {
       else if (minutes === null && durationMinutes(w) !== null) minutes = durationMinutes(w);
       else outcome.push(w);
     }
+    const key = `${date} ${words.join(' ')}`;
+    const nth = (seen.get(key) ?? 0) + 1;
+    seen.set(key, nth);
     entries.push({
-      id: `capture:${date} ${words.join(' ')}`, kind: 'capture', origin: 'capture',
+      id: `capture${nth > 1 ? nth : ''}:${key}`, kind: 'capture', origin: 'capture',
       date, text: outcome.join(' '), hint, minutes,
     });
   });
@@ -71,8 +76,9 @@ function summaryRecords(machine, summary) {
   }
   for (const s of summary.sessions || []) {
     for (const date of s.dates) {
+      /* without the session's first date, which moves with the helper's window */
       out.push({
-        id: `session:${machine}:${s.tool}:${s.repo}:${s.dates[0]}:${s.first}@${date}`,
+        id: `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`,
         kind: 'session', origin: `${machine}:sessions:${s.tool}`,
         date, repo: s.repo, tool: s.tool, text: s.first,
       });
@@ -88,7 +94,8 @@ const originMachine = origin => origin.slice(0, origin.indexOf(':'));
    snapshot or null. Re-reading a record adds nothing: records are keyed. */
 function readEvidence({ capture, summaries, dates, previous }) {
   const period = new Set(dates);
-  const before = previous?.records || [];
+  /* a renamed Report's snapshot can hold another period's records */
+  const before = (previous?.records || []).filter(r => period.has(r.date));
   const kept = origin => before.filter(r => r.origin === origin);
   const records = [];
   const origins = {};

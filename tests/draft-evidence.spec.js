@@ -275,3 +275,35 @@ test('without any summary the Draft says so and still exports', async ({ page })
   await page.click('#copy');
   await expect(page.locator('#status')).toHaveText(/^Copied/);
 });
+
+test('two identical Capture lines are two pieces of work', async ({ page }) => {
+  await openWith(page, {
+    '2026-W51.md': report(),
+    'capture.txt': '2026-12-15 @beta 1h supplier call\n2026-12-15 @beta 1h supplier call\n',
+  });
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await expect(record(page, 'supplier call')).toHaveCount(2);
+  await record(page, 'supplier call').first().locator('button.ev-ignore').click();
+  await expect(project(page, 'Beta').locator('.evrec')).toHaveCount(1);
+  await refreshEvidence(page);
+  await expect(project(page, 'Beta').locator('.evrec')).toHaveCount(1);
+});
+
+test('a session keeps its assignment when its first day leaves the helper\'s window', async ({ page }) => {
+  const session = dates => [{ tool: 'claude', repo: 'rx-fw', dates, first: 'Plan the bench test' }];
+  await openWith(page, {
+    '2026-W51.md': report(),
+    '.weekly-report/evidence/pc1.json': summary('pc1', { sessions: session(['2026-12-15', '2026-12-16']) }),
+  });
+  await openEvidence(page);
+  await refreshEvidence(page);
+  await record(page, 'Wed 16 Dec').locator('select.ev-assign').selectOption('Beta');
+  await expect(project(page, 'Beta')).toContainText('your assignment');
+  const later = JSON.parse(summary('pc1', { sessions: session(['2026-12-16']) }));
+  later.window = { first: '2026-12-16', last: '2027-01-14' };
+  await writeStored(page, { '.weekly-report/evidence/pc1.json': JSON.stringify(later) });
+  await refreshEvidence(page);
+  await expect(project(page, 'Beta')).toContainText('your assignment');
+  await expect(unassigned(page).locator('.evrec')).toHaveCount(1);
+});
