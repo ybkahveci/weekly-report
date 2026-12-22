@@ -14,9 +14,16 @@ Reporting period, the whole ISO week or weeks it covers:
 - `YYYY-Www-ww.md` for consecutive weeks of one ISO week-year, such as
   `2026-W40-41.md`.
 
-A week belongs to at most one Report. Files with other names (renamed
-copies, sync conflict copies) are not Reports for New week: they never
-cover a week and never supply the starting content.
+The name alone makes a file a Report and states its weeks. The weeks must
+exist in that ISO week-year (`2025-W53.md` and `2026-W00.md` are not
+Reports) and a range must run forward. A period that crosses an ISO
+week-year boundary is two Reports. A week belongs to at most one Report.
+
+Any other file is not a Report anywhere in the editor: it covers no week,
+never supplies the starting content, stays out of History and cannot be
+exported. A renamed or sync conflict copy such as `2026-W41 (1).md` is
+marked as a copy of the Report it resembles; the editor never deletes,
+renames or merges it.
 
 Images live in `images/` beside the Reports and are referenced by relative
 path, such as `![](images/plot.png)`.

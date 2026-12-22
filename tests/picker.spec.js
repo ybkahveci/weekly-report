@@ -36,9 +36,3 @@ test('each Report shows its period from Monday to Sunday', async ({ page }) => {
   await expect(page.locator('#file')).toHaveValue('2026-W41.md');
   expect(await readStored(page, '2026-W41.md')).toBe(REPORT);
 });
-
-test('a name with no period shows no dates', async ({ page }) => {
-  const names = ['2026-W41-pc-conflict.md', 'notes.md', '2025-W53.md', '2026-W00.md'];
-  await openWith(page, Object.fromEntries(names.map(n => [n, REPORT])));
-  for (const name of names) await expect(label(page, name)).toHaveText(name);
-});

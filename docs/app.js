@@ -684,17 +684,42 @@ function scaffold(previous, week) {
   return out.join('\n').replace(/\n+$/, '') + '\n';
 }
 
-/* Reporting periods: "2026-W40.md" or "2026-W40-41.md", consecutive weeks of
-   one ISO week-year. Other names (renamed or sync-conflict copies) are not
-   Reports here, so they never cover a week or seed a new Draft. */
+/* Reporting periods: "2026-W40.md" or "2026-W40-41.md", consecutive weeks
+   that exist in one ISO week-year. The name alone makes a file a Report,
+   everywhere: any other file covers no week, seeds no Draft, stays out of
+   History and is never exported. */
 const REPORT_NAME_RE = /^(\d{4})-W(\d{2})(?:-(\d{2}))?\.md$/;
 
 function reportWeeks(file) {
   const m = file.match(REPORT_NAME_RE);
   if (!m) return null;
+  const year = Number(m[1]);
   const first = Number(m[2]);
   const last = m[3] ? Number(m[3]) : first;
-  return last >= first ? { year: Number(m[1]), first, last } : null;
+  const exists = first >= 1 && last <= weeksInYear(year) && (!m[3] || last > first);
+  return exists ? { year, first, last } : null;
+}
+
+/* "2026-W41 (1).md" and "2026-W41-pc-conflict.md" -> "2026-W41.md" */
+function copiedReport(file) {
+  if (reportWeeks(file)) return null;
+  const stem = file.match(/^\d{4}-W\d{2}(?:-\d{2})?/);
+  const name = stem && `${stem[0]}.md`;
+  return name && name !== file && reportWeeks(name) ? name : null;
+}
+
+function notReportReason(file) {
+  if (reportWeeks(file)) return null;
+  const copy = copiedReport(file);
+  if (copy) return `not a Report: looks like a copy of ${copy}`;
+  const m = file.match(REPORT_NAME_RE);
+  if (!m) return 'not a Report: Reports are named like 2026-W41.md';
+  if (m[3] && Number(m[3]) <= Number(m[2])) {
+    return `not a Report: week ${m[3]} does not come after week ${m[2]}`;
+  }
+  const max = weeksInYear(Number(m[1]));
+  const missing = [m[2], m[3]].find(w => w && (Number(w) < 1 || Number(w) > max));
+  return `not a Report: ${m[1]} has no week ${missing}`;
 }
 
 const weekKey = (year, week) => year * 100 + week;
@@ -1007,34 +1032,26 @@ function aggregateHistory(files, aliases = {}) {
   return { projects: list, grandTotal, reports: files.length, columns };
 }
 
-/* "2026-W43.md" -> ISO year, week and quarter; other names have no period */
-function reportPeriod(file) {
-  const m = file.match(/^(\d{4})-W(\d{1,2})\b/);
-  if (!m) return null;
-  const year = Number(m[1]);
-  const week = Number(m[2]);
-  /* the week's Thursday decides its month, as ISO 8601 does for the year */
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const thu = new Date(jan4);
-  thu.setUTCDate(4 - ((jan4.getUTCDay() || 7) - 1) + (week - 1) * 7 + 3);
-  return { year, week, quarter: Math.floor(thu.getUTCMonth() / 3) + 1 };
+/* the first week's Thursday decides the quarter, as ISO 8601 does for the year */
+function reportQuarter(weeks) {
+  const thursday = new Date(isoMonday(weeks.year, weeks.first).getTime() + 3 * DAY_MS);
+  return Math.floor(thursday.getUTCMonth() / 3) + 1;
 }
 
+/* file: a Report name, as History holds nothing else */
 function inRange(file, range) {
   if (range === 'all') return true;
-  const p = reportPeriod(file);
-  if (!p) return false;
+  const r = reportWeeks(file);
   const [kind, year, quarter] = range.split(':');
-  return p.year === Number(year) && (kind === 'y' || p.quarter === Number(quarter));
+  return r.year === Number(year) && (kind === 'y' || reportQuarter(r) === Number(quarter));
 }
 
 function rangeOptions(files) {
   const years = new Map();
   for (const f of files) {
-    const p = reportPeriod(f.name);
-    if (!p) continue;
-    if (!years.has(p.year)) years.set(p.year, new Set());
-    years.get(p.year).add(p.quarter);
+    const r = reportWeeks(f.name);
+    if (!years.has(r.year)) years.set(r.year, new Set());
+    years.get(r.year).add(reportQuarter(r));
   }
   const opts = [['all', 'All time']];
   for (const year of [...years.keys()].sort((a, b) => b - a)) {
@@ -1397,7 +1414,7 @@ function renderHistory() {
 }
 
 async function showHistory() {
-  const names = (await listFiles()).sort();
+  const names = (await listFiles()).filter(f => reportWeeks(f)).sort();
   hv.files = [];
   for (const n of names) hv.files.push({ name: n, text: await readFile(n) });
   hv.aliases = await readAliases();
@@ -1597,9 +1614,7 @@ async function loadList(preferred) {
     const o = document.createElement('option');
     o.value = f;
     const r = reportWeeks(f);
-    /* a name for a week its year lacks has no dates to show */
-    o.textContent = r && r.first >= 1 && r.last <= weeksInYear(r.year)
-      ? `${f} · ${periodDates(r)}` : f;
+    o.textContent = `${f} · ${r ? periodDates(r) : notReportReason(f)}`;
     el.appendChild(o);
   }
   /* typing with no file open would be silently lost */
@@ -2627,9 +2642,9 @@ applyUiTheme(localStorage.getItem('uitheme') || 'auto');
 
 function emailSubject() {
   const rep = parseReport($('editor').value);
-  const period = state.current ? reportPeriod(state.current) : null;
+  const period = state.current ? reportWeeks(state.current) : null;
   return fillTemplate(settings.subject, {
-    week: rep.meta.week || (period ? period.week : ''),
+    week: rep.meta.week || (period ? periodLabel(period) : ''),
     year: period ? period.year : new Date().getFullYear(),
     name: settings.name,
   }).replace(/[\s,:;·-]+$/, '');  /* an empty {name} leaves a dangling " -" */
@@ -2726,6 +2741,11 @@ function copyRich(html, plain, refocus) {
 /* the current text decides, not the last render, so an edit made just
    before export cannot slip an unreviewed figure through */
 function exportRefused(verb) {
+  const notReport = notReportReason(state.current);
+  if (notReport) {
+    setStatus(`Not ${verb}: ${notReport}`);
+    return true;
+  }
   const pending = pendingDays(parseReport($('editor').value));
   if (!pending.length) return false;
   const more = pending.length > 1 ? ` (and ${pending.length - 1} more)` : '';
@@ -3090,6 +3110,13 @@ function renderWeekDialog() {
     }
   }
   $('wk-create').disabled = covering.length > 0;
+  for (const f of wk.files) {
+    const r = reportWeeks(copiedReport(f) || '');
+    if (!r || r.year !== p.year || r.last < p.first || p.last < r.first) continue;
+    const line = document.createElement('p');
+    line.textContent = `${f}: ${notReportReason(f)}`;
+    cover.append(line);
+  }
   if (!covering.length) return;
 
   const note = document.createElement('p');

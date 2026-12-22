@@ -1,0 +1,105 @@
+/*
+ * reports.spec: only a Report's name makes a file a Report, everywhere in
+ * the editor.
+ *
+ * Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { expect, test } from '@playwright/test';
+import { clipboard, editor, listStored, openWith, readStored, setClipboard } from './helpers.js';
+
+const ALPHA = `---
+week: 41
+productivity: steady
+---
+
+## Alpha receiver - 3 days
+This week:
+- Brought up the front end
+`;
+
+const GAMMA = `---
+week: 53
+productivity: busy
+---
+
+## Gamma docs - 5 days
+This week:
+- Wrote the manual
+`;
+
+const label = (page, file) => page.locator(`#file option[value="${file}"]`);
+const status = page => page.locator('#status');
+
+test('the picker says why a file is not a Report', async ({ page }) => {
+  const reasons = {
+    '2025-W53.md': '2025 has no week 53',
+    '2026-W00.md': '2026 has no week 00',
+    '2026-W42-41.md': 'week 41 does not come after week 42',
+    '2026-W41 (1).md': 'looks like a copy of 2026-W41.md',
+    '2026-W41-pc-conflict.md': 'looks like a copy of 2026-W41.md',
+    'notes.md': 'Reports are named like 2026-W41.md',
+  };
+  const files = { '2026-W41.md': ALPHA };
+  for (const name of Object.keys(reasons)) files[name] = ALPHA;
+  await openWith(page, files);
+  for (const [name, reason] of Object.entries(reasons)) {
+    await expect(label(page, name)).toHaveText(`${name} · not a Report: ${reason}`);
+  }
+  expect(await listStored(page)).toEqual(Object.keys(files).sort());
+});
+
+test('export refuses a copy and still sends its Report', async ({ page }) => {
+  await openWith(page, { '2026-W41.md': ALPHA, '2026-W41 (1).md': ALPHA });
+  await page.selectOption('#file', '2026-W41 (1).md');
+  await expect(editor(page)).toHaveValue(ALPHA);
+  const reason = 'not a Report: looks like a copy of 2026-W41.md';
+  await setClipboard(page, 'nothing copied');
+  await page.click('#copy');
+  await expect(status(page)).toHaveText(`Not copied: ${reason}`);
+  expect((await clipboard(page)).plain).toBe('nothing copied');
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  await page.click('#eml');
+  await expect(status(page)).toHaveText(`Not downloaded: ${reason}`);
+  expect(downloads).toBe(0);
+
+  await page.selectOption('#file', '2026-W41.md');
+  await expect(editor(page)).toHaveValue(ALPHA);
+  await page.click('#copy');
+  await expect(status(page)).toHaveText(/^Copied/);
+});
+
+test('a name for a week its year lacks never seeds the next Draft', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-01-01T09:00:00Z'));
+  await openWith(page, { '2025-W52.md': ALPHA, '2025-W53.md': GAMMA });
+  await page.click('#new');
+  await expect(page.locator('#wk-first')).toHaveValue('1');
+  await page.locator('#wk-create').click();
+  await expect(page.locator('#file')).toHaveValue('2026-W01.md');
+  const text = await readStored(page, '2026-W01.md');
+  expect(text).toContain('## Alpha receiver');
+  expect(text).not.toContain('Gamma');
+});
+
+test('a copy covers no week, and New week names it', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-08T09:00:00Z'));
+  await openWith(page, { '2026-W41-pc-conflict.md': ALPHA });
+  await page.click('#new');
+  await expect(page.locator('#wk-first')).toHaveValue('41');
+  await expect(page.locator('#wk-create')).toBeEnabled();
+  await expect(page.locator('#wk-cover')).toHaveText(
+    '2026-W41-pc-conflict.md: not a Report: looks like a copy of 2026-W41.md');
+});
+
+test('History counts a Report once beside its conflict copy', async ({ page }) => {
+  await openWith(page, {
+    '2026-W41.md': ALPHA,
+    '2026-W41-pc-conflict.md': ALPHA,
+    'notes.md': GAMMA,
+  });
+  await page.click('#history');
+  await expect(page.locator('#hv-meta')).toHaveText('1 report · 3 days total');
+  await expect(page.locator('#hrange option')).toHaveText(['All time', '2026', '2026 Q4']);
+});
