@@ -34,7 +34,8 @@ export const summaryJson = (machine, { commits = [], sessions = [], sources, wri
     sources: sources ?? [
       ...[...new Set(commits.map(c => c.repo))].map(name =>
         ({ name, kind: 'repo', status: 'ok', records: commits.filter(c => c.repo === name).length })),
-      { name: 'claude', kind: 'sessions', status: 'ok', records: sessions.length },
+      ...['claude', ...sessions.map(s => s.tool).filter(t => t !== 'claude')].map(name =>
+        ({ name, kind: 'sessions', status: 'ok', records: sessions.filter(s => s.tool === name).length })),
     ],
     commits, sessions,
   });
@@ -134,6 +135,45 @@ export async function openBoardWith(page, files) {
   await refreshEvidence(page);
   await openBoard(page);
 }
+/* 2026-W51 as a real week looks: more than fifty records on Monday, commits
+   that share an area, seven places with a record or two, a long Project
+   name, nothing on Wednesday and a commit on Saturday */
+export function denseWeek() {
+  let n = 0;
+  const commit = (repo, day, subject) => ({
+    repo, date: `2026-12-${day}`, hash: (0x1000000 + ++n).toString(16), subject,
+  });
+  const many = (count, repo, day, subject) =>
+    Array.from({ length: count }, (_, i) => commit(repo, day, `${subject} ${i + 1}`));
+  const session = (repo, day, first) => ({ tool: 'claude', repo, dates: [`2026-12-${day}`], first });
+  return {
+    '2026-W51.md': `---\nweek: 51\n---\n\n${['Alpha receiver', 'Long range telemetry gateway firmware', 'Beta tooling', 'Others']
+      .map(name => `## ${name} - _ days\nThis week:\n- \n\nStatus:\n- Ongoing\n\nUpcoming:\n- Field trial\n`).join('\n')}`,
+    'capture.txt': '2026-12-14 @alpha 1h Bench test of the receiver\n',
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      commits: [
+        ...many(11, 'radio', '14', 'lib: parser: handle case'),
+        ...many(4, 'radio', '14', 'lib: settings: store value'),
+        ...many(24, 'radio', '14', 'Rework step'),
+        ...many(9, 'gateway', '14', 'drivers: uplink: retry'),
+        commit('tools', '14', 'Plot the spectrum from a capture'),
+        ...many(3, 'gateway', '15', 'doc: record decision'),
+        commit('radio', '17', 'Release candidate 2'), commit('tools', '17', 'Add a sweep command'),
+        commit('tools', '19', 'Fix the sweep on slow disks'),
+      ],
+      sessions: [
+        session('radio', '15', '/implement'), { ...session('radio', '15', '/implement'), tool: 'omp' },
+        ...['pin-map', 'adc-study', 'usb-notes', 'filter-ideas', 'scratch', 'dotfiles'].map(repo =>
+          session(repo, '14', `Look into ${repo}`)),
+        session('lab-inventory', '17', 'Count the spare boards'),
+      ],
+    }),
+    '.weekly-report/associations.json': remembered({
+      radio: 'Alpha receiver', gateway: 'Long range telemetry gateway firmware', tools: 'Beta tooling',
+    }),
+  };
+}
+
 /* a day's blocks as [name, time], top to bottom */
 export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .bk`)
   .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt').textContent]));

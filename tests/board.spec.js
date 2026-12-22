@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  blocks, openBoard, openBoardWith, openWith, readStored, remembered, strip, summaryJson,
+  blocks, denseWeek, openBoard, openBoardWith, openWith, readStored, remembered, strip, summaryJson,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -80,4 +80,73 @@ test('switching layouts leaves the Report as it was', async ({ page }) => {
   await expect(page.locator('#board')).toBeHidden();
   await expect(page.locator('#outline')).toBeVisible();
   expect(await readStored(page, '2026-W51.md')).toBe(FILES['2026-W51.md']);
+});
+
+const column = (page, day) => page.locator(`.bcol[data-date="2026-12-${day}"]`);
+const block = (page, day, name) => column(page, day).locator('.bk')
+  .filter({ has: page.locator('.bkn', { hasText: name }) });
+
+test('a day with more than fifty records stays readable', async ({ page }) => {
+  await openBoardWith(page, denseWeek());
+  /* recorded time first, then commits by area with their count, then the rest counted */
+  await expect(block(page, '14', 'Alpha receiver').locator('.bkl').first()).toHaveText('Bench test of the receiver');
+  await expect(block(page, '14', 'Alpha receiver').locator('.bkl').last()).toHaveText(/^and \d+ more$/);
+  await expect(block(page, '15', 'Alpha receiver').locator('.bkl')).toHaveText(['/implement 2']);
+
+  /* no line is cut through and no block covers another */
+  const cut = await page.locator('.bk').evaluateAll(all => all.filter(b => {
+    const box = b.getBoundingClientRect();
+    return [...b.querySelectorAll('.bkn, .bkl')].some(l => l.getBoundingClientRect().bottom > box.bottom + 1);
+  }).map(b => b.textContent));
+  expect(cut).toEqual([]);
+  const overlaps = await page.locator('.bcol').evaluateAll(all => all.some(c => {
+    const boxes = [...c.querySelectorAll('.bk')].map(b => b.getBoundingClientRect());
+    return boxes.some((b, i) => i && b.top < boxes[i - 1].bottom);
+  }));
+  expect(overlaps).toBe(false);
+  await expect(block(page, '15', 'Long range').locator('.bkn')).toHaveText('Long range telemetry gateway firmware');
+  expect(await block(page, '15', 'Long range').locator('.bkn')
+    .evaluate(n => n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight + 1)).toBe(true);
+});
+
+test('the chosen Project\'s records are listed by date and folded by area', async ({ page }) => {
+  await openBoardWith(page, denseWeek());
+  const list = page.locator('#brecords');
+  await expect(page.locator('#btabs .on')).toHaveText('Records 43');
+  await expect(list.locator('.bday').first().locator('h3')).toHaveText('Mon 14 Dec');
+  await expect(list.locator('.bday').first().locator('.brec, .bfold')).toHaveText([
+    /^Bench test of the receiver\s*1h$/, /^lib: parser\s*11 commits$/, /^lib: settings\s*4 commits$/,
+    /^Rework step 1$/, /^Rework step 2$/, /^Rework step 3$/, /^Rework step 4$/, /^20 more$/]);
+  await list.locator('.bfold', { hasText: 'lib: parser' }).click();
+  await expect(list.locator('.bin .brec')).toHaveCount(11);
+  await expect(list.locator('.bin .brec').first()).toHaveText('lib: parser: handle case 1');
+
+  /* a block leads to its Project and its day */
+  await block(page, '17', 'Beta tooling').click();
+  await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Beta tooling');
+  await expect(list.locator('.bday.on h3')).toHaveText('Thu 17 Dec');
+});
+
+test('an estimate looks like one, and empty time shows', async ({ page }) => {
+  await openBoardWith(page, denseWeek());
+  await expect(block(page, '17', 'Beta tooling').locator('.bkt')).toHaveText('≈2h45m');
+  await expect(block(page, '17', 'Beta tooling')).not.toHaveClass(/sure/);
+  await expect(column(page, '16').locator('.bfree')).toHaveText(/^8h empty/);
+  await expect(column(page, '17').locator('.bfree')).toHaveCount(0);
+  await expect(page.locator('#btotal')).toHaveText(/ of 5 days$/);
+});
+
+test('recorded time is solid and exact', async ({ page }) => {
+  await openBoardWith(page, { ...FILES, 'capture.txt': '2026-12-17 @beta 1h20m supplier call\n' });
+  await expect(block(page, '17', 'Beta')).toHaveClass(/sure/);
+  await expect(block(page, '17', 'Beta').locator('.bkt')).toHaveText('1h20m');
+  await expect(column(page, '17').locator('.bfree')).toHaveText(/^6h40m empty/);
+});
+
+test('days still to come are neither empty nor due', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-17T12:00:00Z'));
+  await openBoardWith(page, FILES);
+  await expect(column(page, '14').locator('.bfree')).toHaveText(/^8h empty/);
+  await expect(column(page, '18').locator('.bfree')).toHaveText(/^Still to come/);
+  await expect(page.locator('#btotal')).toHaveText(/ of 4 days so far$/);
 });

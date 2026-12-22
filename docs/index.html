@@ -474,12 +474,31 @@ body.board #outline { display: none; }
            display: flex; justify-content: space-between; align-items: center; }
 .bcol h2 b { font: 600 19px/1 "Barlow Condensed", Barlow, sans-serif; color: var(--b-text); }
 .bstack { display: flex; flex-direction: column; gap: 2px; min-height: 242px; }
-.bk { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 6px;
-      padding: 1px 7px; overflow: hidden; font-size: 13.5px; line-height: 20px;
+.bk { flex: none; display: flex; flex-direction: column; justify-content: flex-start; width: 100%; padding: 1px 7px; overflow: hidden; border: 0; border-radius: 0;
+      font: inherit; font-size: 13.5px; line-height: 20px; color: inherit; text-align: left; cursor: pointer;
       border-left: 5px solid var(--t); background: color-mix(in srgb, var(--t) 15%, var(--b-panel)); }
+.bk.sure { background: color-mix(in srgb, var(--t) 42%, var(--b-panel)); }
+.bk.on { outline: 2.5px solid var(--b-text); position: relative; z-index: 2; }
+.bkh { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+.bkl { display: block; font-size: 12.5px; line-height: 17px; color: var(--b-text-2);
+       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bkl b { font-weight: 600; color: var(--b-text); }
+.bkl i { font-style: normal; color: var(--b-muted); }
+.bfree { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 26px;
+         border: 1.5px dashed var(--b-line-2); color: var(--b-muted); font-size: 13px; }
+.bfree.late { height: 240px; border-color: transparent; }
+#bline { display: flex; align-items: center; gap: 14px; min-height: 34px; font-size: 13px; color: var(--b-muted); }
+.bkey { display: inline-flex; align-items: center; gap: 6px; }
+.bkey i { width: 20px; height: 13px; --t: var(--c1); border-left: 4px solid var(--t);
+          background: color-mix(in srgb, var(--t) 15%, var(--b-panel)); }
+.bkey i.sure { background: color-mix(in srgb, var(--t) 42%, var(--b-panel)); }
+.bkey i.raw { --t: var(--b-line-2); border-left-style: dashed;
+              background: repeating-linear-gradient(135deg, var(--b-sunk) 0 3px, var(--b-line) 3px 6px); }
 .bk.raw { --t: var(--b-line-2); border-left-style: dashed;
           background: repeating-linear-gradient(135deg, var(--b-sunk) 0 6px, var(--b-panel) 6px 12px); }
 .bkn { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk.tall .bkn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+                white-space: normal; line-height: 18px; }
 .bkt { white-space: nowrap; }
 #bstrip { display: flex; flex-wrap: wrap; gap: 3px; margin: 6px 0; }
 .bp { flex: 1 1 0; min-width: 130px; display: flex; align-items: center; gap: 9px; text-align: left;
@@ -490,6 +509,34 @@ body.board #outline { display: none; }
 .bpw { min-width: 0; }
 .bpn { display: block; font-weight: 600; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; }
 .bp small { color: var(--b-muted); font-size: 12px; }
+#btabs, #brecords { display: none; }
+body.board #pwrap { display: flex; flex-direction: column; background: var(--b-bg); padding: 0 22px 0 8px; }
+body.board #btabs { display: flex; gap: 14px; padding: 7px 6px 4px; }
+#btabs button { font: inherit; border: 0; border-bottom: 2px solid transparent; background: none; padding: 1px 0;
+                color: var(--b-muted); cursor: pointer; }
+#btabs .on { border-color: var(--b-text); color: var(--b-text); font-weight: 600; }
+#btabs span { font-weight: 400; color: var(--b-muted); font-variant-numeric: tabular-nums; }
+body.board #preview, body.board #brecords { flex: 1; min-height: 0; }
+body.board #pwrap.evidence #preview { display: block; }
+body.board #evpane, body.board #pwrap.records #preview, body.board #pwrap.records #zoombar { display: none; }
+body.board #pwrap.records #brecords { display: block; overflow: auto; padding-bottom: 20px; }
+.bday h3 { margin: 0; padding: 9px 6px 2px; font-size: 12.5px; font-weight: 600; color: var(--b-muted); }
+.bday.on { background: color-mix(in srgb, var(--b-text) 7%, var(--b-bg)); }
+.brec { display: flex; align-items: baseline; gap: 9px; min-height: 28px; padding: 3px 6px; }
+.brec:hover { background: var(--b-sunk); }
+.brec svg { width: 15px; height: 15px; flex: none; align-self: center; fill: none; stroke: var(--b-muted);
+            stroke-width: 1.6; stroke-linejoin: round; }
+.brt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.brm { color: var(--b-muted); font-size: 12.5px; white-space: nowrap; }
+.bfold { display: flex; width: 100%; gap: 9px; align-items: baseline; justify-content: space-between; font: inherit;
+         color: inherit; text-align: left; border: 0; background: none; padding: 4px 6px; cursor: pointer; }
+.bfold span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bfold::before { content: ""; width: 6px; height: 6px; margin: 0 5px 2px 4px; flex: none; transform: rotate(-45deg);
+                 border-right: 1.6px solid var(--b-muted); border-bottom: 1.6px solid var(--b-muted); }
+.bfold[aria-expanded="true"]::before { transform: rotate(45deg); }
+.bfold:hover { background: var(--b-sunk); }
+.bin { margin-left: 18px; border-left: 1px solid var(--b-line-2); }
+.bnone { color: var(--b-muted); padding: 8px 6px; margin: 0; }
 mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 0 1px; }
 #mergebar { display: flex; align-items: center; gap: 8px; margin: 0 0 14px;
             font-size: 12.5px; color: var(--text-2); flex-wrap: wrap; }
@@ -528,6 +575,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <span class="grow"></span><span id="btotal"></span>
   </div>
   <div id="bweek"></div>
+  <div id="bline"><span class="bkey"><i class="sure"></i>recorded</span><span class="bkey"><i></i>≈ estimated from records</span><span class="bkey"><i class="raw"></i>no Project yet</span></div>
   <div id="bstrip"></div>
 </section>
 <main>
@@ -594,6 +642,8 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
   </div>
   <div id="split" title="Drag to resize; double-click to hide the preview"></div>
   <div id="pwrap">
+    <div id="btabs"></div>
+    <div id="brecords"></div>
     <iframe id="preview" title="Email preview"></iframe>
     <div id="evpane" hidden>
       <div class="evhead">
