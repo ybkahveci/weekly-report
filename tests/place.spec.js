@@ -71,7 +71,7 @@ test('a number key and a drop on the Project give the same answer as a click', a
   /* a note belongs to this Report only, and x leaves it out */
   await expect(line(page)).toContainText('Where does “supplier call” belong?');
   await page.keyboard.press('x');
-  await expect(main(page)).toBeHidden();
+  await expect(main(page)).toHaveText('Yes, that was my week');
   const left = page.locator('#brecords .bfold', { hasText: 'Left out' });
   await expect(left).toHaveText(/1 record/);
   await left.click();
@@ -89,7 +89,7 @@ test('several places with a record or two are one question', async ({ page }) =>
   await page.keyboard.press('x');
   await expect(line(page)).toContainText('Where do these 6 belong?');
   await project(page, 'Others').click();
-  await expect(main(page)).toBeHidden();
+  await expect(main(page)).toHaveText('Yes, that was my week');
   await expect.poll(async () => Object.keys((await json(page, 'associations.json'))?.repos ?? {}).sort()).toEqual(
     ['adc-study', 'filter-ideas', 'gateway', 'lab-inventory', 'pin-map', 'radio', 'scratch', 'tools', 'usb-notes']);
 });
@@ -100,7 +100,7 @@ test('one day\'s work and one record can go elsewhere without changing the rule'
   await page.keyboard.press('1');
   await page.keyboard.press('2');
   await page.keyboard.press('3');
-  await expect(main(page)).toBeHidden();
+  await expect(main(page)).toHaveText('Yes, that was my week');
   await block(page, '17', 'Alpha').click();
   await line(page).locator('select').selectOption('Others');
   await expect(block(page, '17', 'Others')).toBeVisible();

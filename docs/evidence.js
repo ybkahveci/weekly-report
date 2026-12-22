@@ -178,8 +178,11 @@ function matchProject(word, projects, { canonical = n => n, remembered = {} } = 
 
 /* hours: date -> working minutes the author gave a short day, time off (0)
    or a worked weekend day; time: date -> Project -> minutes the author gave
-   it that day */
-const NO_DECISIONS = () => ({ assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {} });
+   it that day; settled: Project -> the Days it had when the author confirmed
+   the week as the board showed it */
+const NO_DECISIONS = () => ({
+  assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, settled: {},
+});
 
 /* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
 function placeRecords(records, projects, decisions, associations, canonical) {

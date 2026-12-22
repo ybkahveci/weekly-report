@@ -65,6 +65,7 @@ test('assigning a record re-estimates every untouched proposal it moves, and Und
   await expect.poll(async () => Object.keys((await snapshot(page))?.decisions.assign ?? {})).toHaveLength(1);
   await expect.poll(() => readStored(page, '2026-W51.md')).toContain('## Beta - ~0.25 days');
   await page.reload();
+  await expect(editor(page)).not.toHaveValue('');
   expect(await heads(page)).toEqual(['Alpha - ~0.75 days', 'Beta - ~0.25 days', 'Gamma - 1 day']);
   await expect(record(page, 'shelf order')).toContainText('your assignment');
   await expect(page.locator('#olist .oreason').first()).toHaveText('Proposed Days need review: no warnings');

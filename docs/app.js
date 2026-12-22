@@ -2036,6 +2036,10 @@ const zeroPick = new Set();
    selected, since that text is what needs repair */
 function focusPending(after = -1) {
   const { sections } = splitSections($('editor').value);
+  if (bd.on) {
+    showPending(sections);
+    return;
+  }
   const pending = sections.map((s, i) => [s, i, parseHeading(s.name)])
     .filter(([, , h]) => h.state !== 'confirmed');
   if (!pending.length) return;
@@ -3617,6 +3621,7 @@ function prunedDecisions(decisions, records, dates) {
     links: keep(decisions.links, ids),
     hours: keep(decisions.hours, new Set(dates)),
     time: keep(decisions.time, new Set(dates)),
+    settled: decisions.settled,
   };
 }
 
@@ -3689,12 +3694,20 @@ function currentEstimate() {
   return {
     heads,
     per: dailyShares({ placed, projects, sameWork, hours, time }),
-    proposals: estimateDays({
-      placed, projects, sameWork, hours, time,
-      confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
-      stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
+    proposals: estimateOf({
+      heads, placed, confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
     }),
   };
+}
+
+function estimateOf({ heads, placed, confirmed }) {
+  const snap = ev.snapshot ?? NO_SNAPSHOT();
+  const { same: sameWork, hours, time } = snap.decisions;
+  return estimateDays({
+    placed, confirmed, sameWork, hours, time,
+    projects: heads.filter(h => h.state !== 'malformed').map(h => h.name),
+    stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
+  });
 }
 
 /* rewrites only untouched figures: unfilled ones and those still showing

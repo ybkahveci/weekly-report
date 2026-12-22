@@ -16,11 +16,13 @@
 /* on: the board is the layout; at: the Project chosen on the strip; sel:
    the chosen block, or 'few' for the small places asked about together;
    alone: small places the author wants to answer one by one; open: the
-   folds the author opened; before: the text an edit is about to replace;
+   folds the author opened; folded: the board as the author left it, or null
+   to fold once every Project is confirmed; before: the text an edit is about
+   to replace;
    acting: a step is changing it */
 const bd = {
   on: false, at: 0, sel: null, side: 'records', alone: new Set(), open: new Set(),
-  before: null, acting: false, toast: null,
+  folded: null, before: null, acting: false, toast: null,
 };
 
 const COLORS = 8;
@@ -92,6 +94,23 @@ async function takeStep(label, change, associations = null) {
   await keepStep(associations);
 }
 
+/* a change of time puts the Days that rest on it up for confirmation again;
+   a figure the author typed rests on nothing */
+const retime = change => d => {
+  const minutes = () => {
+    const { heads, per } = currentEstimate();
+    return heads.map(h => per.get(h.name)?.minutes ?? 0);
+  };
+  const before = minutes();
+  change(d);
+  const after = minutes();
+  const reopened = currentEstimate().heads.flatMap((h, i) => (h.state === 'confirmed' &&
+    sameDays(h.days, d.settled[h.name] ?? null) && Math.abs(after[i] - before[i]) > 0.5 ? [[i, h.name]] : []));
+  for (const [, name] of reopened) delete d.settled[name];
+  if (reopened.length) writeDays(reopened.map(([i]) => [i, 'unfilled', null]));
+};
+const takeTime = (label, change) => takeStep(label, retime(change));
+
 function acting(fn) {
   bd.acting = true;
   try {
@@ -132,6 +151,7 @@ async function moveInTime(from, to) {
     }
     ev.associations = moment.associations;
     setText($('editor'), moment.text);
+    bd.folded = null;
     renderOutline();
   });
   say(null);
@@ -260,7 +280,63 @@ function nudge(by) {
   if (!project) return;
   const c = columnOf(bd.sel);
   if (!c.blocks.some(b => b.id === bd.sel && b.minutes)) return;
-  takeStep(`${project} on ${workDay(c.date).label}`, d => setTime(d, c.date, stretched(c, project, by)));
+  takeTime(`${project} on ${workDay(c.date).label}`, d => setTime(d, c.date, stretched(c, project, by)));
+}
+
+/* ------------------------------------------------------------- confirming */
+
+/* what the author would confirm without it counting */
+function uncounted(dates) {
+  const loose = openPlaces(placedEvidence()).flatMap(p => p.records).length;
+  const asking = dates.filter(c => c.blocks.some(asksTime)).map(c => workDay(c.date).label);
+  const parts = [loose ? `${plural(loose, 'record')} without a Project` : '',
+    asking.length ? `the work on ${asking.join(', ')}` : ''].filter(Boolean);
+  return parts.length ? `${parts.join(' and ')} will not count` : '';
+}
+
+function confirmWeek() {
+  takeStep('Week confirmed', d => {
+    const { heads, proposals } = currentEstimate();
+    const open = heads.flatMap((h, i) => (['confirmed', 'malformed'].includes(h.state) ? []
+      : [[i, 'confirmed', daysOf(h, proposals) ?? 0, h.name]]));
+    for (const [, , days, name] of open) d.settled[name] = days;
+    writeDays(open);
+  });
+  Object.assign(bd, { sel: null, folded: null });
+  renderBoard();
+}
+
+/* the author's own figure for one Project */
+function typeDays(cell, i) {
+  const h = parseHeading(splitSections($('editor').value).sections[i].name);
+  if (h.state === 'malformed') return;
+  const input = document.createElement('input');
+  Object.assign(input, { className: 'bpd', inputMode: 'decimal', value: h.days === null ? '' : fmtNum(h.days) });
+  input.setAttribute('aria-label', `Days for ${h.name}: Enter confirms, Escape cancels`);
+  input.onkeydown = e => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const days = Number(input.value.trim().replace(',', '.'));
+    if (e.key === 'Enter' && input.value.trim() && Number.isFinite(days) && days >= 0) {
+      takeStep(`${h.name}: ${formatDays(days)}`, d => {
+        delete d.settled[h.name];
+        writeDays([[i, 'confirmed', days]]);
+      });
+    }
+    renderBoard();
+  };
+  input.onblur = () => { if (input.isConnected) renderBoard(); };
+  cell.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+/* the first Project the export waits for */
+function showPending(sections) {
+  bd.at = Math.max(0, sections.findIndex(s => parseHeading(s.name).state !== 'confirmed'));
+  bd.sel = null;
+  renderBoard();
 }
 
 /* a day's edge follows the pointer; the whole drag is one step */
@@ -271,16 +347,18 @@ function startStretch(e) {
   if (!ev.snapshot) return;
   e.preventDefault();
   const before = momentNow(`${project} on ${workDay(c.date).label}`);
-  const from = structuredClone(ev.snapshot.decisions.time);
   let last = 0;
   Object.assign(bd, { sel: id, at: projectIndex(project) });
   const move = m => {
     const by = Math.round((m.clientY - e.clientY) / BLOCK_SCALE / STEP) * STEP;
     if (by === last) return;
     last = by;
-    ev.snapshot.decisions.time = structuredClone(from);
-    if (by) setTime(ev.snapshot.decisions, c.date, stretched(c, project, by));
-    acting(proposeDays);
+    acting(() => {
+      Object.assign(ev.snapshot, structuredClone({ decisions: before.decisions, proposals: before.proposals }));
+      setText($('editor'), before.text);
+      if (by) retime(d => setTime(d, c.date, stretched(c, project, by)))(ev.snapshot.decisions);
+      proposeDays();
+    });
   };
   const stop = () => {
     removeEventListener('pointermove', move);
@@ -527,17 +605,21 @@ function renderSide(name, dates) {
 }
 
 /* while something waits for a Project, the strip is where it is answered */
-function stripHtml(heads, proposals, colors, asked, per) {
+function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
   return heads.map((h, i) => {
     const minutes = per.get(h.name)?.minutes;
     const days = h.state === 'malformed' ? null : daysOf(h, proposals);
+    const estimate = h.state === 'confirmed' && minutes ? estimates[h.name]?.days : undefined;
     const note = asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
-      : [minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed']
-        .filter(Boolean).join(' · ');
-    return `<button class="bp${i === bd.at && !asked.length ? ' on' : ''}" data-at="${i}" ` +
-      `style="--t:var(--c${colors[h.name] + 1})"><span class="bpd">${days === null ? '?' : fmtNum(days)}</span>` +
-      `<span class="bpw">${asked.length && i < 9 ? `<kbd>${i + 1}</kbd>` : ''}<span class="bpn">${esc(h.name)}</span>` +
-      `<small>${note}</small></span></button>`;
+      : h.state === 'malformed' ? 'its heading needs Days'
+        : [estimate !== undefined && !sameDays(estimate, h.days) ? `estimate ${fmtNum(estimate)}`
+          : minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed']
+          .filter(Boolean).join(' · ');
+    return `<div class="bp${i === bd.at && !asked.length ? ' on' : ''}" data-at="${i}" ` +
+      `style="--t:var(--c${colors[h.name] + 1})"><button class="bpd" title="Type the Days">${
+        days === null ? '?' : fmtNum(days)}</button>` +
+      `<button class="bpw">${asked.length && i < 9 ? `<kbd>${i + 1}</kbd>` : ''}<span class="bpn">${esc(h.name)}</span>` +
+      `<small>${note}</small></button></div>`;
   }).join('');
 }
 
@@ -583,13 +665,15 @@ function renderBoard() {
     ? `Week${weeks.last > weeks.first ? 's' : ''} ${periodLabel(weeks)}` : file ?? 'No Report open';
   $('bdates').textContent = weeks ? periodDates(weeks) : '';
   $('bfolder').textContent = state.dir?.name ?? '';
-  $('bweek').hidden = !weeks;
   if (!weeks) {
+    for (const id of ['bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold']) $(id).hidden = true;
+    $('bnote').textContent = '';
     $('btotal').textContent = $('bstrip').innerHTML = $('btabs').innerHTML = $('brecords').innerHTML = '';
     $('pwrap').classList.remove('records');
     return;
   }
-  if (bd.file !== file) Object.assign(bd, { file, at: 0, sel: null, alone: new Set(), open: new Set() });
+  if (bd.file !== file) Object.assign(bd, { file, at: 0, sel: null, alone: new Set(), open: new Set(), folded: null });
+  $('bfold').hidden = false;
   const { heads, per, proposals } = currentEstimate();
   bd.at = Math.max(0, Math.min(bd.at, heads.length - 1));
   const colors = projectColors(heads.map(h => h.name));
@@ -605,14 +689,31 @@ function renderBoard() {
   $('bline').classList.toggle('ask', asked.length > 0);
   $('bline').innerHTML = lineHtml(asked, chosen, heads.map(h => h.name));
   $('bstrip').classList.toggle('ask', asked.length > 0);
-  $('bstrip').innerHTML = stripHtml(heads, proposals, colors, asked, per);
-  $('bmain').hidden = !places.length;
-  $('bmain').textContent = `Place ${plural(places.length, 'thing')}`;
+  const estimates = estimateOf({ heads, placed, confirmed: new Set() });
+  $('bstrip').innerHTML = stripHtml({ heads, proposals, per }, colors, asked, estimates);
+  const settled = heads.every(h => h.state === 'confirmed' || h.state === 'malformed');
+  const folded = bd.folded ?? settled;
+  $('bmain').textContent = settled ? 'Copy email'
+    : places.length ? `Place ${plural(places.length, 'thing')}` : 'Yes, that was my week';
+  $('bmain').dataset.does = settled ? 'copy' : places.length ? 'place' : 'confirm';
+  $('bmain').hidden = !heads.length;
+  $('bconfirm').hidden = settled || !places.length;
+  $('bnote').textContent = settled ? '' : uncounted(every);
+  $('bweek').hidden = $('bline').hidden = folded && !asked.length;
+  $('bband').hidden = !folded || asked.length > 0;
+  $('bband').innerHTML = bandHtml(dates, colors);
+  $('bfold').textContent = folded ? 'Show the week' : 'Hide the week';
   renderSide(heads[bd.at]?.name, every);
   const total = heads.reduce((s, h) => s + (daysOf(h, proposals) ?? 0), 0);
   const due = dueDays(every);
   $('btotal').innerHTML = `<b>${fmtNum(total)}</b> of ${fmtNum(due.days)} days${due.soFar ? ' so far' : ''}`;
 }
+
+/* the folded board: each day as one band of its colors */
+const bandHtml = (dates, colors) => dates.map(c => `<span><em>${workDay(c.date).label.split(' ')[0]}</em><i>${
+  c.blocks.filter(b => b.project && b.minutes).map(b =>
+    `<u style="flex:${b.minutes};background:var(--c${colors[b.project] + 1})" title="${esc(b.project)}, ${timeText(b)}"></u>`)
+    .join('')}</i></span>`).join('');
 
 /* a block leads to its Project and, in the list, to its day */
 function chooseBlock(id) {
@@ -789,11 +890,24 @@ function initBoard() {
   $('layout').addEventListener('click', () => showBoard(!bd.on));
   $('bstrip').addEventListener('click', e => {
     const b = e.target.closest('[data-at]');
-    if (b) chooseProject(Number(b.dataset.at));
+    if (!b) return;
+    const asked = askedPlaces(openPlaces(placedEvidence())).length;
+    if (!asked && e.target.matches('button.bpd')) typeDays(e.target, Number(b.dataset.at));
+    else if (e.target.closest('button')) chooseProject(Number(b.dataset.at));
   });
   $('bweek').addEventListener('pointerdown', startBlockDrag);
   $('bmain').addEventListener('click', () => {
-    askNext();
+    if ($('bmain').dataset.does === 'copy') $('copy').click();
+    else if ($('bmain').dataset.does === 'confirm') confirmWeek();
+    else {
+      askNext();
+      renderBoard();
+    }
+  });
+  $('bconfirm').addEventListener('click', confirmWeek);
+  $('bfold').addEventListener('click', () => {
+    bd.folded = !$('bweek').hidden;
+    bd.sel = null;
     renderBoard();
   });
   $('bline').addEventListener('click', e => {
@@ -826,13 +940,13 @@ function initBoard() {
     if (took) {
       const [date] = b.dataset.id.split('|');
       const project = projectOf(b.dataset.id);
-      takeStep(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
+      takeTime(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
     } else if (b && !e.target.closest('.bgrip')) chooseBlock(b.dataset.id);
   });
   $('bweek').addEventListener('change', e => {
     const date = e.target.closest('.bcol').dataset.date;
     const minutes = Number(e.target.value);
-    takeStep(`${workDay(date).label}: ${durationText(minutes)}`, d => {
+    takeTime(`${workDay(date).label}: ${durationText(minutes)}`, d => {
       if (minutes === DAY_MINUTES) delete d.hours[date];
       else d.hours[date] = minutes;
     });
