@@ -1144,6 +1144,8 @@ function historyCsv(hist) {
 }
 
 const ALIAS_FILE = '.project-aliases.json';
+/* the Evidence the editor and the helper keep beside the Reports */
+const HIDDEN_DIR = '.weekly-report';
 
 async function readAliases() {
   const norm = {};
@@ -1569,6 +1571,12 @@ async function fileAt(path) {
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   return (await dir.getFileHandle(parts[parts.length - 1])).getFile();
 }
+async function removePath(path) {
+  const parts = path.split('/').filter(Boolean);
+  let dir = state.dir;
+  for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+  await dir.removeEntry(parts[parts.length - 1]);
+}
 async function writePath(path, data) {
   const parts = path.split('/').filter(Boolean);
   let dir = state.dir;
@@ -1592,9 +1600,9 @@ async function saveSettings(raw) {
 
 
 /* .git and other dot entries stay out of exports */
-const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE]);
+const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE, HIDDEN_DIR]);
 const IMPORTABLE =
-  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif))$/i;
+  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif)|\.weekly-report\/(?:associations\.json|(?:snapshots|evidence)\/[^/.][^/]*\.json))$/i;
 
 async function collectFiles(dir, prefix = '') {
   const out = [];
@@ -1708,6 +1716,7 @@ async function openFile(name) {
   if (state.current === name) {
     renderOutline();
     renderEvidence();
+    checkNewEvidence().catch(() => {});
   }
   await refresh();
 }
@@ -2951,6 +2960,7 @@ $('rename').addEventListener('click', async () => {
     if (fixWeek) text = withWeekField(text, periodLabel(weeks));
     await writeFile(name, text);
     await state.dir.removeEntry(state.current);
+    await moveSnapshot(state.current, name);
     await loadList(name);
     setStatus(fixWeek ? `Renamed; week: set to ${periodLabel(weeks)}` : 'Renamed');
   } catch (e) { setStatus('Rename failed: ' + e.message); }
@@ -3403,7 +3413,6 @@ applyEditorFont(localStorage.getItem('edfont') === 'sans');
 /* ----------------------------------------------------------------- evidence */
 
 const CAPTURE_FILE = 'capture.txt';
-const HIDDEN_DIR = '.weekly-report';
 const ASSOCIATIONS_FILE = `${HIDDEN_DIR}/associations.json`;
 const snapshotPath = name => `${HIDDEN_DIR}/snapshots/${name.replace(/\.md$/, '')}.json`;
 const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
@@ -3487,9 +3496,37 @@ async function readEvidenceSources() {
 
 async function loadEvidence(name) {
   ev.view = null;
+  showNewEvidence(false);
   ev.snapshot = reportWeeks(name) ? await readJsonAt(snapshotPath(name), null) : null;
   ev.associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
   ev.aliases = await readAliases();
+}
+
+const showNewEvidence = on => { $('evnew').hidden = !on; };
+
+/* says when the Capture file or a machine summary changed since the last
+   Refresh, and reads nothing in: only Refresh does */
+async function checkNewEvidence() {
+  const snap = ev.snapshot;
+  if (!snap) return;
+  const { capture, summaries } = await readEvidenceSources();
+  if (ev.snapshot !== snap) return;
+  const captured = Boolean(capture) && capture.modified !== snap.origins.capture?.available;
+  showNewEvidence(captured ||
+    summaries.some(({ machine, summary }) => summary.written !== snap.machines[machine]?.written));
+}
+
+/* a Report's decisions follow it; an orphan snapshot left at the new name
+   by a deleted Report must not */
+async function moveSnapshot(from, to) {
+  await evidenceWrites;
+  const text = await fileAt(snapshotPath(from)).then(f => f.text(), () => null);
+  if (text === null) {
+    await removePath(snapshotPath(to)).catch(() => {});
+    return;
+  }
+  await writePath(snapshotPath(to), text);
+  await removePath(snapshotPath(from));
 }
 
 /* decisions come faster than writes finish; two writes of one file in
@@ -3535,6 +3572,7 @@ async function refreshEvidence({ quiet = false } = {}) {
      figures are still the proposals */
   await flushSave();
   await writeSnapshot(name);
+  showNewEvidence(false);
   renderEvidence();
   if (!quiet) setStatus(`Evidence refreshed: ${plural(read.records.length, 'record')}`);
 }
@@ -4155,10 +4193,16 @@ $('ototal').addEventListener('click', () => {
   ev.view = { report: true };
   renderEvidence();
 });
-$('ev-refresh').addEventListener('click', () => {
-  setStatus('Reading Evidence…');
-  refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
+for (const id of ['ev-refresh', 'evnew-refresh']) {
+  $(id).addEventListener('click', () => {
+    setStatus('Reading Evidence…');
+    refreshEvidence().catch(e => setStatus('Refresh failed: ' + e.message));
+  });
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkNewEvidence().catch(() => {});
 });
+window.addEventListener('focus', () => checkNewEvidence().catch(() => {}));
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
     e.preventDefault();

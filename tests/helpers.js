@@ -61,7 +61,10 @@ export async function writeStored(page, files, folder = FOLDER) {
 export async function removeStored(page, path) {
   await page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();
-    await (await root.getDirectoryHandle(folder)).removeEntry(path);
+    let dir = await root.getDirectoryHandle(folder);
+    const parts = path.split('/');
+    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
+    await dir.removeEntry(parts.at(-1));
   }, [path, FOLDER]);
 }
 
