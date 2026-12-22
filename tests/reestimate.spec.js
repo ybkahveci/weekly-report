@@ -101,3 +101,11 @@ test('remembering an association re-estimates the records it moves', async ({ pa
   await record(page, 'Fix the parser').locator('button.ev-remember').click();
   await expect.poll(async () => (await heads(page))[1]).toBe('Beta - ~2 days');
 });
+
+test('ignored records stay findable behind a count beside one Project', async ({ page }) => {
+  await record(page, 'shelf order').locator('button.ev-ignore').click();
+  await page.locator('#olist .oname', { hasText: 'Alpha' }).click();
+  await expect(page.locator('#ev-all')).toBeVisible();
+  await expect(page.locator('#ev-ignored summary')).toHaveText('Ignored (1)');
+  await expect(page.locator('#ev-ignored')).not.toHaveAttribute('open');
+});

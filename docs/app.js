@@ -4132,26 +4132,28 @@ function viewAtCaret() {
   renderEvidence();
 }
 
-/* unassigned records, to resolve, and ignored ones, folded away */
-function looseRecords(placed, ctx) {
-  const heading = text => {
-    const h = document.createElement('h4');
-    h.textContent = text;
-    return h;
-  };
-  const row = p => evidenceRow(p, { ...ctx, items: [], partners: [], dated: true });
+const looseRow = (p, ctx) => evidenceRow(p, { ...ctx, items: [], partners: [], dated: true });
+
+function unassignedBox(placed, ctx) {
   const open = placed.filter(p => !p.project && !p.ignored);
-  const loose = document.createElement('div');
-  loose.id = 'ev-unassigned';
-  loose.append(heading(`Unassigned (${open.length})`), ...open.map(row));
+  const box = document.createElement('div');
+  box.id = 'ev-unassigned';
+  const title = document.createElement('h4');
+  title.textContent = `Unassigned (${open.length})`;
+  box.append(title, ...open.map(p => looseRow(p, ctx)));
+  return box;
+}
+
+/* folded away behind their count, in every view; no box without any */
+function ignoredRecords(placed, ctx) {
   const ignored = placed.filter(p => p.ignored);
-  if (!ignored.length) return [loose];
-  const folded = document.createElement('details');
-  folded.id = 'ev-ignored';
+  if (!ignored.length) return [];
+  const box = document.createElement('details');
+  box.id = 'ev-ignored';
   const summary = document.createElement('summary');
   summary.textContent = `Ignored (${ignored.length})`;
-  folded.append(summary, ...ignored.map(row));
-  return [loose, folded];
+  box.append(summary, ...ignored.map(p => looseRow(p, ctx)));
+  return [box];
 }
 
 function renderEvidence() {
@@ -4199,12 +4201,13 @@ function renderEvidence() {
   const open = placed.filter(p => !p.project && !p.ignored).length;
   $('ev-count').textContent = open ? `${plural(open, 'record')} unassigned` : '';
   if (ev.view?.report) {
-    body.append(reportView(), ...looseRecords(placed, ctx));
+    body.append(reportView(), unassignedBox(placed, ctx), ...ignoredRecords(placed, ctx));
     return;
   }
   const viewed = ev.view && report.projects.find(p => p.name === ev.view.project);
   if (viewed) {
-    body.append(projectView(viewed, placed, { ...ctx, item: ev.view.item }));
+    body.append(projectView(viewed, placed, { ...ctx, item: ev.view.item }),
+      ...ignoredRecords(placed, ctx));
     return;
   }
   for (const project of report.projects) {
@@ -4238,7 +4241,7 @@ function renderEvidence() {
     }
     body.append(box);
   }
-  body.append(...looseRecords(placed, ctx));
+  body.append(unassignedBox(placed, ctx), ...ignoredRecords(placed, ctx));
 }
 
 async function openPrompt() {
