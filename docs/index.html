@@ -137,6 +137,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .oinput { width: 42px; font-size: 11px; padding: 0 3px; border: 1px solid var(--accent);
           border-radius: 3px; background: var(--panel); color: var(--text); }
 .oreason { font-size: 10.5px; color: var(--warn); padding: 0 10px 3px 24px; margin: 0 4px; }
+.ochange { font-size: 10.5px; color: var(--text-2); padding: 0 10px 3px 24px; margin: 0 4px; }
 #opending { padding: 6px 12px 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
             font-size: 11.5px; }
 #opending .ocount { flex-basis: 100%; color: var(--text-2); }
@@ -528,6 +529,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <div id="evpane" hidden>
       <div class="evhead">
         <span id="ev-when"></span><span id="ev-count"></span><span class="grow"></span>
+        <button id="ev-undo" title="Undo the last decision taken in this pane" disabled>Undo</button>
         <button id="ev-refresh" title="Read the Capture file and machine summaries into this Report">Refresh</button>
       </div>
       <div id="ev-fresh"></div>

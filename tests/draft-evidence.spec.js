@@ -46,6 +46,8 @@ const record = (page, text) => pane(page).locator('.evrec')
   .filter({ has: page.locator('.evtext', { hasText: text }) });
 
 const snapshot = async page => JSON.parse(await readStored(page, '.weekly-report/snapshots/2026-W51.json'));
+/* a read can meet the snapshot mid-write */
+const settled = page => snapshot(page).catch(() => null);
 
 test('a backdated entry appears in the Report covering its date on Refresh, not on reopening', async ({ page }) => {
   await openWith(page, {
@@ -124,6 +126,7 @@ test('an outcome also in a session shows with its Capture entry and is the same 
   await session.locator('select.ev-same').selectOption({ label: 'bench test of the receiver' });
   await expect(session).toContainText('same work as "bench test of the receiver": counted once');
   await expect(capture).toContainText('same work as "Debug the bench test": counted once');
+  await expect.poll(async () => (await settled(page))?.decisions.same).toHaveLength(1);
   const [captureId, sessionId] = (await snapshot(page)).decisions.same[0].sort();
   expect(captureId).toMatch(/^capture:/);
   expect(sessionId).toMatch(/^session:/);
@@ -156,7 +159,7 @@ test('assignments, links and ignored records survive reopening and Refresh', asy
     await expect(unassigned(page).locator('.evrec')).toHaveCount(0);
   };
   await check();
-  await expect.poll(async () => (await snapshot(page)).decisions.links)
+  await expect.poll(async () => (await settled(page))?.decisions.links)
     .toEqual({ 'commit:rx-fw:c0ffee1': 'Bench bring-up' });
   await page.reload();
   await check();
@@ -218,7 +221,7 @@ test('New week reads the Evidence once, when it creates the Draft', async ({ pag
   await page.click('#wk-create');
   await expect(page.locator('#file')).toHaveValue('2026-W51.md');
   await expect(project(page, 'Beta').locator('.evrec')).toHaveText([/reviewed the plan · 2h · hint @beta/]);
-  await expect.poll(async () => (await snapshot(page).catch(() => null))?.records.map(r => r.text))
+  await expect.poll(async () => (await settled(page))?.records.map(r => r.text))
     .toEqual(['reviewed the plan']);
 });
 

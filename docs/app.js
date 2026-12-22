@@ -2159,6 +2159,15 @@ function renderOutline() {
       why.textContent = h.state === 'malformed' ? 'Heading needs a Days suffix' : proposalReason(h);
       el.appendChild(why);
     }
+    const was = ev.changed.get(h.name);
+    if (was && shownProposal(h)) {
+      const figure = x => (x.state === 'unknown' ? '?' : `~${fmtNum(x.days)}`);
+      const change = document.createElement('div');
+      change.className = 'ochange';
+      change.title = 'The last estimate rewrote this proposal';
+      change.textContent = `changed: ${figure(was)} → ${figure(h)}`;
+      el.appendChild(change);
+    }
   });
   for (const k of [...zeroPick]) {
     if (!unfilled.some(([, key]) => key === k)) zeroPick.delete(k);
@@ -3421,8 +3430,13 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
    Refresh; associations: the repo and hint associations the author asked
    to remember, for every Report; view: what the pane shows: {project,
    item} for one Project and the item at the caret, {report: true} for the
-   whole Report by date, or null for every Project */
-const ev = { snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, view: null };
+   whole Report by date, or null for every Project; undo: the decisions
+   before each decision taken since the Report opened; changed: the
+   headings the last estimate rewrote, as they were */
+const ev = {
+  snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, view: null,
+  undo: [], changed: new Map(),
+};
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -3496,6 +3510,8 @@ async function readEvidenceSources() {
 
 async function loadEvidence(name) {
   ev.view = null;
+  ev.undo = [];
+  ev.changed = new Map();
   showNewEvidence(false);
   ev.snapshot = reportWeeks(name) ? await readJsonAt(snapshotPath(name), null) : null;
   ev.associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
@@ -3591,9 +3607,13 @@ function shownProposal(h) {
 const knownClear = h => h.state === 'proposed' && shownProposal(h)?.flags.length === 0;
 
 function proposalReason(h) {
-  const p = h.state === 'proposed' && shownProposal(h);
-  if (!p) return DAYS_NEED[h.state];
-  return `${DAYS_NEED.proposed}: ${p.flags.length ? p.flags.join('; ') : 'no warnings'}`;
+  if (h.state !== 'proposed') return DAYS_NEED[h.state];
+  const p = shownProposal(h);
+  if (p) return `${DAYS_NEED.proposed}: ${p.flags.length ? p.flags.join('; ') : 'no warnings'}`;
+  const estimate = ev.snapshot?.proposals?.[h.name];
+  return estimate?.state === 'proposed'
+    ? `${DAYS_NEED.proposed}: your proposal differs: ~${fmtNum(h.days)} → ~${fmtNum(estimate.days)}`
+    : DAYS_NEED.proposed;
 }
 
 /* why a source's records are kept, for the proposals they feed */
@@ -3637,10 +3657,12 @@ function proposeDays() {
   const untouched = heads.map(h => h.state === 'unfilled' || Boolean(shownProposal(h)));
   snap.proposals = proposals;
   const changes = [];
+  ev.changed = new Map();
   heads.forEach((h, i) => {
     const next = snap.proposals[h.name];
     if (!next || !untouched[i] || shownProposal(h)) return;
     changes.push([i, next.state, next.days]);
+    if (h.state !== 'unfilled') ev.changed.set(h.name, h);
   });
   if (changes.length) keepingCaret(() => writeDays(changes));
   renderOutline();
@@ -3662,11 +3684,25 @@ function keepingCaret(edit) {
   ed.setSelectionRange(start, end);
 }
 
-async function decide(change) {
-  const name = state.current;
+function decide(change) {
+  ev.undo.push(structuredClone(ev.snapshot.decisions));
   change(ev.snapshot.decisions);
+  return reestimate();
+}
+
+function undoDecision() {
+  if (!ev.undo.length) return Promise.resolve();
+  ev.snapshot.decisions = ev.undo.pop();
+  return reestimate();
+}
+
+/* a decision moves only untouched proposals, and the Report and its
+   snapshot agree on disk afterwards */
+async function reestimate() {
+  const name = state.current;
+  proposeDays();
   renderEvidence();
-  renderOutline();
+  await flushSave();
   await writeSnapshot(name);
 }
 
@@ -4095,6 +4131,7 @@ function renderEvidence() {
   const name = state.current;
   const snap = ev.snapshot;
   $('ev-refresh').disabled = !name || !reportWeeks(name);
+  $('ev-undo').disabled = !ev.undo.length;
   if (!name) {
     $('ev-when').textContent = '';
     return;
@@ -4192,6 +4229,9 @@ $('editor').addEventListener('keyup', viewAtCaret);
 $('ototal').addEventListener('click', () => {
   ev.view = { report: true };
   renderEvidence();
+});
+$('ev-undo').addEventListener('click', () => {
+  undoDecision().catch(e => setStatus('Undo failed: ' + e.message));
 });
 for (const id of ['ev-refresh', 'evnew-refresh']) {
   $(id).addEventListener('click', () => {

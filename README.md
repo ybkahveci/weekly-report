@@ -153,12 +153,18 @@ durations are reserved first, and the rest of the date's working time
 is shared equally among the Projects with work without a duration; dates
 without evidence get nothing. A weekday has eight hours and a weekend
 day none, unless the whole-Report view gives the date a short day, time
-off or weekend hours.
-The Report's figures are rounded once, to quarter days. The sidebar says
-why a proposal needs review (thin evidence, more than a day recorded,
-uncounted weekend work, real work rounded to zero, stale evidence), and
-**Accept unflagged proposals** confirms only those with no warning whose
-heading still shows the proposal.
+off or weekend hours. The Report's figures are rounded once, to quarter
+days. The sidebar says why a proposal needs review (thin evidence, more
+than a day recorded, uncounted weekend work, real work rounded to zero,
+stale evidence), and **Accept unflagged proposals** confirms only those
+with no warning whose heading still shows the proposal.
+
+Every decision in the pane re-estimates the untouched proposals at once,
+without reading new evidence, and the sidebar shows each figure it
+changed (`changed: ~1 → ~0.75`), including those that Report-wide
+rounding moved. A proposal you edited keeps your figure and is flagged
+with the new estimate (`your proposal differs: ~1.5 → ~0.75`). The
+pane's **Undo** takes back the last decision and the proposals it moved.
 
 The records, proposals and decisions live in
 `.weekly-report/snapshots/<Report>.json` and the remembered associations
