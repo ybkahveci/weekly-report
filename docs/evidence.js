@@ -208,8 +208,11 @@ function placeRecords(records, projects, decisions, associations, canonical) {
     }
     const remembered = repos[record.repo];
     if (remembered) {
-      return projects.includes(remembered)
-        ? { record, project: remembered, reason: `remembered for repo ${record.repo}` }
+      /* a Project renamed since is still the one its older Reports list */
+      const here = projects.find(p => p === remembered) ??
+        projects.find(p => hintKey(canonical(p)) === hintKey(canonical(remembered)));
+      return here
+        ? { record, project: here, reason: `remembered for repo ${record.repo}` }
         : { record, candidates: [], note: `remembered for ${remembered}, which is not a Project here` };
     }
     /* a repo's name only suggests a Project */

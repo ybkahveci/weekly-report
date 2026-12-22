@@ -150,7 +150,7 @@ async function keepStep(associations) {
 /* what turns one set of associations into the other */
 function associationsBetween(from, to) {
   const change = {};
-  for (const field of ['repos', 'hints']) {
+  for (const field of ['repos', 'hints', 'colors', 'home']) {
     for (const key of new Set([...Object.keys(from[field] ?? {}), ...Object.keys(to[field] ?? {})])) {
       if (from[field]?.[key] !== to[field]?.[key]) (change[field] ??= {})[key] = to[field]?.[key];
     }
@@ -1040,7 +1040,8 @@ function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
       `style="--t:var(--c${colors[h.name] + 1})"><button class="bpd" title="Type the Days">${
         days === null ? '?' : fmtNum(days)}</button>` +
       `<button class="bpw">${asked.length && i < 9 ? `<kbd>${i + 1}</kbd>` : ''}<span class="bpn">${esc(h.name)}</span>` +
-      `<small>${note}</small></button></div>`;
+      `<small>${note}</small></button>` +
+      '<button class="bpmore" title="Rename, move or remove" aria-label="Rename, move or remove" aria-haspopup="menu"></button></div>';
   }).join('');
 }
 
@@ -1123,7 +1124,7 @@ function renderBoard() {
   $('bprev').disabled = here < 1;
   $('bnext').disabled = here < 0 || here >= order.length - 1;
   if (!weeks) {
-    for (const id of ['bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold']) $(id).hidden = true;
+    for (const id of ['bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold', 'bpadd']) $(id).hidden = true;
     $('bnote').textContent = '';
     for (const id of ['btotal', 'bstrip', 'btabs', 'brecords']) draw($(id), '');
     $('pwrap').classList.remove('records');
@@ -1149,6 +1150,7 @@ function renderBoard() {
   const asked = askedPlaces(places);
   const every = boardDates({ per, placed });
   const dates = every.filter(c => workDay(c.date).weekday || c.blocks.length);
+  $('bpadd').hidden = false;
   $('bweek').style.gridTemplateColumns = dates
     .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
   draw($('bweek'), dates.map(c => columnHtml(c, colors)).join(''));
@@ -1196,6 +1198,129 @@ const bandHtml = (dates, colors) => dates.map(c => `<span><em>${workDay(c.date).
   c.blocks.filter(b => b.project && b.minutes).map(b =>
     `<u style="flex:${b.minutes};background:var(--c${colors[b.project] + 1})" title="${esc(b.project)}, ${timeText(b)}"></u>`)
     .join('')}</i></span>`).join('');
+
+/* ----------------------------------------------------------- the Projects */
+
+const heads = () => splitSections($('editor').value).sections.map(s => parseHeading(s.name));
+
+/* a name typed in place, on a tile of the strip */
+function typeName(cell, value, done) {
+  const input = document.createElement('input');
+  Object.assign(input, { className: 'bpname', value, autocomplete: 'off' });
+  input.setAttribute('aria-label', 'Name of the Project: Enter keeps it, Escape cancels');
+  input.onkeydown = e => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const name = input.value.trim().replace(/\s+/g, ' ');
+    drawn.delete($('bstrip'));
+    if (e.key === 'Enter' && name && name !== value) done(name);
+    renderBoard();
+  };
+  input.onblur = () => { if (input.isConnected) { drawn.delete($('bstrip')); renderBoard(); } };
+  cell.replaceWith(input);
+  drawn.delete($('bstrip'));
+  input.focus();
+  input.select();
+}
+
+/* the Project that has this name already, unless it is the i-th */
+const takenName = (name, i = -1) =>
+  heads().find((h, at) => at !== i && h.name.toLowerCase() === name.toLowerCase())?.name;
+
+/* the name changes wherever the old one stood for the Project: this Report's
+   decisions and what is remembered for the next ones */
+async function renameProject(i, name) {
+  const taken = takenName(name, i);
+  if (taken) {
+    setStatus(`There is already a Project named ${taken}`);
+    return;
+  }
+  const old = heads()[i].name;
+  const known = ev.associations;
+  const change = { hints: { [hintKey(old)]: name }, colors: { [name]: known.colors?.[old] } };
+  for (const field of ['repos', 'hints', 'home']) {
+    for (const [key, to] of Object.entries(known[field] ?? {})) {
+      if (to === old) (change[field] ??= {})[key] = name;
+    }
+  }
+  takeStep(`${old} is now ${name}`, d => {
+    for (const [id, to] of Object.entries(d.assign)) if (to === old) d.assign[id] = name;
+    for (const day of Object.values(d.time)) {
+      if (old in day) [day[name], day[old]] = [day[old], undefined];
+      if (day[old] === undefined) delete day[old];
+    }
+    if (old in d.settled) {
+      d.settled[name] = d.settled[old];
+      delete d.settled[old];
+    }
+    /* its proposal moves with it, so the figure stays an untouched one */
+    const { proposals } = ev.snapshot;
+    if (proposals[old]) proposals[name] = proposals[old];
+    const { lines, sections } = splitSections($('editor').value);
+    const { start } = sections[i];
+    lines[start] = lines[start].replace(old, () => name);
+    setText($('editor'), lines.join('\n'));
+  }, change);
+  /* earlier Reports keep the old name; the two stay one Project */
+  const earlier = await Promise.all(state.files.filter(f => reportWeeks(f) && f !== state.current)
+    .map(f => readFile(f).catch(() => '')));
+  if (earlier.some(t => parseReport(t).projects.some(p => p.name === old))) {
+    await writeAlias(old, name);
+    ev.aliases = await readAliases();
+  }
+}
+
+function addProjectNamed(name) {
+  const taken = takenName(name);
+  if (taken) {
+    setStatus(`There is already a Project named ${taken}`);
+    return;
+  }
+  takeStep(`${name} added`, () => {
+    const text = $('editor').value.replace(/\n*$/, '');
+    setText($('editor'), `${text}\n\n${newProjectLines(name).join('\n')}`);
+  });
+  Object.assign(bd, { at: heads().length - 1, sel: null });
+}
+
+function moveProject(i, by) {
+  const all = heads();
+  if (!all[i + by]) return;
+  takeStep(`${all[i].name} moved`, () => moveSection(i, by));
+  Object.assign(bd, { at: i + by, sel: null });
+  renderBoard();
+}
+
+function removeProject(i) {
+  const { lines, sections } = splitSections($('editor').value);
+  const { name } = parseHeading(sections[i].name);
+  const records = placedEvidence().filter(p => p.project === name).length;
+  const losing = [workCount(lines, sections[i]) ? 'its text' : '', records ? plural(records, 'record') : '']
+    .filter(Boolean).join(' and ');
+  if (losing && !confirm(`Remove ${name} from this Report, with ${losing}? ` +
+    'The records wait for another Project, and Undo brings it back.')) return;
+  takeStep(`${name} removed`, d => {
+    for (const [id, to] of Object.entries(d.assign)) if (to === name) delete d.assign[id];
+    for (const day of Object.values(d.time)) delete day[name];
+    delete d.settled[name];
+    lines.splice(sections[i].start, sections[i].end - sections[i].start);
+    setText($('editor'), lines.join('\n'));
+  });
+  Object.assign(bd, { at: Math.max(0, i - 1), sel: null });
+  renderBoard();
+}
+
+function openProjectMenu(anchor, i) {
+  const all = heads();
+  popUnder(anchor, [
+    popItem('Rename…', () => typeName($('bstrip').children[i].querySelector('.bpw'), all[i].name,
+      name => renameProject(i, name))),
+    ...(i ? [popItem('Move left (Alt+Left)', () => moveProject(i, -1))] : []),
+    ...(i < all.length - 1 ? [popItem('Move right (Alt+Right)', () => moveProject(i, 1))] : []),
+    popItem('Remove…', () => removeProject(i)),
+  ]);
+}
 
 /* ------------------------------------------------------------- the header */
 
@@ -1509,6 +1634,11 @@ function boardKeydown(e) {
     else undoStep();
     return;
   }
+  if (e.altKey && !mod && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('#editor')) {
+    e.preventDefault();
+    moveProject(bd.at, e.key === 'ArrowLeft' ? -1 : 1);
+    return;
+  }
   if (mod || e.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) || e.target.closest('#bmenu')) return;
   if (e.key === 'Escape') {
     Object.assign(bd, { sel: null, free: [], leave: null });
@@ -1543,7 +1673,8 @@ function initBoard() {
     const b = e.target.closest('[data-at]');
     if (!b) return;
     const asked = bd.free.length || askedPlaces(openPlaces(placedEvidence())).length;
-    if (!asked && e.target.matches('button.bpd')) typeDays(e.target, Number(b.dataset.at));
+    if (e.target.matches('.bpmore')) openProjectMenu(e.target, Number(b.dataset.at));
+    else if (!asked && e.target.matches('button.bpd')) typeDays(e.target, Number(b.dataset.at));
     else if (e.target.closest('button')) chooseProject(Number(b.dataset.at));
   });
   $('bweek').addEventListener('pointerdown', startBlockDrag);
@@ -1618,6 +1749,11 @@ function initBoard() {
   fields.addEventListener('paste', pasteImage);
   fields.addEventListener('drop', dropImage);
   $('btoast').lastElementChild.addEventListener('click', undoStep);
+  $('bpadd').addEventListener('click', () => {
+    const cell = document.createElement('div');
+    $('bstrip').append(cell);
+    typeName(cell, '', addProjectNamed);
+  });
   $('bmore').addEventListener('click', openMenu);
   for (const id of ['bname', 'bmissing']) {
     $(id).addEventListener('click', () => openWeekList().catch(e => setStatus('Week list failed: ' + e.message)));

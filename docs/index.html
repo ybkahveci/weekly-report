@@ -540,8 +540,16 @@ button.bfree:hover small, .bfree.on small { opacity: 1; }
 .bk.tall .bkn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
                 white-space: normal; line-height: 18px; }
 .bkt { white-space: nowrap; }
-#bstrip { display: flex; flex-wrap: wrap; gap: 3px; margin: 6px 0; }
-.bp { flex: 1 1 0; min-width: 130px; display: flex; align-items: stretch; border-top: 5px solid var(--t);
+#bprojects { display: flex; gap: 3px; margin: 6px 0; }
+#bstrip { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 3px; }
+#bpadd { width: 30px; border: 0; background: var(--b-sunk); color: var(--b-muted); font-size: 18px; cursor: pointer; }
+#bpadd:hover { color: var(--b-text); }
+#board .bpmore { align-self: flex-start; padding: 2px 6px; color: var(--b-muted); opacity: 0; }
+.bpmore::before { content: "\00b7\00b7\00b7"; font-weight: 600; letter-spacing: 1px; }
+.bp:hover .bpmore, .bpmore:focus-visible { opacity: 1; }
+#board .bpname { flex: 1; min-width: 0; font: inherit; font-weight: 600; padding: 6px 8px; color: var(--b-text);
+                 background: var(--b-panel); border: 1.5px solid var(--b-text); }
+.bp { min-width: 0; display: flex; align-items: stretch; border-top: 5px solid var(--t);
       background: var(--b-sunk); }
 .bp button { color: inherit; text-align: left; border: 0; background: none; cursor: pointer; }
 .bp.on { background: color-mix(in srgb, var(--t) 22%, var(--b-panel)); }
@@ -715,7 +723,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
   <div id="bweek"></div>
   <div id="bline"></div>
   <div id="bband" title="The week, folded"></div>
-  <div id="bstrip"></div>
+  <div id="bprojects"><div id="bstrip"></div><button id="bpadd" title="Add a Project" aria-label="Add a Project" hidden>+</button></div>
 </section>
 <main>
   <aside id="outline"
