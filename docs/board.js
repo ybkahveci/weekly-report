@@ -20,14 +20,25 @@
    Project; kinds: the kinds of leave to offer; role: the text field last
    written in; alone: small places the author wants to answer
    one by one; open: the
-   folds the author opened; folded: the board as the author left it, or null
+   folds the author opened; markdown: the whole Report's text instead of the
+   fields; pane: what is on the right, 'records', 'email' or, once the week is
+   confirmed and folded, 'words'; folded: the board as the author left it, or null
    to fold once every Project is confirmed; before: the text an edit is about
    to replace;
    acting: a step is changing it */
 const bd = {
-  on: false, at: 0, sel: null, free: [], amount: null, leave: null, kinds: null, role: null, side: 'records', alone: new Set(), open: new Set(),
+  on: false, at: 0, sel: null, free: [], amount: null, leave: null, kinds: null, role: null, side: 'records', markdown: false, pane: null, alone: new Set(), open: new Set(),
   folded: null, before: null, acting: false, toast: null,
 };
+
+/* redraws a part only when it changed: the board is drawn on every edit, and
+   a click on something replaced under the pointer would be lost */
+const drawn = new WeakMap();
+function draw(el, html) {
+  if (drawn.get(el) === html) return;
+  drawn.set(el, html);
+  el.innerHTML = html;
+}
 
 const COLORS = 8;
 /* pixels per minute: an eight-hour day is 240 tall */
@@ -597,6 +608,9 @@ function setFieldText(field, text) {
 }
 
 function renderFields() {
+  document.body.classList.toggle('fields', !bd.markdown);
+  draw($('bviews'), [[false, 'Fields'], [true, 'Markdown']].map(([markdown, label]) =>
+    `<button data-markdown="${markdown}" class="${markdown === bd.markdown ? 'on' : ''}">${label}</button>`).join(''));
   const { lines, sections } = splitSections($('editor').value);
   const section = sections[bd.at];
   const box = $('bfields');
@@ -610,9 +624,9 @@ function renderFields() {
   const key = `${bd.file}|${bd.at}|${fields.map(f => f.role).join()}`;
   if (box.dataset.key !== key) {
     box.dataset.key = key;
-    box.innerHTML = '<h2></h2>' + fields.map(f =>
+    box.innerHTML = '<h2></h2><div class="bfgrid">' + fields.map(f =>
       `<label class="bf ${f.role.replace(' ', '-')}"><span>${esc(settings.labels[f.role] ?? 'Text')}</span>` +
-      `<textarea data-role="${f.role}" rows="1" placeholder="${esc(FIELD_HINTS[f.role])}"></textarea></label>`).join('');
+      `<textarea data-role="${f.role}" rows="1" placeholder="${esc(FIELD_HINTS[f.role])}"></textarea></label>`).join('') + '</div>';
   }
   box.querySelector('h2').innerHTML = `${esc(name)}${subtitle ? ` <small>${esc(subtitle)}</small>` : ''}`;
   for (const f of fields) setFieldText(box.querySelector(`[data-role="${f.role}"]`), fieldText(lines, f));
@@ -679,6 +693,7 @@ function typeDays(cell, i) {
   };
   input.onblur = () => { if (input.isConnected) renderBoard(); };
   cell.replaceWith(input);
+  drawn.delete($('bstrip'));
   input.focus();
   input.select();
 }
@@ -954,16 +969,55 @@ function leftOutHtml() {
     (open ? `<div class="bin">${out.map(r => recordHtml(r, true, true)).join('')}</div>` : '');
 }
 
+/* each kind of right side has its own width, in percent */
+const SIDES = { records: 34, email: 56, words: 54 };
+const SIDE_LIMITS = [24, 76];
+function sideWidths() {
+  try {
+    return { ...SIDES, ...JSON.parse(localStorage.getItem('boardsides')) };
+  } catch {
+    return SIDES;
+  }
+}
+const sideWidth = () => sideWidths()[bd.pane ?? 'records'];
+function setSide(percent) {
+  const width = percent === null ? SIDES[bd.pane]
+    : Math.max(SIDE_LIMITS[0], Math.min(SIDE_LIMITS[1], percent));
+  try {
+    localStorage.setItem('boardsides', JSON.stringify({ ...sideWidths(), [bd.pane]: width }));
+  } catch { /* storage blocked: the divider just does not stay */ }
+  applySides(width);
+}
+function applySides(width = sideWidth()) {
+  $('pwrap').style.display = '';
+  $('ewrap').style.flex = '1 1 0';
+  $('pwrap').style.flex = `0 0 ${width}%`;
+}
+
+const MAIL_BUTTONS = '<span class="grow"></span><button id="bsubject" title="Copy the email subject line">Subject</button>' +
+  '<button id="beml" title="Download as .eml: opens as a ready draft in classic Outlook">.eml</button>';
+
 function renderSide(name, dates) {
   const count = dates.reduce((s, c) => s + (c.blocks.find(b => b.project === name && !b.leave)?.records.length ?? 0), 0);
-  $('pwrap').classList.toggle('records', bd.side === 'records');
-  $('btabs').innerHTML = [['records', `Records <span>${count}</span>`], ['email', 'Email']]
-    .map(([side, label]) => `<button data-side="${side}" class="${side === bd.side ? 'on' : ''}">${label}</button>`)
-    .join('');
+  /* the time is settled: the Email takes the right side and the records go
+     under the text they are for */
+  const words = !$('bband').hidden && $('bmain').dataset.does === 'copy' && !bd.markdown;
+  const pane = words ? 'words' : bd.side;
+  $('pwrap').classList.toggle('records', pane === 'records');
+  draw($('btabs'), (words ? '<b>Email</b>'
+    : [['records', `Records <span>${count}</span>`], ['email', 'Email']].map(([side, label]) =>
+      `<button data-side="${side}" class="${side === bd.side ? 'on' : ''}">${label}</button>`).join('')) +
+    (pane === 'records' ? '' : MAIL_BUTTONS));
+  if (bd.pane !== pane) {
+    bd.pane = pane;
+    applySides();
+  }
   const list = $('brecords');
+  const home = words ? $('btext') : $('pwrap');
+  if (list.parentElement !== home) home.append(list);
   const key = `${state.current}|${name}`;
   const top = list.dataset.key === key ? list.scrollTop : 0;
-  list.innerHTML = recordsHtml(name, dates) + leftOutHtml();
+  draw(list, recordsHtml(name, dates) + leftOutHtml());
   list.dataset.key = key;
   list.scrollTop = top;
 }
@@ -1061,7 +1115,7 @@ function renderBoard() {
   if (!weeks) {
     for (const id of ['bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold']) $(id).hidden = true;
     $('bnote').textContent = '';
-    $('btotal').textContent = $('bstrip').innerHTML = $('btabs').innerHTML = $('brecords').innerHTML = '';
+    for (const id of ['btotal', 'bstrip', 'btabs', 'brecords']) draw($(id), '');
     $('pwrap').classList.remove('records');
     document.body.classList.remove('fields');
     return;
@@ -1077,7 +1131,6 @@ function renderBoard() {
     });
   }
   $('bfold').hidden = false;
-  document.body.classList.add('fields');
   const { heads, per, proposals } = currentEstimate();
   bd.at = Math.max(0, Math.min(bd.at, heads.length - 1));
   const colors = projectColors(heads.map(h => h.name));
@@ -1088,7 +1141,7 @@ function renderBoard() {
   const dates = every.filter(c => workDay(c.date).weekday || c.blocks.length);
   $('bweek').style.gridTemplateColumns = dates
     .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
-  $('bweek').innerHTML = dates.map(c => columnHtml(c, colors)).join('');
+  draw($('bweek'), dates.map(c => columnHtml(c, colors)).join(''));
   const chosen = every.flatMap(c => c.blocks.filter(b => b.project && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
   bd.free = bd.free.filter(date => dates.some(c => c.date === date && freeMinutes(c)));
   const asking = asked.length > 0 || bd.free.length > 0;
@@ -1097,7 +1150,7 @@ function renderBoard() {
   $('bstrip').classList.toggle('ask', asking);
   renderFields();
   const estimates = estimateOf({ heads, placed, confirmed: new Set() });
-  $('bstrip').innerHTML = stripHtml({ heads, proposals, per }, colors, asked, estimates);
+  draw($('bstrip'), stripHtml({ heads, proposals, per }, colors, asked, estimates));
   const settled = heads.every(h => h.state === 'confirmed' || h.state === 'malformed');
   const folded = bd.folded ?? settled;
   $('bmain').textContent = settled ? 'Copy email'
@@ -1108,19 +1161,19 @@ function renderBoard() {
   $('bnote').textContent = settled ? '' : uncounted(every);
   $('bweek').hidden = $('bline').hidden = folded && !asking;
   $('bband').hidden = !folded || asking;
-  $('bband').innerHTML = bandHtml(dates, colors);
+  draw($('bband'), bandHtml(dates, colors));
   $('bfold').textContent = folded ? 'Show the week' : 'Hide the week';
   renderSide(heads[bd.at]?.name, every);
   const total = heads.reduce((s, h) => s + (daysOf(h, proposals) ?? 0), 0);
   const due = dueDays(every);
-  $('btotal').innerHTML = `<b>${fmtNum(total)}</b> of ${fmtNum(due.days)} days${due.soFar ? ' so far' : ''}`;
+  draw($('btotal'), `<b>${fmtNum(total)}</b> of ${fmtNum(due.days)} days${due.soFar ? ' so far' : ''}`);
 }
 
 /* the line is drawn again while the author types in it */
 function renderLine(html) {
   const typed = $('bwhat');
   const kept = typed && { value: typed.value, at: typed.selectionStart, focus: document.activeElement === typed };
-  $('bline').innerHTML = html;
+  draw($('bline'), html);
   const input = $('bwhat');
   if (!kept || !input) return;
   input.value = kept.value;
@@ -1165,6 +1218,27 @@ function chooseProject(i) {
   }
   Object.assign(bd, { at: i, sel: null });
   renderBoard();
+  if (bd.markdown) jumpTo(heads[i].start);
+}
+
+/* in the Markdown view the Project at the caret is the chosen one */
+function followCaret() {
+  if (!bd.on || !bd.markdown) return;
+  const ed = $('editor');
+  const line = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
+  const at = splitSections(ed.value).sections.findIndex(s => line >= s.start && line < s.end);
+  if (at < 0 || at === bd.at) return;
+  Object.assign(bd, { at, sel: null });
+  renderBoard();
+}
+
+function showMarkdown(on) {
+  bd.markdown = on;
+  try {
+    localStorage.setItem('boardmarkdown', on ? '1' : '');
+  } catch { /* storage blocked: the choice just does not stay */ }
+  renderBoard();
+  if (on) jumpTo(splitSections($('editor').value).sections[bd.at]?.start ?? 0);
 }
 
 const recordById = id => ev.snapshot?.records.find(r => r.id === id);
@@ -1287,7 +1361,7 @@ const MOVES = {
 };
 
 function boardKeydown(e) {
-  if (!bd.on || document.querySelector('.modal.open, #histview.open')) return;
+  if (!bd.on || e.defaultPrevented || document.querySelector('.modal.open, #histview.open')) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && /^[zy]$/i.test(e.key)) {
     e.preventDefault();
@@ -1312,6 +1386,7 @@ function showBoard(on) {
   bd.on = on;
   document.body.classList.toggle('board', on);
   if (!on) document.body.classList.remove('fields');
+  applyLayout();
   $('board').hidden = !on;
   $('layout').classList.toggle('on', on);
   try {
@@ -1425,11 +1500,19 @@ function initBoard() {
     });
   });
   $('btabs').addEventListener('click', e => {
-    const b = e.target.closest('[data-side]');
-    if (!b) return;
-    bd.side = b.dataset.side;
-    renderBoard();
+    const b = e.target.closest('button');
+    if (b?.dataset.side) {
+      bd.side = b.dataset.side;
+      renderBoard();
+    } else if (b?.id === 'bsubject') $('subject').click();
+    else if (b?.id === 'beml') $('eml').click();
   });
+  $('bviews').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) showMarkdown(b.dataset.markdown === 'true');
+  });
+  $('editor').addEventListener('click', followCaret);
+  $('editor').addEventListener('keyup', followCaret);
   $('brecords').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1443,5 +1526,6 @@ function initBoard() {
       takeStep('Counted again', d => { d.ignore = d.ignore.filter(id => id !== record.id); });
     }
   });
+  bd.markdown = localStorage.getItem('boardmarkdown') === '1';
   showBoard(localStorage.getItem('layout') === 'board');
 }

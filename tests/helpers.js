@@ -234,8 +234,8 @@ function parseHeaders(block) {
 }
 
 /* the downloaded .eml, decoded: headers, HTML body and inline parts */
-export async function downloadEml(page) {
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#eml')]);
+export async function downloadEml(page, button = '#eml') {
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
   const raw = await readFile(await dl.path(), 'utf8');
   const split = raw.indexOf('\r\n\r\n');
   const headers = parseHeaders(raw.slice(0, split));

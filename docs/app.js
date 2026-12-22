@@ -3001,12 +3001,21 @@ $('empty-settings').addEventListener('click', openSettings);
 
 /* pane layout: drag #split to resize, double-click to hide the preview */
 function applyLayout() {
+  if (bd.on) {
+    applySides();
+    return;
+  }
+  $('pwrap').style.flex = '';
   const px = localStorage.getItem('splitpx');
   const hidden = localStorage.getItem('previewhidden') === '1';
   $('pwrap').style.display = hidden ? 'none' : '';
   $('ewrap').style.flex = !hidden && px ? `0 0 ${px}px` : '1 1 0';
 }
 $('split').addEventListener('dblclick', () => {
+  if (bd.on) {
+    setSide(null);
+    return;
+  }
   localStorage.setItem('previewhidden',
     localStorage.getItem('previewhidden') === '1' ? '' : '1');
   applyLayout();
@@ -3020,6 +3029,11 @@ $('split').addEventListener('pointerdown', e => {
   split.setPointerCapture(e.pointerId);
   pv.style.pointerEvents = 'none';
   const move = ev => {
+    if (bd.on) {
+      const box = $('split').parentElement.getBoundingClientRect();
+      setSide(100 * (box.right - ev.clientX) / box.width);
+      return;
+    }
     const left = $('ewrap').getBoundingClientRect().left;
     localStorage.setItem('splitpx', String(Math.max(320, ev.clientX - left)));
     localStorage.setItem('previewhidden', '');
@@ -3040,6 +3054,11 @@ $('split').addEventListener('pointerdown', e => {
   split.addEventListener('pointermove', move);
   split.addEventListener('pointerup', finish);
   split.addEventListener('pointercancel', finish);
+});
+$('split').addEventListener('keydown', e => {
+  if (!bd.on || !/^Arrow(Left|Right)$/.test(e.key)) return;
+  e.preventDefault();
+  setSide(sideWidth() + (e.key === 'ArrowLeft' ? 3 : -3));
 });
 window.addEventListener('blur', () => {
   $('preview').style.pointerEvents = '';
