@@ -129,6 +129,21 @@ test('an update served with the previous page waits for its own', async ({ page 
   await expect(page.locator('#appver')).toHaveText('bbbbbbb');
 });
 
+test('offline, the Agent prompt embeds its own release\'s Report format', async ({ page }) => {
+  Object.assign(net, { root: roots.a, missing: null, stale: null, offline: false });
+  await openWith(page, { '2026-W48.md': REPORT });
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => caches(page)).toEqual([`weekly-report-${A}`]);
+  net.offline = true;
+  await page.reload();
+  await page.click('#evidence');
+  await page.click('#ev-prompt');
+  const format = await readFile(join(roots.a, 'REPORT-FORMAT.md'), 'utf8');
+  await expect(page.locator('#prompt-text')).toHaveValue(/Report: 2026-W48\.md/);
+  expect(await page.locator('#prompt-text').inputValue())
+    .toContain(`<report-format release="${A}">\n${format}`);
+});
+
 test('Settings offers the evidence helper of its own release', async ({ page }) => {
   Object.assign(net, { root: roots.a, missing: null, stale: null, offline: false });
   await openWith(page, { '2026-W48.md': REPORT });

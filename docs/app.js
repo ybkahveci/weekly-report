@@ -3110,7 +3110,8 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => renderChart(hv.hist), 120);
 });
 
-const OVERLAYS = ['histview', 'helpview', 'imgview', 'setview', 'storeview', 'weekview'];
+const OVERLAYS = ['histview', 'helpview', 'imgview', 'setview', 'storeview', 'weekview',
+  'promptview'];
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     for (const id of OVERLAYS) $(id).classList.remove('open');
@@ -3720,7 +3721,9 @@ function placedEvidence() {
   if (!snap || !state.current) return [];
   const projects = parseReport($('editor').value).projects.map(p => p.name);
   return placeRecords(snap.records, projects, snap.decisions, ev.associations,
-    n => resolveAlias(n, ev.aliases));
+    n => resolveAlias(n, ev.aliases))
+    .sort((a, b) => a.record.date.localeCompare(b.record.date) ||
+      KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind]);
 }
 
 const unassignedRecords = () => placedEvidence().filter(p => !p.project && !p.ignored);
@@ -3798,6 +3801,12 @@ function freshnessLines(snap, dates) {
   return lines;
 }
 
+/* the record the author marked as the same work, if any */
+function sameWorkAs(r) {
+  const pair = ev.snapshot.decisions.same.find(ids => ids.includes(r.id));
+  return pair && ev.snapshot.records.find(o => o.id !== r.id && pair.includes(o.id));
+}
+
 function recordLabel(r) {
   if (r.kind === 'commit') return `commit ${r.hash} in ${r.repo}: ${r.text}`;
   if (r.kind === 'session') return `${r.tool} session in ${r.repo}: ${r.text}`;
@@ -3807,7 +3816,7 @@ function recordLabel(r) {
 /* items: the Project's items a record of it can support; targets: [Project,
    item] for every item, which an unassigned record can support; item: the
    item at the caret, whose records are highlighted */
-function evidenceRow(p, { projects, items, targets, partners, byId, dated, item }) {
+function evidenceRow(p, { projects, items, targets, partners, dated, item }) {
   const { record: r } = p;
   const snap = ev.snapshot;
   const row = document.createElement('div');
@@ -3822,8 +3831,7 @@ function evidenceRow(p, { projects, items, targets, partners, byId, dated, item 
   else if (r.kind === 'capture' && r.hint && !p.ignored) parts.push(`hint @${r.hint}`);
   if (p.candidates?.length) parts.push(`candidates: ${p.candidates.join(', ')}`);
   if (p.note) parts.push(p.note);
-  const pair = snap.decisions.same.find(ids => ids.includes(r.id));
-  const partner = pair && byId.get(pair.find(id => id !== r.id));
+  const partner = sameWorkAs(r);
   if (partner) parts.push(`same work as "${partner.text}": counted once`);
   const link = snap.decisions.links[r.id];
   if (link) {
@@ -4130,7 +4138,7 @@ function renderEvidence() {
   $('ev-count').textContent = '';
   const name = state.current;
   const snap = ev.snapshot;
-  $('ev-refresh').disabled = !name || !reportWeeks(name);
+  $('ev-refresh').disabled = $('ev-prompt').disabled = !name || !reportWeeks(name);
   $('ev-undo').disabled = !ev.undo.length;
   if (!name) {
     $('ev-when').textContent = '';
@@ -4159,11 +4167,9 @@ function renderEvidence() {
 
   const report = parseReport($('editor').value);
   const projects = report.projects.map(p => p.name);
-  const placed = placedEvidence().sort((a, b) => a.record.date.localeCompare(b.record.date) ||
-    KIND_ORDER[a.record.kind] - KIND_ORDER[b.record.kind]);
-  const byId = new Map(snap.records.map(r => [r.id, r]));
+  const placed = placedEvidence();
   const targets = report.projects.flatMap(p => projectItems(p).map(t => [p.name, t]));
-  const ctx = { projects, byId, targets };
+  const ctx = { projects, targets };
   const open = placed.filter(p => !p.project && !p.ignored).length;
   $('ev-count').textContent = open ? `${plural(open, 'record')} unassigned` : '';
   if (ev.view?.report) {
@@ -4209,6 +4215,28 @@ function renderEvidence() {
   body.append(...looseRecords(placed, ctx));
 }
 
+async function openPrompt() {
+  if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
+  /* the agent works on the file, so it must hold the Projects named here */
+  await flushSave();
+  const name = state.current;
+  const period = reportWeeks(name);
+  const weeks = period.last > period.first ? 'weeks' : 'week';
+  const snap = ev.snapshot;
+  $('prompt-text').value = agentPrompt({
+    file: name,
+    period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
+    projects: parseReport($('editor').value).projects.map(p => p.name),
+    labels: ROLES.map(role => settings.labels[role]),
+    evidence: snap && {
+      asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
+      links: snap.decisions.links, sameAs: sameWorkAs,
+    },
+  });
+  $('promptview').classList.add('open');
+  $('prompt-copy').focus();
+}
+
 function showEvidence(on) {
   $('pwrap').classList.toggle('evidence', on);
   $('evpane').hidden = !on;
@@ -4229,6 +4257,16 @@ $('editor').addEventListener('keyup', viewAtCaret);
 $('ototal').addEventListener('click', () => {
   ev.view = { report: true };
   renderEvidence();
+});
+$('ev-prompt').addEventListener('click', () => {
+  openPrompt().catch(e => setStatus('No Agent prompt: ' + e.message));
+});
+$('prompt-close').addEventListener('click', () => $('promptview').classList.remove('open'));
+$('prompt-copy').addEventListener('click', () => {
+  navigator.clipboard.writeText($('prompt-text').value).then(() => {
+    setStatus('Agent prompt copied: paste it into your agent');
+    flashButton($('prompt-copy'), 'Copied ✓');
+  }, e => setStatus('Copy failed: ' + e.message));
 });
 $('ev-undo').addEventListener('click', () => {
   undoDecision().catch(e => setStatus('Undo failed: ' + e.message));

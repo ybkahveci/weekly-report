@@ -228,8 +228,12 @@ main { flex: 1; display: flex; min-height: 0; }
 #pwrap.evidence #preview, #pwrap.evidence #zoombar { display: none; }
 #evpane { position: absolute; inset: 0; overflow: auto; padding: 14px 18px;
           background: var(--panel-2); color: var(--text); font: 13px/1.45 system-ui; }
-.evhead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
-.evhead .grow { flex: 1; }
+.evhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 10px; }
+.evhead button { font: 12px system-ui; padding: 3px 8px; border-radius: 4px; white-space: nowrap;
+                 border: 1px solid var(--border-2); background: var(--panel);
+                 color: var(--text); cursor: pointer; }
+.evhead button:disabled { opacity: .4; cursor: default; }
+.evbtns { display: flex; gap: 6px; margin-left: auto; }
 #ev-when { color: var(--text-2); }
 #ev-count { color: var(--warn); font-weight: 600; }
 #ev-stale div, #ev-bad div, #ev-fresh .warn { color: var(--warn); margin: 0 0 4px; }
@@ -528,9 +532,12 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
     <iframe id="preview" title="Email preview"></iframe>
     <div id="evpane" hidden>
       <div class="evhead">
-        <span id="ev-when"></span><span id="ev-count"></span><span class="grow"></span>
-        <button id="ev-undo" title="Undo the last decision taken in this pane" disabled>Undo</button>
-        <button id="ev-refresh" title="Read the Capture file and machine summaries into this Report">Refresh</button>
+        <span id="ev-when"></span><span id="ev-count"></span>
+        <span class="evbtns">
+          <button id="ev-prompt" title="Instructions for an AI agent of your choice to suggest wording for this Report">Agent prompt…</button>
+          <button id="ev-undo" title="Undo the last decision taken in this pane" disabled>Undo</button>
+          <button id="ev-refresh" title="Read the Capture file and machine summaries into this Report">Refresh</button>
+        </span>
       </div>
       <div id="ev-fresh"></div>
       <div id="ev-stale"></div>
@@ -651,7 +658,7 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
         last 30 days into this folder for the Draft. It needs Python 3.11 and
         git and reads the folder from <code>~/.config/weekly-report/config</code>.
         Run <code>python3 weekly-evidence.py install</code> to run it hourly;
-        <code>sources</code> lists what it reads.</small>
+        <code>sources</code> lists what it reads and where.</small>
     </fieldset>
     <div class="dactions">
       <button type="button" id="set-reset">Reset to defaults</button>
@@ -684,6 +691,22 @@ mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 
       <button type="submit" id="wk-create" class="primary">Create</button>
     </div>
   </form>
+</div>
+
+<div id="promptview" class="modal">
+  <div class="dialog wide">
+    <h3>Agent prompt</h3>
+    <p class="dhint">Optional: run it in an AI agent and model of your choice, on
+      this machine, right after copying. The agent only adds lines to this
+      Report; you keep or remove them here. It holds the Evidence below, so
+      your agent's provider sees it.</p>
+    <textarea id="prompt-text" rows="22" readonly></textarea>
+    <div class="dactions">
+      <span class="grow"></span>
+      <button id="prompt-close">Close</button>
+      <button id="prompt-copy" class="primary">Copy</button>
+    </div>
+  </div>
 </div>
 
 <div id="storeview" class="modal">
@@ -796,6 +819,7 @@ Upcoming:
 <script src="vendor/highlight-11.min.js"></script>
 <script src="zip.js"></script>
 <script src="evidence.js"></script>
+<script src="prompt.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

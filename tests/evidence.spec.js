@@ -147,9 +147,11 @@ test('a repo turned off is neither read nor listed in the summary', async () => 
 
   const listed = helper(['sources']);
   expect(listed.status).toBe(0);
+  /* the Agent prompt names no location, so an agent finds each enabled source here */
   expect(listed.stdout).toBe([
-    'on   repo     alpha', 'off  repo     secret', 'on   sessions claude', 'on   sessions omp',
-    'on   sessions pi', 'off  ?        gone: no such source', '',
+    `on   repo     alpha at ${work}/alpha`, 'off  repo     secret',
+    `on   sessions claude at ${home}/.claude/projects`, `on   sessions omp at ${home}/.omp/agent/sessions`,
+    `on   sessions pi at ${home}/.pi/agent/sessions`, 'off  ?        gone: no such source', '',
   ].join('\n'));
 });
 

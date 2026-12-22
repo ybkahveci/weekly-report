@@ -5,9 +5,10 @@
 # The stamp goes into the staged copy only, never the tracked sources: the
 # full commit ID names the release in the script URLs, the evidence helper
 # and the service worker's cache, and its first seven digits show in the
-# header. The same
-# commit always stamps the same ID. Files are copied over OUT, never
-# deleted, so restaging into the same directory refreshes it.
+# header. The package also carries REPORT-FORMAT.md, whose text the Agent
+# prompt embeds. The same commit always stamps the same ID. Files are
+# copied over OUT, never deleted, so restaging into the same directory
+# refreshes it.
 #
 # Usage: scripts/stage.sh OUT [COMMIT]    (COMMIT defaults to HEAD)
 #
@@ -26,6 +27,7 @@ fi
 
 mkdir -p "$out"
 cp -R "$root/docs/." "$out/"
+cp "$root/REPORT-FORMAT.md" "$out/"
 
 stamp() {	# file, tracked text, stamped text
 	local n
@@ -40,6 +42,15 @@ stamp app.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
 stamp sw.js "const RELEASE = 'dev';" "const RELEASE = '$id';"
 stamp index.html '<script src="zip.js"></script>' "<script src=\"zip.js?v=$id\"></script>"
 stamp index.html '<script src="evidence.js"></script>' "<script src=\"evidence.js?v=$id\"></script>"
+stamp index.html '<script src="prompt.js"></script>' "<script src=\"prompt.js?v=$id\"></script>"
 stamp index.html '<script src="app.js"></script>' "<script src=\"app.js?v=$id\"></script>"
 stamp index.html 'href="weekly-evidence.py"' "href=\"weekly-evidence.py?v=$id\""
 stamp weekly-evidence.py 'RELEASE = "dev"' "RELEASE = \"$id\""
+
+# the release and the format travel in one line, so a prompt can never name
+# one release and carry the format of another
+node --input-type=commonjs -e '
+	const [file, release] = process.argv.slice(1);
+	const format = require("node:fs").readFileSync(file, "utf8");
+	console.log(`Object.assign(PACKAGED, ${JSON.stringify({ release, format })});`);
+' "$out/REPORT-FORMAT.md" "$id" >>"$out/prompt.js"

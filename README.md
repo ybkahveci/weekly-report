@@ -22,7 +22,7 @@ offline.
    none of them and keeps nothing from them.
 3. Review the Report on the left and the Email preview on the right;
    **Evidence** (Ctrl+Shift+E) shows the week's evidence in the preview's
-   place.
+   place, and its **Agent prompt…** lets an AI agent suggest wording.
 4. Click **Copy email** (Ctrl+Shift+C) and paste into your mail compose
    window.
 5. Check it there and send.
@@ -85,7 +85,7 @@ it from scratch.
 ```sh
 python3 weekly-evidence.py install    # hourly and at login, from now on
 python3 weekly-evidence.py            # write the summary now
-python3 weekly-evidence.py sources    # what it reads and what is off
+python3 weekly-evidence.py sources    # what it reads, where, and what is off
 python3 weekly-evidence.py uninstall  # stop; written summaries stay
 ```
 
@@ -176,6 +176,28 @@ the editor says there is new Evidence and reads nothing in until you
 refresh. Renaming a Report carries its snapshot, and the Storage `.zip`
 export and import include `.weekly-report/`.
 
+## Agent prompt
+
+Optional; the weekly loop works without it. **Agent prompt…** in the
+Evidence pane builds instructions for the open Report, to paste into an
+AI agent and model of your choice on this machine. The editor builds it
+offline and calls no AI itself. It carries:
+
+- the Report's name, Reporting period and Projects;
+- the Evidence as of the last Refresh with your decisions, without the
+  records you ignored;
+- the text of `REPORT-FORMAT.md` from the same release as the editor.
+
+It holds no locations: the agent takes the Reports folder and the sources
+from this machine's setting file and the helper's `sources`, and a source
+turned off there is closed to it too. It never asks for calendar, mail or
+chat.
+
+The agent only adds bullets to the Report, for you to keep or remove in
+the editor. It leaves existing lines, headings and Days alone, and replies
+with what it would delete or rewrite, the records under no Project and
+what is left for you to do.
+
 ## Deploy
 
 The repo must be public for free GitHub Pages; `weekly-reports/` is
@@ -190,7 +212,7 @@ version number to bump by hand.
 
 One-time setup: Settings → Pages → Build and deployment → Source:
 **GitHub Actions**. Until then Pages serves `docs/` unstamped from `main`,
-which works but caches nothing for offline use.
+which works but caches nothing for offline use and has no Agent prompt.
 
 The service worker keeps each release complete in its own cache: an
 interrupted update leaves the previous release working offline, an open
@@ -324,7 +346,7 @@ over, while the period's work, Days (`_`, unfilled) and productivity start
 empty.
 
 When the open Report changes on disk (folder sync from another machine,
-or an update you asked the optional skill for), the editor notices when
+or lines an agent added from the Agent prompt), the editor notices when
 you come back to the tab, before every save and before **Copy email** or
 **.eml**. Without unsaved edits it reloads in place ("Updated from
 disk"). If you and the file changed it differently, autosave pauses and

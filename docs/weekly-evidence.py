@@ -17,6 +17,7 @@
 #   holds one "key = value" per line: "reports" names the Reports folder,
 #   "work" the directory holding the repos (default ~/work) and "off" a
 #   comma-separated list of sources never to read, as "sources" names them.
+#   "sources" also says where each source it reads is.
 #
 # Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
@@ -101,6 +102,7 @@ class Setting:
 class Source:
     name: str
     kind: str
+    location: Path
     read: Callable[[date, date], list[dict]]
 
 
@@ -281,11 +283,15 @@ def session(path: Path, said: Callable, work: Path, first: date, last: date):
     }
 
 
+def session_dir(tool: str) -> Path:
+    return Path.home() / SESSION_DIRS[tool]
+
+
 def sessions(tool: str, work: Path, first: date, last: date) -> list[dict]:
     # a file last written before the window holds no message inside it
     since = datetime.combine(first, time()).timestamp()
     found = []
-    for path in top_level(Path.home() / SESSION_DIRS[tool]):
+    for path in top_level(session_dir(tool)):
         if path.stat().st_mtime >= since:
             record = session(path, SAID[tool], work, first, last)
             if record:
@@ -294,9 +300,12 @@ def sessions(tool: str, work: Path, first: date, last: date) -> list[dict]:
 
 
 def all_sources(setting: Setting) -> list[Source]:
-    found = [Source(r.name, "repo", partial(commits, r)) for r in repos(setting.work)]
+    found = [
+        Source(r.name, "repo", r, partial(commits, r)) for r in repos(setting.work)
+    ]
     for tool in SESSION_DIRS:
-        found.append(Source(tool, "sessions", partial(sessions, tool, setting.work)))
+        read = partial(sessions, tool, setting.work)
+        found.append(Source(tool, "sessions", session_dir(tool), read))
     return found
 
 
@@ -360,8 +369,10 @@ def run(setting: Setting) -> int:
 def sources(setting: Setting) -> int:
     found = all_sources(setting)
     for source in found:
-        state = "off" if source.name in setting.off else "on"
-        print(f"{state:4} {source.kind:8} {source.name}")
+        if source.name in setting.off:
+            print(f"off  {source.kind:8} {source.name}")
+        else:
+            print(f"on   {source.kind:8} {source.name} at {source.location}")
     for name in sorted(setting.off - {source.name for source in found}):
         print(f"off  {'?':8} {name}: no such source")
     return 0
