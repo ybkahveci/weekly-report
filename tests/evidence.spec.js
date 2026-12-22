@@ -399,3 +399,18 @@ test('a subject holding a line separator is one record, not the end of the run',
   expect((await summary()).commits).toEqual([
     { repo: 'alpha', date: ago(1), hash, subject: 'before\u2028between\fafter' }]);
 });
+
+test('a session is named by its first message about the work, not by a setup command', async () => {
+  const command = (name, args = '') => `<command-name>/${name}</command-name><command-args>${args}</command-args>`;
+  const dir = '.claude/projects/-work-alpha';
+  await session(`${dir}/a.jsonl`, [claudeSaid(3, command('clear')), claudeSaid(3, command('model', 'opus')), claudeSaid(2, 'Why does the ADC read zero?')]);
+  await session(`${dir}/b.jsonl`, [claudeSaid(3, command('clear')), claudeSaid(3, command('implement'))]);
+  await session(`${dir}/c.jsonl`, [claudeSaid(1, command('login')), claudeSaid(1, command('usage-credits'))]);
+
+  expect(helper().status).toBe(0);
+  expect((await summary()).sessions.map(x => [x.first, x.dates, x.repo])).toEqual([
+    ['Why does the ADC read zero?', [ago(3), ago(2)], 'alpha'],
+    ['/implement', [ago(3)], 'alpha'],
+    ['/login', [ago(1)], 'alpha'],
+  ]);
+});

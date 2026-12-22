@@ -77,13 +77,13 @@ the last 30 days:
   sessions get. Copies of a commit in clones, worktrees and rebased
   branches count once;
 - your Claude Code, omp and pi sessions (tool, repo, the local dates you
-  wrote in it and your first message on one line, nothing more). Subagent
-  and `claude -p` runs are left out: a script or another agent wrote
-  those prompts.
+  wrote in it and your first message on one line, past any setup command
+  such as `/clear`, nothing more). Subagent and `claude -p` runs are left
+  out: a script or another agent wrote those prompts.
 
 A source it cannot read, or can read only in part, is listed as unreadable
-with the reason, never as an idle one. Each machine writes only its own file, and each run rewrites
-it from scratch.
+with the reason, never as an idle one. Each machine writes only its own
+file, and each run rewrites it from scratch.
 
 ```sh
 python3 weekly-evidence.py install    # hourly and at login, from now on

@@ -82,6 +82,11 @@ REPO_LEVELS = 3
 GENERATED = ("<local-command-", "<task-notification>", "[Request interrupted")
 # claude -p runs are prompted by a script or another agent, not typed
 HEADLESS = "sdk-cli"
+# these set a session up and say nothing about its work
+SETUP = re.compile(
+    r"/(clear|compact|config|cost|effort|fast|help|login|logout|mcp|model"
+    r"|permissions|resume|status|usage[\w-]*)( .*)?"
+)
 COMMAND = re.compile(
     r"<command-name>(.*?)</command-name>(?:.*?<command-args>(.*?)</command-args>)?"
 )
@@ -301,7 +306,10 @@ def session(path: Path, said: Callable, work: Path, first: date, last: date):
             text = said(entry)
             if text is None:
                 continue
-            opening = opening or text
+            if opening is None or (
+                SETUP.fullmatch(opening) and not SETUP.fullmatch(text)
+            ):
+                opening = text
             day = local_date(entry.get("timestamp"))
             if day and first <= day <= last:
                 dates.add(day)
