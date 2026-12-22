@@ -130,6 +130,18 @@ next Refresh, never just by opening it.
 - A Capture line without a readable date is shown for you to fix in the
   file.
 
+New week and Refresh also propose Days (`~N`) for every Project whose
+figure is still unfilled or still shows the last proposal; Confirmed Days
+and figures you edited are never rewritten. Each date's recorded
+durations are reserved first, and the rest of an eight-hour weekday is
+shared equally among the Projects with work without a duration; dates
+without evidence get nothing, and untimed weekend work is not counted.
+The Report's figures are rounded once, to quarter days. The sidebar says
+why a proposal needs review (thin evidence, more than a day recorded,
+uncounted weekend work, real work rounded to zero, stale evidence), and
+**Accept unflagged proposals** confirms only those with no warning whose
+heading still shows the proposal.
+
 The decisions live in `.weekly-report/snapshots/<Report>.json` and the
 remembered associations in `.weekly-report/associations.json`, never in
 the Report.

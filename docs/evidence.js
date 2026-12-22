@@ -199,3 +199,128 @@ function placeRecords(records, projects, decisions, associations, canonical) {
     return { record, candidates: m.project ? [m.project] : m.candidates };
   });
 }
+
+const DAY_MINUTES = 8 * 60;
+const QUARTERS = 4;
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function workDay(date) {
+  const d = new Date(`${date}T00:00:00Z`);
+  return {
+    label: `${WEEKDAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`,
+    weekday: d.getUTCDay() >= 1 && d.getUTCDay() <= 5,
+  };
+}
+
+const hours = minutes => `${Math.round(minutes / 6) / 10}h`;
+
+/* records the author marked as the same work count once: the group's
+   longest recorded duration, or untimed work when none has one */
+function workGroups(placed, sameWork) {
+  const parent = new Map(placed.map(p => [p.record.id, p.record.id]));
+  const root = id => (parent.get(id) === id ? id : root(parent.get(id)));
+  for (const [a, b] of sameWork) {
+    if (parent.has(a) && parent.has(b)) parent.set(root(a), root(b));
+  }
+  const groups = new Map();
+  for (const p of placed) {
+    const key = root(p.record.id);
+    if (!groups.has(key)) groups.set(key, { project: p.project ?? null, date: p.record.date, records: [] });
+    groups.get(key).records.push(p.record);
+  }
+  return [...groups.values()].map(g => {
+    const timed = g.records.filter(r => r.minutes != null);
+    return { ...g, minutes: timed.length ? Math.max(...timed.map(r => r.minutes)) : null };
+  });
+}
+
+/* nearest quarter for the sum, ties up; whole quarters first, then the
+   rest by largest discarded fraction, ties in Report order */
+function roundQuarters(values) {
+  const total = Math.floor(values.reduce((s, v) => s + v, 0) * QUARTERS + 0.5 + 1e-9);
+  const whole = values.map(v => Math.floor(v * QUARTERS + 1e-9));
+  let left = total - whole.reduce((s, q) => s + q, 0);
+  const order = values.map((v, i) => ({ i, frac: v * QUARTERS - whole[i] }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (const { i } of order) {
+    if (left-- <= 0) break;
+    whole[i]++;
+  }
+  return whole.map(q => q / QUARTERS);
+}
+
+/* Proposed Days per Project not yet confirmed, from records already placed.
+   stale: origin -> why its records are kept from an earlier Refresh;
+   helper: whether any machine summary was read, without which no evidence
+   is not evidence of no work. {name: {state, days, unrounded, minutes, flags}} */
+function estimateDays({ placed, projects, confirmed, sameWork, stale, helper }) {
+  const counted = placed.filter(p => !p.ignored);
+  const per = new Map(projects.map(n => [n, { minutes: 0, records: 0, unquantified: false, flags: [] }]));
+  const dates = [...new Set(counted.map(p => p.record.date))].sort();
+  const groups = workGroups(counted, sameWork);
+  for (const date of dates) {
+    const day = workDay(date);
+    const today = groups.filter(g => g.date === date);
+    const reserved = today.reduce((s, g) => s + (g.minutes ?? 0), 0);
+    const untimed = new Set(today.filter(g => g.minutes === null).map(g => g.project));
+    const share = day.weekday && untimed.size
+      ? Math.max(0, DAY_MINUTES - reserved) / untimed.size : 0;
+    const lone = today.length === 1 && today[0].records.length === 1 &&
+      today[0].records[0].kind === 'commit';
+    for (const name of new Set(today.map(g => g.project))) {
+      const p = per.get(name);
+      if (!p) continue;
+      const mine = today.filter(g => g.project === name);
+      p.records += mine.length;
+      p.minutes += mine.reduce((s, g) => s + (g.minutes ?? 0), 0);
+      if (!untimed.has(name)) {
+        if (reserved > DAY_MINUTES) {
+          p.flags.push(`${day.label} has ${hours(reserved)} recorded, more than a working day`);
+        }
+        continue;
+      }
+      if (!day.weekday) {
+        p.unquantified = true;
+        p.flags.push(`${day.label} has weekend work without a duration, which is not counted`);
+      } else if (!share) {
+        p.unquantified = true;
+        p.flags.push(`${day.label} has no time left for its work without a duration`);
+      } else {
+        p.minutes += share;
+        if (lone) p.flags.push(`thin evidence: a lone commit on ${day.label}`);
+      }
+    }
+  }
+
+  const staleOf = name => counted.find(p => p.project === name && stale.has(p.record.origin));
+  const proposals = {};
+  const numeric = [];
+  for (const name of projects) {
+    if (confirmed.has(name)) continue;
+    const p = per.get(name);
+    const flags = [...new Set(p.flags)];
+    /* a missing source could have held this Project's work too */
+    const kept = staleOf(name)?.record.origin ?? (!p.records && [...stale.keys()][0]);
+    if (kept) flags.unshift(`stale: ${stale.get(kept)}`);
+    if (!p.records && !helper) continue;
+    if (p.records && !p.minutes) {
+      proposals[name] = { state: 'unknown', days: null, unrounded: 0, minutes: 0, flags };
+      continue;
+    }
+    proposals[name] = { state: 'proposed', days: 0, unrounded: p.minutes / DAY_MINUTES, minutes: p.minutes, flags };
+    numeric.push(name);
+  }
+  roundQuarters(numeric.map(n => proposals[n].unrounded)).forEach((days, i) => {
+    const p = proposals[numeric[i]];
+    p.days = days;
+    if (!days && p.minutes) p.flags.push(`${durationText(p.minutes)} of real work rounded to zero`);
+  });
+  return proposals;
+}
+
+function durationText(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return `${h ? `${h}h` : ''}${m || !h ? `${m}m` : ''}`;
+}

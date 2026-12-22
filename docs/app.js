@@ -834,8 +834,6 @@ async function createReport(period) {
   await writeFile(name, scaffold(previous ? await readFile(previous) : null,
     periodLabel(period)));
   await loadList(name);
-  /* evidence is prepared once at creation; after that only on Refresh */
-  await refreshEvidence({ quiet: true });
   /* the first Project's work section, so typing starts there */
   const ed = $('editor');
   const at = ed.value.indexOf('\n- \n');
@@ -843,6 +841,8 @@ async function createReport(period) {
     ed.focus();
     ed.setSelectionRange(at + 3, at + 3);
   }
+  /* evidence is prepared once at creation; after that only on Refresh */
+  await refreshEvidence({ quiet: true });
 }
 
 /* ----------------------------------------------------------- markdown tools */
@@ -1705,7 +1705,10 @@ async function openFile(name) {
   setStatus('');
   renderOutline();
   await loadEvidence(name);
-  if (state.current === name) renderEvidence();
+  if (state.current === name) {
+    renderOutline();
+    renderEvidence();
+  }
   await refresh();
 }
 
@@ -2133,7 +2136,7 @@ function renderOutline() {
     if (h.state !== 'confirmed') {
       const why = document.createElement('div');
       why.className = 'oreason';
-      why.textContent = h.state === 'malformed' ? 'Heading needs a Days suffix' : DAYS_NEED[h.state];
+      why.textContent = h.state === 'malformed' ? 'Heading needs a Days suffix' : proposalReason(h);
       el.appendChild(why);
     }
   });
@@ -2163,6 +2166,12 @@ function renderOutline() {
   if (pending) {
     box.append(button('Next', 'Go to the next Project without Confirmed Days',
       () => focusPending(caretLine)));
+  }
+  const clear = sections.map((s, i) => [i, parseHeading(s.name)]).filter(([, h]) => knownClear(h));
+  if (clear.length) {
+    box.append(button(`Accept unflagged proposals (${clear.length})`,
+      'Confirm every proposal whose evidence raised no warning; the others stay for review',
+      () => writeDays(clear.map(([i, h]) => [i, 'confirmed', h.days]))));
   }
   if (unfilled.length) {
     const picked = unfilled.filter(([, key]) => zeroPick.has(key));
@@ -3406,12 +3415,6 @@ function timeLabel(iso) {
     `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function durationLabel(minutes) {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h ? `${h}h` : ''}${m || !h ? `${m}m` : ''}`;
-}
-
 function periodDays(file) {
   const r = reportWeeks(file);
   if (!r) return [];
@@ -3505,10 +3508,87 @@ async function refreshEvidence({ quiet = false } = {}) {
   ev.snapshot = {
     format: EVIDENCE_FORMAT, refreshed: new Date().toISOString(), ...read,
     decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records),
+    proposals: ev.snapshot?.proposals ?? {},
   };
+  proposeDays();
+  /* the Report and its snapshot agree on disk, so reopening knows which
+     figures are still the proposals */
+  await flushSave();
   await writeSnapshot(name);
   renderEvidence();
   if (!quiet) setStatus(`Evidence refreshed: ${plural(read.records.length, 'record')}`);
+}
+
+const sameDays = (a, b) => a !== null && b !== null && Math.abs(a - b) < 1e-9;
+
+/* the snapshot's proposal while the heading still shows it; otherwise the
+   heading was edited, or nothing proposed it, and its warning status is
+   unknown */
+function shownProposal(h) {
+  const p = ev.snapshot?.proposals?.[h.name];
+  if (!p || p.state !== h.state) return null;
+  return h.state === 'unknown' || sameDays(h.days, p.days) ? p : null;
+}
+
+const knownClear = h => h.state === 'proposed' && shownProposal(h)?.flags.length === 0;
+
+function proposalReason(h) {
+  const p = h.state === 'proposed' && shownProposal(h);
+  if (!p) return DAYS_NEED[h.state];
+  return `${DAYS_NEED.proposed}: ${p.flags.length ? p.flags.join('; ') : 'no warnings'}`;
+}
+
+/* why a source's records are kept, for the proposals they feed */
+function staleOrigins(snap) {
+  const stale = new Map();
+  for (const [origin, info] of Object.entries(snap.origins)) {
+    if (!info.missing && !info.unreadable) continue;
+    const when = info.available ? `so this is as of ${timeLabel(info.available)}` : 'so it gave nothing';
+    const [machine, , source] = origin.split(':');
+    stale.set(origin, origin === 'capture' ? `capture.txt is missing, ${when}`
+      : info.unreadable ? `${machine} could not read ${source}, ${when}`
+        : `${machine} has no summary, ${when}`);
+  }
+  return stale;
+}
+
+/* rewrites only untouched figures: unfilled ones and those still showing
+   the snapshot's proposal; Confirmed Days and the author's edits stay */
+function proposeDays() {
+  const snap = ev.snapshot;
+  const { sections } = splitSections($('editor').value);
+  const heads = sections.map(s => parseHeading(s.name));
+  const projects = heads.filter(h => h.state !== 'malformed').map(h => h.name);
+  const untouched = heads.map(h => h.state === 'unfilled' || Boolean(shownProposal(h)));
+  snap.proposals = estimateDays({
+    placed: placedEvidence(), projects, sameWork: snap.decisions.same,
+    confirmed: new Set(heads.filter(h => h.state === 'confirmed').map(h => h.name)),
+    stale: staleOrigins(snap), helper: Object.keys(snap.machines || {}).length > 0,
+  });
+  const changes = [];
+  heads.forEach((h, i) => {
+    const next = snap.proposals[h.name];
+    if (!next || !untouched[i] || shownProposal(h)) return;
+    changes.push([i, next.state, next.days]);
+  });
+  if (changes.length) keepingCaret(() => writeDays(changes));
+  renderOutline();
+}
+
+/* proposals only rewrite headings, so the caret keeps its line and column
+   instead of following the edit while the author types */
+function keepingCaret(edit) {
+  const ed = $('editor');
+  const at = pos => {
+    const before = ed.value.slice(0, pos).split('\n');
+    return [before.length - 1, before.at(-1).length];
+  };
+  const marks = [at(ed.selectionStart), at(ed.selectionEnd)];
+  edit();
+  const lines = ed.value.split('\n');
+  const [start, end] = marks.map(([line, col]) =>
+    lineToChar(lines, line) + Math.min(col, lines[line]?.length ?? 0));
+  ed.setSelectionRange(start, end);
 }
 
 async function decide(change) {
@@ -3613,7 +3693,7 @@ function freshnessLines(snap, dates) {
 function recordLabel(r) {
   if (r.kind === 'commit') return `commit ${r.hash} in ${r.repo}: ${r.text}`;
   if (r.kind === 'session') return `${r.tool} session in ${r.repo}: ${r.text}`;
-  return r.minutes === null ? r.text : `${r.text} · ${durationLabel(r.minutes)}`;
+  return r.minutes === null ? r.text : `${r.text} · ${durationText(r.minutes)}`;
 }
 
 function evidenceRow(p, { projects, items, partners, byId, dated }) {

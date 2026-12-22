@@ -25,6 +25,21 @@ export const OLD_BROWSER_STORAGE = 'weekly-reports';
 
 export const SETTINGS = JSON.stringify({ name: 'Ada Example', to: 'team@example.com' });
 
+/* a machine summary as the evidence helper writes it; each repo with
+   commits and the claude sessions source are listed as read */
+export const summaryJson = (machine, { commits = [], sessions = [], sources, written } = {}) =>
+  JSON.stringify({
+    format: 1, machine, release: 'dev', written: written ?? '2026-12-21T09:00:00+00:00',
+    window: { first: '2026-11-22', last: '2026-12-21' },
+    sources: sources ?? [
+      ...[...new Set(commits.map(c => c.repo))].map(name =>
+        ({ name, kind: 'repo', status: 'ok', records: commits.filter(c => c.repo === name).length })),
+      { name: 'claude', kind: 'sessions', status: 'ok', records: sessions.length },
+    ],
+    commits, sessions,
+  });
+export const remembered = repos => JSON.stringify({ repos, hints: {} });
+
 /* files: { 'path/in/reports': string | Buffer } */
 export async function writeStored(page, files, folder = FOLDER) {
   const entries = Object.entries(files)
@@ -91,6 +106,20 @@ export async function openWith(page, files) {
 }
 
 export const editor = page => page.locator('#editor');
+
+/* the Evidence pane in the Email preview's place */
+export async function openEvidence(page) {
+  await page.click('#evidence');
+  await expect(page.locator('#evpane')).toBeVisible();
+  await expect(page.locator('#preview')).toBeHidden();
+}
+
+/* the click itself replaces the status, so a finished earlier Refresh
+   never passes for this one */
+export async function refreshEvidence(page) {
+  await page.click('#ev-refresh');
+  await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
+}
 export const preview = page => page.frameLocator('#preview');
 
 /* places the caret after the first occurrence of text */

@@ -10,7 +10,10 @@
  */
 
 import { expect, test } from '@playwright/test';
-import { openWith, readStored, removeStored, writeStored } from './helpers.js';
+import {
+  openEvidence, openWith, readStored, refreshEvidence, remembered as remember, removeStored,
+  summaryJson as summary, writeStored,
+} from './helpers.js';
 
 /* 2026-W51 runs from Mon 14 Dec to Sun 20 Dec 2026 */
 const report = (days = '_') => `---
@@ -34,17 +37,6 @@ This week:
 `;
 const W50 = report().replace('week: 51', 'week: 50');
 
-const summary = (machine, { commits = [], sessions = [], sources } = {}) => JSON.stringify({
-  format: 1, machine, release: 'dev', written: '2026-12-21T09:00:00+00:00',
-  window: { first: '2026-11-22', last: '2026-12-21' },
-  sources: sources ?? [
-    ...[...new Set(commits.map(c => c.repo))].map(name =>
-      ({ name, kind: 'repo', status: 'ok', records: commits.filter(c => c.repo === name).length })),
-    { name: 'claude', kind: 'sessions', status: 'ok', records: sessions.length },
-  ],
-  commits, sessions,
-});
-const remember = repos => JSON.stringify({ repos, hints: {} });
 
 const pane = page => page.locator('#evpane');
 const project = (page, name) => page.locator(`.evproj[data-project="${name}"]`);
@@ -53,16 +45,6 @@ const unassigned = page => page.locator('#ev-unassigned');
 const record = (page, text) => pane(page).locator('.evrec')
   .filter({ has: page.locator('.evtext', { hasText: text }) });
 
-async function openEvidence(page) {
-  await page.click('#evidence');
-  await expect(pane(page)).toBeVisible();
-  await expect(page.locator('#preview')).toBeHidden();
-}
-/* the click itself replaces the status, so a finished earlier Refresh never passes for this one */
-async function refreshEvidence(page) {
-  await page.click('#ev-refresh');
-  await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
-}
 const snapshot = async page => JSON.parse(await readStored(page, '.weekly-report/snapshots/2026-W51.json'));
 
 test('a backdated entry appears in the Report covering its date on Refresh, not on reopening', async ({ page }) => {
@@ -236,7 +218,8 @@ test('New week reads the Evidence once, when it creates the Draft', async ({ pag
   await page.click('#wk-create');
   await expect(page.locator('#file')).toHaveValue('2026-W51.md');
   await expect(project(page, 'Beta').locator('.evrec')).toHaveText([/reviewed the plan · 2h · hint @beta/]);
-  expect((await snapshot(page)).records.map(r => r.text)).toEqual(['reviewed the plan']);
+  await expect.poll(async () => (await snapshot(page).catch(() => null))?.records.map(r => r.text))
+    .toEqual(['reviewed the plan']);
 });
 
 const fresh = page => page.locator('#ev-fresh');
