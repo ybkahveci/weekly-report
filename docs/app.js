@@ -825,6 +825,7 @@ function nearestEarlier(files, period) {
 }
 
 async function createReport(period) {
+  await flushSave();
   const files = await listFiles();
   const previous = nearestEarlier(files, period);
   const name = periodFile(period);
@@ -1702,6 +1703,7 @@ async function openFile(name) {
   /* until its own snapshot is read, the last Report's must not answer */
   ev.snapshot = null;
   ev.ready = false;
+  clearSteps();
   showNewEvidence(false);
   renderBoard();
   await loadEvidence(name);
@@ -2222,6 +2224,7 @@ const TOOLBAR = {
 /* images */
 
 async function upload(file) {
+  const [{ current }, { at }, target] = [state, bd, textTarget()];
   const images = await state.dir.getDirectoryHandle('images', { create: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif' }[file.type];
@@ -2235,6 +2238,11 @@ async function upload(file) {
   const w = await fh.createWritable();
   await w.write(file);
   await w.close();
+  /* where it was meant for can be gone by now */
+  if (state.current !== current || bd.at !== at || textTarget() !== target) {
+    setStatus(`Image kept as images/${name}: put it in from the Image button`);
+    return;
+  }
   insertImageRef(name);
 }
 
@@ -3213,6 +3221,7 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
    read or written here; ready: all of this was read for the open Report */
 const ev = {
   snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, saved: null, ready: false,
+  unreadable: false,
 };
 
 /* a Report whose Evidence was never read */
@@ -3315,8 +3324,10 @@ async function loadEvidence(name) {
   /* a slow read must not put one Report's snapshot under the next */
   if (state.current !== name) return;
   clearSteps();
+  const snapshot = parseSnapshot(saved);
   Object.assign(ev, {
-    snapshot: parseSnapshot(saved), saved, associations, aliases, ready: true,
+    snapshot, saved, associations, aliases, ready: true,
+    unreadable: saved !== null && saved.trim() !== 'null' && !snapshot,
   });
   renderBoard();
 }
@@ -3400,6 +3411,9 @@ function prunedDecisions(decisions, records, dates) {
 async function refreshEvidence({ quiet = false } = {}) {
   const name = state.current;
   if (!name || !reportWeeks(name)) return;
+  /* the rest of a half synced file can be there by now; if not, the author
+     asked to start anew */
+  if (ev.unreadable) await loadEvidence(name);
   const sources = await readEvidenceSources();
   const dates = periodDays(name);
   const read = readEvidence({ ...sources, dates, previous: ev.snapshot });
@@ -3410,6 +3424,7 @@ async function refreshEvidence({ quiet = false } = {}) {
     decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records, dates),
     proposals: ev.snapshot?.proposals ?? {},
   };
+  ev.unreadable = false;
   proposeDays();
   showNewEvidence(false);
   await saveEvidence(name, ev.snapshot);

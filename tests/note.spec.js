@@ -161,3 +161,18 @@ test('two quick Undos take back two notes', async ({ page }) => {
   await expect.poll(() => capture(page)).toBe(CAPTURE);
   await expect(editor(page)).toHaveValue(before);
 });
+
+test('Ctrl+Z in what is being typed leaves the last note alone', async ({ page }) => {
+  await free(page, '16').click();
+  await page.keyboard.type('1h planning meeting');
+  await page.keyboard.press('Enter');
+  await expect(block(page, '16', 'Others')).toBeVisible();
+  const kept = await capture(page);
+  await free(page, '17').click();
+  await page.keyboard.type('mistyped');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#bwhat')).not.toHaveValue('mistyped');
+  await page.waitForTimeout(200);
+  expect(await capture(page)).toBe(kept);
+  await expect(block(page, '16', 'Others')).toBeVisible();
+});

@@ -176,3 +176,18 @@ test('Copy email stops after a reload and while a conflict is open', async ({ pa
   expect(downloads).toBe(0);
   expect((await clipboard(page)).plain).toBe('nothing copied');
 });
+
+test('starting a Missing week never drops text that waits for a conflict', async ({ page }) => {
+  await openWith(page, { '2026-W45.md': MINE.replace('47', '45'), '2026-W47.md': MINE });
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type('\n- My own line');
+  await writeStored(page, { '2026-W47.md': THEIRS });
+  await comeBack(page);
+  await expect(bar(page)).toBeVisible();
+  await page.click('#bname');
+  await page.locator('#bweeks .bwrow', { hasText: 'Week 46' }).locator('button', { hasText: 'Create' }).click();
+  await expect(status(page)).toHaveText('New week failed: resolve the change on disk first');
+  await expectOpen(page, '2026-W47.md');
+  await expect(editor(page)).toHaveValue(/- My own line/);
+  expect(await listStored(page)).toEqual(['2026-W45.md', '2026-W47.md']);
+});

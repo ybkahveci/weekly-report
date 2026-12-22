@@ -96,11 +96,21 @@ function noteTyping() {
   bd.before = null;
 }
 
+/* false while the Report's own decisions are not there to change: a half
+   synced file must not be replaced by an empty one */
+function canDecide() {
+  if (ev.unreadable) {
+    setStatus('The decisions about this Report cannot be read yet: wait for the sync, or Refresh to start anew');
+  }
+  return ev.ready && !ev.unreadable;
+}
+
 /* one change of the decisions, with everything that follows from it.
    associations: what to remember for every Report, {field: {key: value}};
    capture: the Capture lines this step already wrote or took out, {added,
    removed} */
 async function takeStep(label, change, associations = null, capture = null) {
+  if (!canDecide()) return;
   if (!ev.snapshot) ev.snapshot = NO_SNAPSHOT();
   steps.push({ ...momentNow(label), capture });
   undone.length = 0;
@@ -144,7 +154,7 @@ async function keepStep(associations) {
   const [file, snap] = [state.current, ev.snapshot];
   try {
     if (associations) await saveAssociations(associations);
-    await saveEvidence(file, snap);
+    if (snap) await saveEvidence(file, snap);
   } catch (e) {
     setStatus('Save failed: ' + e.message);
   }
@@ -163,7 +173,7 @@ function associationsBetween(from, to) {
 
 async function moveInTime(from, to) {
   const moment = from.at(-1);
-  if (!moment) return;
+  if (!moment || !ev.ready) return;
   const { capture } = moment;
   const file = state.current;
   try {
@@ -457,6 +467,7 @@ function removeBullet(index, text) {
 /* what was typed about empty time, in the capture command's own notation,
    goes to a Project; without a Project it goes to the one it hints at */
 async function fillEmpty(typed, project) {
+  if (!canDecide()) return;
   const dates = boardNow().filter(c => bd.free.includes(c.date));
   const [entry] = parseCapture(`${dates[0].date} ${typed.trim() || '-'}`).entries;
   const names = currentEstimate().heads.map(h => h.name);
@@ -506,6 +517,7 @@ async function fillEmpty(typed, project) {
 
 /* takes a Capture entry out of the file, the board and the text */
 async function removeNote(record) {
+  if (!canDecide()) return;
   const line = captureLine(record);
   const project = placedEvidence().find(p => p.record.id === record.id)?.project;
   const file = state.current;
@@ -591,19 +603,32 @@ const fieldText = (lines, f) => {
 const boardField = () => $('bfields').querySelector(`textarea[data-role="${bd.role}"]`) ??
   $('bfields').querySelector('textarea');
 
+/* what the file holds of a field while the author is still typing in it: no
+   blank lines around it, and a code block that ends, or it would take in the
+   rest of the Report */
+function storedText(value) {
+  const lines = value.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '').split('\n');
+  const fences = lines.filter(l => FENCE_RE.test(l));
+  if (fences.length % 2) lines.push(fences.at(-1).trim().slice(0, 3));
+  return lines.join('\n');
+}
+
 /* puts a field's new text in its lines' place; the rest of the file stays */
 function writeField(role, value) {
   const ed = $('editor');
+  /* the field still shows the Report before this one */
+  if (!ev.ready) return;
   const { lines, sections } = splitSections(ed.value);
   const f = projectFields(lines, sections[bd.at]).fields.find(x => x.role === role);
   if (!f) return;
-  const text = value.trim() ? value.split('\n') : f.last > f.first ? ['- '] : [];
+  const text = value.trim() ? storedText(value).split('\n') : f.last > f.first ? ['- '] : [];
   const put = !f.missing ? text
     : f.missing === 'before' ? [`${settings.labels[role]}:`, ...text, '']
       : ['', `${settings.labels[role]}:`, ...text];
   if (f.missing && !text.length) return;
-  textWillChange();
   lines.splice(f.first, f.last - f.first, ...put);
+  if (lines.join('\n') === ed.value) return;
+  textWillChange();
   ed.value = lines.join('\n');
   ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -616,6 +641,7 @@ const FIELD_HINTS = {
 /* changes a field from outside without losing the caret's place in it */
 function setFieldText(field, text) {
   if (field.value === text || (!text && EMPTY_BULLET_RE.test(field.value))) return;
+  if (document.activeElement === field && storedText(field.value) === text) return;
   const old = field.value;
   let end = 0;
   while (end < old.length && end < text.length && old.at(-1 - end) === text.at(-1 - end)) end++;
@@ -1169,6 +1195,7 @@ function renderBoard() {
     for (const id of ['btotal', 'bstrip', 'btabs', 'brecords']) draw($(id), '');
     $('pwrap').classList.remove('records');
     document.body.classList.remove('fields');
+    $('bfields').innerHTML = $('bfields').dataset.key = '';
     return;
   }
   if (bd.file !== file) {
@@ -1673,7 +1700,8 @@ const MOVES = {
 function boardKeydown(e) {
   if (e.defaultPrevented || document.querySelector('.modal.open, #histview.open')) return;
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && /^[zy]$/i.test(e.key)) {
+  /* a line being typed has its own history, the browser's */
+  if (mod && /^[zy]$/i.test(e.key) && !e.target.matches('input, #diskview')) {
     e.preventDefault();
     if (e.shiftKey || e.key.toLowerCase() === 'y') redoStep();
     else undoStep();

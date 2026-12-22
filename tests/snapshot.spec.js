@@ -8,8 +8,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, editor, insertAfter, leaveOut, openBoardWith, openFile, openWith, readStored, record,
-  refreshBoard, remembered, removeStored, renameReport, summaryJson, writeStored,
+  boardMenu, caretAfter, editor, field, insertAfter, leaveOut, openBoardWith, openFile, openText, openWith,
+  readStored, record, refreshBoard, remembered, removeStored, renameReport, summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---
@@ -174,4 +174,70 @@ test('a Report renamed to another week drops the old week\'s records on Refresh'
   await removeStored(page, 'capture.txt');
   await refreshBoard(page);
   await expect(list(page)).not.toContainText('bench bring-up');
+});
+
+/* a synced folder can take its time with a file */
+const slow = (page, name) => page.evaluate(name => {
+  const original = FileSystemFileHandle.prototype.getFile;
+  FileSystemFileHandle.prototype.getFile = async function () {
+    if (this.name === name) await new Promise(ok => setTimeout(ok, 500));
+    return original.call(this);
+  };
+}, name);
+
+test('nothing done before the next Report is read reaches it', async ({ page }) => {
+  const w50 = REPORT.replace('week: 51', 'week: 50');
+  await openBoardWith(page, { ...FILES, '2026-W50.md': w50 });
+  await openFile(page, '2026-W50.md');
+  await refreshBoard(page);
+  await openFile(page, '2026-W51.md');
+  await expect(page.locator('#bmain')).toHaveText('Yes, that was my week');
+  await insertAfter(page, '- Integration', ' done');
+  await page.locator('#bviews button', { hasText: 'Fields' }).click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  const [text, snapshot] = [await readStored(page, '2026-W50.md'),
+    await readStored(page, '.weekly-report/snapshots/2026-W50.json')];
+  await slow(page, '2026-W50.json');
+  await page.locator('#bprev').click();
+  await expect(editor(page)).toHaveValue(text);
+  await page.click('#bmain');
+  await field(page, 'this week').click();
+  await page.keyboard.type('typed too early');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#bname')).toHaveText('Week 50');
+  await settle(page);
+  await expect(editor(page)).toHaveValue(text);
+  expect(await readStored(page, '2026-W50.md')).toBe(text);
+  expect(await readStored(page, '.weekly-report/snapshots/2026-W50.json')).toBe(snapshot);
+});
+
+test('a half synced snapshot is never replaced by an empty one', async ({ page }) => {
+  await refreshedWithADecision(page);
+  const whole = await readStored(page, SNAPSHOT);
+  const half = whole.slice(0, whole.length / 2);
+  await writeStored(page, { [SNAPSHOT]: half });
+  await page.reload();
+  await page.click('#bmain');
+  await expect(page.locator('#status')).toHaveText(/^The decisions about this Report cannot be read/);
+  await caretAfter(page, '- Integration');
+  await page.keyboard.type(' done');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#dirty')).toBeHidden();
+  expect(await readStored(page, SNAPSHOT)).toBe(half);
+
+  /* the rest arrives */
+  await writeStored(page, { [SNAPSHOT]: whole });
+  await focus(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+});
+
+test('typing and undoing in a Report never read leaves no snapshot behind', async ({ page }) => {
+  await openText(page, { '2026-W51.md': REPORT });
+  await expect(page.locator('#bstrip .bp').first()).toBeVisible();
+  await caretAfter(page, '- Integration');
+  await page.keyboard.type(' done');
+  await page.keyboard.press('Control+z');
+  await expect(editor(page)).toHaveValue(REPORT);
+  await settle(page);
+  await expect(readStored(page, SNAPSHOT)).rejects.toThrow();
 });

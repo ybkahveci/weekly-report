@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  editor, field, openBoardWith, openWeek, openWith, readStored, remembered, summaryJson,
+  editor, field, openBoardWith, openFile, openWeek, openWith, PNG, readStored, remembered, strip, summaryJson,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -153,4 +153,80 @@ test('a record put in stays marked after its bullet is reworded', async ({ page 
   await row.locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: 'Not in the text' }).click();
   await expect(row).not.toContainText('in the text');
+});
+
+test('Enter opens a new line in a field, whatever stands there', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await field(page, 'status').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('Ongoing');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Parts arrive on Monday');
+  await expect(field(page, 'status')).toHaveValue('Ongoing\n\nParts arrive on Monday');
+  await expect(editor(page)).toHaveValue(/Status:\nOngoing\n\nParts arrive on Monday\n/);
+
+  /* Enter on an empty bullet ends the list */
+  await field(page, 'status').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('- Ongoing');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('No blockers');
+  await expect(field(page, 'status')).toHaveValue('- Ongoing\nNo blockers');
+  /* blank lines at the end are the author's to type, not the file's to keep */
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(editor(page)).toHaveValue(/- Ongoing\nNo blockers\n(\n[^\n]|$)/);
+});
+
+test('a code block opened in a field stays in it', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  const before = await strip(page);
+  await field(page, 'this week').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('- Measured');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('```c');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('int gain = 4;');
+  expect((await strip(page)).map(p => p[0])).toEqual(before.map(p => p[0]));
+  await expect(field(page, 'this week')).toHaveValue('- Measured\n```c\nint gain = 4;');
+  await expect(editor(page)).toHaveValue(/- Measured\n```c\nint gain = 4;\n```\n/);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('```');
+  await expect(field(page, 'this week')).toHaveValue('- Measured\n```c\nint gain = 4;\n```');
+  await expect(editor(page)).toHaveValue(/- Measured\n```c\nint gain = 4;\n```\n(?!```)/);
+});
+
+test('an image goes where it was pasted, and nowhere once that is gone', async ({ page }) => {
+  const copy = '---\nweek: 51\n---\n\n## Alpha - 1 day\nThis week:\n- Text of the copy\n';
+  await openBoardWith(page, { ...FILES, '2026-W51 (1).md': copy });
+  const paste = () => page.evaluate(async bytes => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(bytes)], 'plot.png', { type: 'image/png' }));
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [...PNG]);
+  /* another Project is chosen while the file is written */
+  const before = await editor(page).inputValue();
+  await field(page, 'this week').click();
+  await page.evaluate(() => {
+    const original = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.createWritable = async function (...args) {
+      if (this.name.startsWith('img-')) await new Promise(ok => setTimeout(ok, 300));
+      return original.apply(this, args);
+    };
+  });
+  await paste();
+  await page.locator('#bstrip .bpw').nth(1).click();
+  await expect(page.locator('#status')).toHaveText(/^Image kept as images\/img-/);
+  await expect(editor(page)).toHaveValue(before);
+
+  await openFile(page, '2026-W51 (1).md');
+  await expect(editor(page)).toHaveValue(copy);
+  await editor(page).click();
+  await page.keyboard.press('Control+End');
+  await paste();
+  await expect(editor(page)).toHaveValue(new RegExp(`^${copy}!\\[\\]\\(images/img-`));
 });
