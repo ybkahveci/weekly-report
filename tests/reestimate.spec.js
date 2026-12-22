@@ -7,7 +7,9 @@
  */
 
 import { expect, test } from '@playwright/test';
-import { editor, openEvidence, openWith, readStored, refreshEvidence, summaryJson } from './helpers.js';
+import {
+  editor, openEvidence, openWith, readStored, refreshEvidence, summaryJson, writeStored,
+} from './helpers.js';
 
 const REPORT = `---
 week: 51
@@ -82,4 +84,20 @@ test('editing a linked item so it no longer matches flags the link for review', 
   await editor(page).fill((await editor(page).inputValue()).replace('- Bench bring-up', '- Bench bring-up and calibration'));
   await expect(record(page, 'bench bring-up'))
     .toContainText('supports "Bench bring-up", which is no longer an item: review the link');
+});
+
+test('remembering an association re-estimates the records it moves', async ({ page }) => {
+  await writeStored(page, {
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      commits: [
+        { repo: 'beta-fw', date: '2026-12-17', hash: 'b1b1b1b', subject: 'Fix the parser' },
+        { repo: 'beta-fw', date: '2026-12-18', hash: 'b2b2b2b', subject: 'Test the parser' },
+      ],
+    }),
+  });
+  await refreshEvidence(page);
+  await record(page, 'Fix the parser').locator('select.ev-assign').selectOption('Beta');
+  await expect.poll(async () => (await heads(page))[1]).toBe('Beta - ~1 day');
+  await record(page, 'Fix the parser').locator('button.ev-remember').click();
+  await expect.poll(async () => (await heads(page))[1]).toBe('Beta - ~2 days');
 });

@@ -1711,13 +1711,12 @@ async function openFile(name) {
   state.dirty = false;
   $('dirty').hidden = true;
   setStatus('');
+  /* until its own snapshot is read, the last Report's must not answer */
+  ev.snapshot = ev.view = null;
+  showNewEvidence(false);
   renderOutline();
   await loadEvidence(name);
-  if (state.current === name) {
-    renderOutline();
-    renderEvidence();
-    checkNewEvidence().catch(() => {});
-  }
+  checkNewEvidence().catch(() => {});
   await refresh();
 }
 
@@ -1838,6 +1837,7 @@ function loadText(text, message) {
   $('dirty').hidden = true;
   setStatus(message);
   renderOutline();
+  checkNewEvidence().catch(() => {});
   return refresh();
 }
 
@@ -3431,12 +3431,13 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
    Refresh; associations: the repo and hint associations the author asked
    to remember, for every Report; view: what the pane shows: {project,
    item} for one Project and the item at the caret, {report: true} for the
-   whole Report by date, or null for every Project; undo: the decisions
+   whole Report by date, or null for every Project; saved: the snapshot's
+   text on disk as last read or written here; undo: the decisions
    before each decision taken since the Report opened; changed: the
    headings the last estimate rewrote, as they were */
 const ev = {
   snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, view: null,
-  undo: [], changed: new Map(),
+  saved: null, undo: [], changed: new Map(),
 };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -3509,35 +3510,56 @@ async function readEvidenceSources() {
   return { capture, summaries };
 }
 
+const readSnapshot = name => fileAt(snapshotPath(name)).then(f => f.text(), () => null);
+
+function parseSnapshot(text) {
+  try {
+    const snap = JSON.parse(text);
+    return snap?.format === EVIDENCE_FORMAT ? snap : null;
+  } catch {
+    return null; /* half synced: the next look at the folder reads it again */
+  }
+}
+
 async function loadEvidence(name) {
-  ev.view = null;
-  ev.undo = [];
-  ev.changed = new Map();
-  showNewEvidence(false);
-  ev.snapshot = reportWeeks(name) ? await readJsonAt(snapshotPath(name), null) : null;
-  ev.associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
-  ev.aliases = await readAliases();
+  const saved = reportWeeks(name) ? await readSnapshot(name) : null;
+  const associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  const aliases = await readAliases();
+  /* a slow read must not put one Report's snapshot under the next */
+  if (state.current !== name) return;
+  Object.assign(ev, {
+    snapshot: parseSnapshot(saved), saved, associations, aliases, undo: [], changed: new Map(),
+  });
+  renderOutline();
+  renderEvidence();
 }
 
 const showNewEvidence = on => { $('evnew').hidden = !on; };
 
-/* says when the Capture file or a machine summary changed since the last
-   Refresh, and reads nothing in: only Refresh does */
+/* takes over decisions another machine synced, and says when a Refresh
+   would add records; the helper rewrites its summary every hour, so a newer
+   file alone says nothing. Reads nothing in: only Refresh does. */
 async function checkNewEvidence() {
+  const name = state.current;
+  if (!name || !reportWeeks(name)) return;
+  await evidenceWrites;
+  const { saved } = ev;
+  const onDisk = await readSnapshot(name);
+  if (state.current !== name || ev.saved !== saved) return;
+  if (onDisk !== null && onDisk !== saved) await loadEvidence(name);
   const snap = ev.snapshot;
   if (!snap) return;
-  const { capture, summaries } = await readEvidenceSources();
+  const sources = await readEvidenceSources();
   if (ev.snapshot !== snap) return;
-  const captured = Boolean(capture) && capture.modified !== snap.origins.capture?.available;
-  showNewEvidence(captured ||
-    summaries.some(({ machine, summary }) => summary.written !== snap.machines[machine]?.written));
+  const next = readEvidence({ ...sources, dates: periodDays(name), previous: snap });
+  showNewEvidence(next.added.length > 0);
 }
 
 /* a Report's decisions follow it; an orphan snapshot left at the new name
    by a deleted Report must not */
 async function moveSnapshot(from, to) {
   await evidenceWrites;
-  const text = await fileAt(snapshotPath(from)).then(f => f.text(), () => null);
+  const text = await readSnapshot(from);
   if (text === null) {
     await removePath(snapshotPath(to)).catch(() => {});
     return;
@@ -3555,8 +3577,18 @@ function queueWrite(path, text) {
   return run;
 }
 
-const writeSnapshot = name =>
-  queueWrite(snapshotPath(name), JSON.stringify(ev.snapshot, null, 1) + '\n');
+/* the Report first, so its headings on disk show the snapshot's proposals
+   and reopening knows which figures are still untouched; a Report that
+   cannot be saved never costs the author's decisions */
+async function saveEvidence(name, snap) {
+  try {
+    await flushSave();
+  } finally {
+    const text = JSON.stringify(snap, null, 1) + '\n';
+    if (ev.snapshot === snap) ev.saved = text;
+    await queueWrite(snapshotPath(name), text);
+  }
+}
 
 /* decisions about records and dates that are gone would only collect */
 function prunedDecisions(decisions, records, dates) {
@@ -3585,12 +3617,9 @@ async function refreshEvidence({ quiet = false } = {}) {
     proposals: ev.snapshot?.proposals ?? {},
   };
   proposeDays();
-  /* the Report and its snapshot agree on disk, so reopening knows which
-     figures are still the proposals */
-  await flushSave();
-  await writeSnapshot(name);
   showNewEvidence(false);
   renderEvidence();
+  await saveEvidence(name, ev.snapshot);
   if (!quiet) setStatus(`Evidence refreshed: ${plural(read.records.length, 'record')}`);
 }
 
@@ -3688,32 +3717,28 @@ function keepingCaret(edit) {
 function decide(change) {
   ev.undo.push(structuredClone(ev.snapshot.decisions));
   change(ev.snapshot.decisions);
-  return reestimate();
+  reestimate();
 }
 
-function undoDecision() {
-  if (!ev.undo.length) return Promise.resolve();
-  ev.snapshot.decisions = ev.undo.pop();
-  return reestimate();
-}
-
-/* a decision moves only untouched proposals, and the Report and its
-   snapshot agree on disk afterwards */
+/* a decision moves only untouched proposals */
 async function reestimate() {
-  const name = state.current;
   proposeDays();
   renderEvidence();
-  await flushSave();
-  await writeSnapshot(name);
+  try {
+    await saveEvidence(state.current, ev.snapshot);
+  } catch (e) {
+    setStatus('Save failed: ' + e.message);
+  }
 }
 
 async function rememberAssociation(kind, key, project) {
+  const name = state.current;
   /* another Report may have remembered something since this one opened */
   const next = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
   next[kind] = { ...next[kind], [key]: project };
-  ev.associations = next;
-  renderEvidence();
   await queueWrite(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
+  ev.associations = next;
+  if (state.current === name) await reestimate();
 }
 
 function placedEvidence() {
@@ -3903,7 +3928,8 @@ function evidenceRow(p, { projects, items, targets, partners, dated, item }) {
       const what = r.kind === 'capture' ? `@${r.hint}` : r.repo;
       button('ev-remember', `Remember ${what} → ${p.project}`,
         `Put ${what} under ${p.project} in every Report from now on`,
-        () => rememberAssociation(kind, key, p.project));
+        () => rememberAssociation(kind, key, p.project)
+          .catch(e => setStatus('Not remembered: ' + e.message)));
     }
     button('ev-ignore', 'Ignore', 'Leave this record out of this Report',
       () => decide(d => {
@@ -4269,7 +4295,8 @@ $('prompt-copy').addEventListener('click', () => {
   }, e => setStatus('Copy failed: ' + e.message));
 });
 $('ev-undo').addEventListener('click', () => {
-  undoDecision().catch(e => setStatus('Undo failed: ' + e.message));
+  ev.snapshot.decisions = ev.undo.pop();
+  reestimate();
 });
 for (const id of ['ev-refresh', 'evnew-refresh']) {
   $(id).addEventListener('click', () => {

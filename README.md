@@ -171,9 +171,9 @@ The records, proposals and decisions live in
 in `.weekly-report/associations.json`, never in the Report. Reopening a
 Report shows its pane as of the last Refresh at once, after the helper's
 window has moved on too, and knows which figures still show their
-proposal. When the Capture file or a machine summary changed since,
-the editor says there is new Evidence and reads nothing in until you
-refresh. Renaming a Report carries its snapshot, and the Storage `.zip`
+proposal. When a Refresh would add records, the editor says there is new
+Evidence and reads nothing in until you refresh. Decisions synced from
+another machine appear when you come back to the tab. Renaming a Report carries its snapshot, and the Storage `.zip`
 export and import include `.weekly-report/`.
 
 ## Agent prompt
