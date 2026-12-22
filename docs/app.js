@@ -764,6 +764,16 @@ function weekFieldProblem(file, week) {
     : `week: ${week} does not match the name ${file}, which says ${says}`;
 }
 
+/* the frontmatter as parseReport reads it; a missing line or frontmatter is added */
+function withWeekField(text, week) {
+  const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+  if (end === -1) return `---\nweek: ${week}\n---\n\n${text}`;
+  const head = text.slice(0, end);
+  const line = /^week\s*:.*$/im;
+  return (line.test(head) ? head.replace(line, `week: ${week}`)
+    : head.replace(/^---/, `---\nweek: ${week}`)) + text.slice(end);
+}
+
 /* why a file cannot be exported as it stands, most basic first */
 function reportProblems(file, files, report) {
   const notReport = notReportReason(file);
@@ -2907,10 +2917,17 @@ $('rename').addEventListener('click', async () => {
       alert(`Not renamed: ${clash}`);
       return;
     }
-    await writeFile(name, $('editor').value);
+    const was = reportWeeks(state.current);
+    if (was && !weeks && !confirm(`${name} is not a Report, so ` +
+        `week${was.last > was.first ? 's' : ''} ${periodLabel(was)} will no longer ` +
+        'be covered. Rename anyway?')) return;
+    let text = $('editor').value;
+    const fixWeek = weeks && weekFieldProblem(name, parseReport(text).meta.week);
+    if (fixWeek) text = withWeekField(text, periodLabel(weeks));
+    await writeFile(name, text);
     await state.dir.removeEntry(state.current);
     await loadList(name);
-    setStatus('Renamed');
+    setStatus(fixWeek ? `Renamed; week: set to ${periodLabel(weeks)}` : 'Renamed');
   } catch (e) { setStatus('Rename failed: ' + e.message); }
 });
 

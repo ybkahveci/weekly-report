@@ -165,3 +165,48 @@ test('a week: that disagrees with the name refuses export but saves', async ({ p
   await expect(status(page)).toHaveText(`Not copied: ${none}`);
   expect(await readStored(page, '2026-W43.md')).toBe(report(null));
 });
+
+/* answers Rename's prompt with name and any confirmation with confirmAnswer */
+function renameTo(page, name, confirmAnswer = true) {
+  const asked = [];
+  page.on('dialog', d => {
+    asked.push(d.message());
+    if (d.type() === 'prompt') return d.accept(name);
+    return confirmAnswer ? d.accept() : d.dismiss();
+  });
+  return asked;
+}
+
+test('Rename to a Report name sets week: to match and says so', async ({ page }) => {
+  await openWith(page, { 'notes.md': report(7), '2026-W40.md': report(40) });
+  await page.selectOption('#file', 'notes.md');
+  await expect(editor(page)).toHaveValue(report(7));
+  renameTo(page, '2026-W41.md');
+  await page.click('#rename');
+  await expect(status(page)).toHaveText('Renamed; week: set to 41');
+  expect(await listStored(page)).toEqual(['2026-W40.md', '2026-W41.md']);
+  expect(await readStored(page, '2026-W41.md')).toBe(report(41));
+});
+
+test('Rename to a range writes the two-week week:', async ({ page }) => {
+  await openWith(page, { '2026-W41.md': report(41) });
+  renameTo(page, '2026-W41-42.md');
+  await page.click('#rename');
+  await expect(status(page)).toHaveText('Renamed; week: set to 41 & 42');
+  expect(await readStored(page, '2026-W41-42.md')).toBe(report('41 & 42'));
+});
+
+test('Rename away from a Report name asks first', async ({ page }) => {
+  await openWith(page, { '2026-W41.md': report(41) });
+  const asked = renameTo(page, 'draft.md', false);
+  await page.click('#rename');
+  await expect.poll(() => asked).toEqual(['New file name:',
+    'draft.md is not a Report, so week 41 will no longer be covered. Rename anyway?']);
+  expect(await listStored(page)).toEqual(['2026-W41.md']);
+  page.removeAllListeners('dialog');
+  renameTo(page, 'draft.md', true);
+  await page.click('#rename');
+  await expect(status(page)).toHaveText('Renamed');
+  expect(await listStored(page)).toEqual(['draft.md']);
+  expect(await readStored(page, 'draft.md')).toBe(report(41));
+});
