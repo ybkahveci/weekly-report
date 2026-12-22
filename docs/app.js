@@ -2252,7 +2252,7 @@ async function upload(file) {
   await w.close();
   /* where it was meant for can be gone by now */
   if (state.current !== current || bd.at !== at || textTarget() !== target) {
-    setStatus(`Image kept as images/${name}: put it in from the Image button`);
+    setStatus(`Image kept as images/${name}, but its place in the text is gone`);
     return;
   }
   insertImageRef(name);

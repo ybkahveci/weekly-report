@@ -161,7 +161,9 @@ async function keepStep(associations) {
     setStatus('Save failed: ' + e.message);
   }
   /* the Email warns about the Days due, which can change without the text */
-  if (state.current === file && state.renderedText === $('editor').value) await refresh();
+  if (state.current === file && state.renderedText === $('editor').value) {
+    await refresh().catch(e => setStatus('Render failed: ' + e.message));
+  }
 }
 
 /* what turns one set of associations into the other */
@@ -1329,9 +1331,9 @@ const takenName = (name, i = -1) =>
 /* earlier Reports keep the old name; in History the two stay one Project.
    Part of the step before it, so Undo waits for it and takes it back */
 function followRename(step, old, name) {
+  const others = state.files.filter(f => reportWeeks(f) && f !== state.current);
   moving = moving.then(async () => {
-    const texts = await Promise.all(state.files.filter(f => reportWeeks(f) && f !== state.current)
-      .map(f => readFile(f).catch(() => '')));
+    const texts = await Promise.all(others.map(f => readFile(f).catch(() => '')));
     const known = Object.entries(ev.aliases).filter(([from]) => from !== normKey(name));
     const used = known.some(([, to]) => normKey(to) === normKey(old)) ||
       texts.some(t => parseReport(t).projects.some(p => p.name === old));
