@@ -7,7 +7,10 @@
  */
 
 import { expect, test } from '@playwright/test';
-import { clipboard, editor, listStored, openWith, readStored, setClipboard } from './helpers.js';
+import {
+  clipboard, editor, insertAfter, listStored, openWith, preview, readStored, removeStored,
+  setClipboard, writeStored,
+} from './helpers.js';
 
 const ALPHA = `---
 week: 41
@@ -102,4 +105,63 @@ test('History counts a Report once beside its conflict copy', async ({ page }) =
   await page.click('#history');
   await expect(page.locator('#hv-meta')).toHaveText('1 report · 3 days total');
   await expect(page.locator('#hrange option')).toHaveText(['All time', '2026', '2026 Q4']);
+});
+
+const report = (week, body = '## Alpha receiver - 3 days\nThis week:\n- Brought up the front end\n') =>
+  `---\n${week === null ? '' : `week: ${week}\n`}productivity: steady\n---\n\n${body}`;
+
+test('overlapping Reports name each other and refuse export', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-15T09:00:00Z'));
+  const both = { '2026-W41-42.md': report('41 & 42'), '2026-W42.md': report(42) };
+  await openWith(page, both);
+  await expect(label(page, '2026-W41-42.md')).toContainText('week 42 is also covered by 2026-W42.md');
+  await expect(label(page, '2026-W42.md')).toContainText('week 42 is also covered by 2026-W41-42.md');
+  await page.selectOption('#file', '2026-W42.md');
+  await expect(preview(page).getByText('week 42 is also covered by 2026-W41-42.md')).toBeVisible();
+  await page.click('#copy');
+  await expect(status(page)).toHaveText('Not copied: week 42 is also covered by 2026-W41-42.md');
+  await page.click('#new');
+  await expect(page.locator('#wk-first')).toHaveValue('42');
+  await expect(page.locator('#wk-create')).toBeDisabled();
+  await expect(page.locator('#wk-cover'))
+    .toContainText('Week 42 is covered by 2026-W41-42.md and 2026-W42.md: remove or rename one');
+  for (const [name, text] of Object.entries(both)) expect(await readStored(page, name)).toBe(text);
+});
+
+test('export checks the folder for overlaps at export time', async ({ page }) => {
+  await openWith(page, { '2026-W41-42.md': report('41 & 42') });
+  await expect(preview(page).getByText('Brought up the front end')).toBeVisible();
+  await writeStored(page, { '2026-W42.md': report(42) });
+  await page.click('#copy');
+  await expect(status(page)).toHaveText('Not copied: week 42 is also covered by 2026-W42.md');
+  await removeStored(page, '2026-W42.md');
+  await page.click('#copy');
+  await expect(status(page)).toHaveText(/^Copied/);
+});
+
+test('a week: that disagrees with the name refuses export but saves', async ({ page }) => {
+  await openWith(page, { '2026-W41.md': report(40), '2026-W43.md': report(null) });
+  await page.selectOption('#file', '2026-W41.md');
+  const wrong = 'week: 40 does not match the name 2026-W41.md, which says 41';
+  await expect(preview(page).getByText(wrong)).toBeVisible();
+  await page.click('#copy');
+  await expect(status(page)).toHaveText(`Not copied: ${wrong}`);
+  await insertAfter(page, '- Brought up the front end', '\n- Tuned the filter');
+  await expect.poll(() => readStored(page, '2026-W41.md')).toContain('- Tuned the filter');
+  await editor(page).evaluate(ed => {
+    const at = ed.value.indexOf('week: 40') + 'week: '.length;
+    ed.focus();
+    ed.setSelectionRange(at, at + 2);
+    document.execCommand('insertText', false, '41');
+  });
+  await expect(preview(page).getByText(wrong)).toBeHidden();
+  await page.click('#copy');
+  await expect(status(page)).toHaveText(/^Copied/);
+
+  await page.selectOption('#file', '2026-W43.md');
+  const none = 'week: is missing; the name 2026-W43.md says 43';
+  await expect(preview(page).getByText(none)).toBeVisible();
+  await page.click('#copy');
+  await expect(status(page)).toHaveText(`Not copied: ${none}`);
+  expect(await readStored(page, '2026-W43.md')).toBe(report(null));
 });

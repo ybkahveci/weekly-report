@@ -531,6 +531,7 @@ async function renderEmail(report) {
     warnings.unshift('Copy email and .eml wait for Confirmed Days in every Project',
       ...pending.map(pendingReason));
   }
+  if (state.current) warnings.unshift(...reportProblems(state.current, state.files, report));
 
   const declared = report.meta.days;
   const expected = expectedDays();
@@ -724,12 +725,51 @@ function notReportReason(file) {
 
 const weekKey = (year, week) => year * 100 + week;
 
-function coveredBy(files, year, week) {
-  const key = weekKey(year, week);
-  return files.find(f => {
+/* all of them: two Reports claiming one week both keep covering it */
+function coveringAll(files, year, week) {
+  return files.filter(f => {
     const r = reportWeeks(f);
-    return r && weekKey(r.year, r.first) <= key && key <= weekKey(r.year, r.last);
-  });
+    return r && r.year === year && r.first <= week && week <= r.last;
+  }).sort();
+}
+
+function coveredBy(files, year, week) {
+  return coveringAll(files, year, week)[0];
+}
+
+function overlapProblems(file, files) {
+  const r = reportWeeks(file);
+  if (!r) return [];
+  const shared = new Map();
+  for (let w = r.first; w <= r.last; w++) {
+    for (const other of coveringAll(files, r.year, w)) {
+      if (other !== file) shared.set(other, [...(shared.get(other) || []), w]);
+    }
+  }
+  return [...shared].map(([other, weeks]) => (weeks.length === 1
+    ? `week ${weeks[0]} is also covered by ${other}`
+    : `weeks ${weeks.join(', ')} are also covered by ${other}`));
+}
+
+/* the name decides coverage, but the Email subject comes from week: */
+function weekFieldProblem(file, week) {
+  const r = reportWeeks(file);
+  if (!r) return null;
+  const says = periodLabel(r);
+  if (!week) return `week: is missing; the name ${file} says ${says}`;
+  const named = [];
+  for (let w = r.first; w <= r.last; w++) named.push(w);
+  const stated = (String(week).match(/\d+/g) || []).map(Number);
+  return stated.join() === named.join() ? null
+    : `week: ${week} does not match the name ${file}, which says ${says}`;
+}
+
+/* why a file cannot be exported as it stands, most basic first */
+function reportProblems(file, files, report) {
+  const notReport = notReportReason(file);
+  if (notReport) return [notReport];
+  const week = weekFieldProblem(file, report.meta.week);
+  return [...overlapProblems(file, files), ...(week ? [week] : [])];
 }
 
 /* the first week of a period that a Report among files already covers */
@@ -1446,7 +1486,7 @@ function isoWeek(d) {
    compares the file with; disk: null, 'conflict' or 'missing' while writes
    to the open Report are paused */
 const state = {
-  dir: null, mode: null, current: null, dirty: false, saveTimer: null,
+  dir: null, mode: null, current: null, files: [], dirty: false, saveTimer: null,
   lastEmail: null, renderedText: null, renderGen: 0,
   base: null, disk: null, diskText: null,
 };
@@ -1608,13 +1648,15 @@ const setStatus = t => { $('status').textContent = t; };
 
 async function loadList(preferred) {
   const files = await listFiles();
+  state.files = files;
   const el = $('file');
   el.innerHTML = '';
   for (const f of files) {
     const o = document.createElement('option');
     o.value = f;
     const r = reportWeeks(f);
-    o.textContent = `${f} · ${r ? periodDates(r) : notReportReason(f)}`;
+    const notes = r ? [periodDates(r), ...overlapProblems(f, files)] : [notReportReason(f)];
+    o.textContent = [f, ...notes].join(' · ');
     el.appendChild(o);
   }
   /* typing with no file open would be silently lost */
@@ -2741,12 +2783,13 @@ function copyRich(html, plain, refocus) {
 /* the current text decides, not the last render, so an edit made just
    before export cannot slip an unreviewed figure through */
 function exportRefused(verb) {
-  const notReport = notReportReason(state.current);
-  if (notReport) {
-    setStatus(`Not ${verb}: ${notReport}`);
+  const report = parseReport($('editor').value);
+  const problem = reportProblems(state.current, state.files, report)[0];
+  if (problem) {
+    setStatus(`Not ${verb}: ${problem}`);
     return true;
   }
-  const pending = pendingDays(parseReport($('editor').value));
+  const pending = pendingDays(report);
   if (!pending.length) return false;
   const more = pending.length > 1 ? ` (and ${pending.length - 1} more)` : '';
   setStatus(`Not ${verb}: ${pendingReason(pending[0])}${more}`);
@@ -2755,7 +2798,10 @@ function exportRefused(verb) {
 }
 
 async function copyEmail() {
-  if (!state.current || !await diskAllowsExport('copied') || exportRefused('copied')) return;
+  if (!state.current || !await diskAllowsExport('copied')) return;
+  /* a Report synced in since the list was read can overlap this one */
+  state.files = await listFiles();
+  if (exportRefused('copied')) return;
   /* execCommand needs the click's user activation, which outlives a short
      file read but not a render, so copy the cached render (kept fresh by
      refresh()) with no other awaits before it */
@@ -2802,7 +2848,9 @@ $('subject').addEventListener('click', () => {
 $('eml').addEventListener('click', async () => {
   if (!state.current) return;
   try {
-    if (!await diskAllowsExport('downloaded') || exportRefused('downloaded')) return;
+    if (!await diskAllowsExport('downloaded')) return;
+    state.files = await listFiles();
+    if (exportRefused('downloaded')) return;
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
     /* the text can change while the save and render are awaited, so the
@@ -3101,12 +3149,13 @@ function renderWeekDialog() {
 
   const covering = [];
   const uncovered = [];
+  const overlaps = [];
   for (let w = p.first; w <= p.last; w++) {
-    const by = coveredBy(wk.files, p.year, w);
-    if (by) {
-      if (!covering.includes(by)) covering.push(by);
-    } else {
-      uncovered.push(w);
+    const by = coveringAll(wk.files, p.year, w);
+    if (!by.length) uncovered.push(w);
+    for (const f of by) if (!covering.includes(f)) covering.push(f);
+    if (by.length > 1) {
+      overlaps.push(`Week ${w} is covered by ${by.join(' and ')}: remove or rename one`);
     }
   }
   $('wk-create').disabled = covering.length > 0;
@@ -3139,6 +3188,11 @@ function renderWeekDialog() {
       openReport(f).catch(e => setStatus('Open failed: ' + e.message));
     };
     line.append(code, open);
+    cover.append(line);
+  }
+  for (const text of overlaps) {
+    const line = document.createElement('p');
+    line.textContent = text;
     cover.append(line);
   }
   const free = document.createElement('p');
