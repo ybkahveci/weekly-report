@@ -1,9 +1,10 @@
 /*
  * helpers: drive the editor the way the author does, with invented Reports.
  *
- * Reports go into the editor's browser storage (the origin-private file
- * system), which every test context starts without, so no test ever sees
- * the author's folder, settings or recipients.
+ * Reports go into an origin-private directory that stands in for the
+ * author's Reports folder: the folder picker is stubbed to return it, and
+ * every test context starts without one, so no test ever sees the author's
+ * folder, settings or recipients.
  *
  * Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
  * SPDX-License-Identifier: Apache-2.0
@@ -17,15 +18,18 @@ export const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64');
 
+/* what the stubbed folder picker returns */
+export const FOLDER = 'granted-folder';
+
 export const SETTINGS = JSON.stringify({ name: 'Ada Example', to: 'team@example.com' });
 
 /* files: { 'path/in/reports': string | Buffer } */
 export async function writeStored(page, files) {
   const entries = Object.entries(files)
     .map(([path, data]) => [path, Buffer.from(data).toString('base64')]);
-  await page.evaluate(async entries => {
+  await page.evaluate(async ([entries, folder]) => {
     const root = await navigator.storage.getDirectory();
-    const top = await root.getDirectoryHandle('weekly-reports', { create: true });
+    const top = await root.getDirectoryHandle(folder, { create: true });
     for (const [path, b64] of entries) {
       const parts = path.split('/');
       let dir = top;
@@ -34,41 +38,50 @@ export async function writeStored(page, files) {
       await w.write(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
       await w.close();
     }
-  }, entries);
+  }, [entries, FOLDER]);
 }
 
 export async function removeStored(page, path) {
-  await page.evaluate(async path => {
+  await page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();
-    await (await root.getDirectoryHandle('weekly-reports')).removeEntry(path);
-  }, path);
+    await (await root.getDirectoryHandle(folder)).removeEntry(path);
+  }, [path, FOLDER]);
 }
 
 export async function readStored(page, path) {
-  return page.evaluate(async path => {
+  return page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();
-    let dir = await root.getDirectoryHandle('weekly-reports');
+    let dir = await root.getDirectoryHandle(folder);
     const parts = path.split('/');
     for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
     return (await (await dir.getFileHandle(parts.at(-1))).getFile()).text();
-  }, path);
+  }, [path, FOLDER]);
 }
 
 export async function listStored(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(async folder => {
     const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('weekly-reports');
+    const dir = await root.getDirectoryHandle(folder);
     const names = [];
     for await (const e of dir.values()) if (e.kind === 'file') names.push(e.name);
     return names.sort();
-  });
+  }, FOLDER);
 }
 
-/* opens the editor on browser storage holding exactly these files */
+/* the author's pick, on every load of the page, as a real grant would persist */
+async function stubFolderPicker(page) {
+  await page.addInitScript(folder => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle(folder, { create: true });
+  }, FOLDER);
+}
+
+/* opens the editor on a granted folder holding exactly these files */
 export async function openWith(page, files) {
+  await stubFolderPicker(page);
   await page.goto('/');
   await writeStored(page, files);
-  await page.click('#use-browser');
+  await page.click('#open-folder');
   await expect(page.locator('#gate')).toBeHidden();
   if (Object.keys(files).some(f => f.endsWith('.md'))) {
     await expect(page.locator('#editor')).not.toHaveValue('');
