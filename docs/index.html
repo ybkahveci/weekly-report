@@ -498,8 +498,15 @@ body.board #outline { display: none; }
        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bkl b { font-weight: 600; color: var(--b-text); }
 .bkl i { font-style: normal; color: var(--b-muted); }
-.bfree { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 26px;
-         border: 1.5px dashed var(--b-line-2); color: var(--b-muted); font-size: 13px; }
+.bfree { flex: none; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 0 4px;
+         width: 100%; min-height: 26px; padding: 0; overflow: hidden; border: 1.5px dashed var(--b-line-2);
+         background: none; color: var(--b-muted); }
+#board .bfree { font-size: 13px; }
+.bfree small { flex-basis: 100%; font-size: 12.5px; opacity: 0; }
+button.bfree { cursor: pointer; }
+button.bfree:hover, .bfree.on { color: var(--b-text); border-color: var(--b-text); }
+button.bfree:hover small, .bfree.on small { opacity: 1; }
+.bfree.on { background: var(--b-panel); border: 2.5px solid var(--b-text); }
 .bfree.late { height: 240px; border-color: transparent; }
 #bline { display: flex; align-items: center; gap: 14px; min-height: 34px; font-size: 13px; color: var(--b-muted); }
 .bkey { display: inline-flex; align-items: center; gap: 6px; }
@@ -542,6 +549,12 @@ body.board #outline { display: none; }
 #bline.ask { background: var(--b-text); color: var(--b-bg); padding: 4px 12px; }
 #bline.ask b { color: inherit; }
 #bline button, #bline select { font-size: 13px; padding: 2px 10px; }
+#bwhat { flex: 1 1 230px; max-width: 380px; min-width: 0; font: inherit; color: var(--b-text); background: var(--b-panel);
+         border: 0; padding: 4px 9px; }
+.bamount { display: inline-flex; }
+#bline .bamount button { background: none; color: inherit; border-color: color-mix(in srgb, currentColor 45%, transparent);
+                         margin-left: -1px; padding: 2px 8px; }
+#bline .bamount .on { background: var(--b-panel); color: var(--b-text); }
 .bchips { display: flex; flex-wrap: wrap; gap: 4px; }
 #bline .bchips button { background: none; color: inherit; border-color: color-mix(in srgb, currentColor 45%, transparent); }
 #bstrip.ask .bp, #bstrip.drop .bp { background: color-mix(in srgb, var(--t) 24%, var(--b-panel)); }

@@ -66,6 +66,9 @@ function parseCapture(text) {
   return { entries, bad };
 }
 
+/* an entry as its line in the Capture file, whatever its spacing there */
+const captureLine = record => record.id.slice(record.id.indexOf(':') + 1);
+
 function summaryRecords(machine, summary) {
   const out = [];
   for (const c of summary.commits || []) {

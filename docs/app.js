@@ -3535,6 +3535,29 @@ function parseSnapshot(text) {
   }
 }
 
+/* adds lines to the Capture file and returns the entries they are; the
+   capture command may be adding its own, so only the end is written */
+const appendCapture = lines => inTurn(async () => {
+  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: true });
+  const file = await handle.getFile();
+  const last = file.size ? await file.slice(-1).text() : '\n';
+  const w = await handle.createWritable({ keepExistingData: true });
+  await w.write({ type: 'write', position: file.size, data: `${last === '\n' ? '' : '\n'}${lines.join('\n')}\n` });
+  await w.close();
+  return parseCapture(await (await handle.getFile()).text()).entries.slice(-lines.length);
+});
+
+/* takes lines out again; if one is gone, the file stays as it is */
+const removeCapture = lines => inTurn(async () => {
+  const kept = (await (await fileAt(CAPTURE_FILE)).text()).split('\n');
+  for (const line of lines) {
+    const at = kept.findLastIndex(l => l.trim().split(/\s+/).join(' ') === line);
+    if (at < 0) throw new Error(`"${line}" is no longer in ${CAPTURE_FILE}`);
+    kept.splice(at, 1);
+  }
+  await writePath(CAPTURE_FILE, kept.join('\n'));
+});
+
 async function loadEvidence(name) {
   const saved = reportWeeks(name) ? await readSnapshot(name) : null;
   const associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
