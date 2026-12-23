@@ -10,8 +10,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAfter, clickEml, clipboard, copyEmail, editor, expectOpen, insertAfter, listStored, openFile, openWith, preview,
-  readStored, removeStored, setClipboard, writeStored,
+  caretAfter, clickEml, clipboard, copyEmail, editor, expectOpen, holdWrite, insertAfter, listStored, openFile, openWith,
+  preview, readStored, removeStored, setClipboard, writeStored,
 } from './helpers.js';
 
 const MINE = '---\nweek: 47\n---\n\n## Alpha receiver - 5 days\n- Bench work\n';
@@ -117,6 +117,42 @@ test('a choice is rechecked and a newer disk version is shown instead', async ({
   await expect(status(page)).toHaveText('Changed on disk again: review the new version');
   await expect(page.locator('#diskview')).toHaveValue(newer);
   expect(await readStored(page, '2026-W47.md')).toBe(newer);
+});
+
+test('a change synced while an autosave is written is a choice, not lost', async ({ page }) => {
+  await openWith(page, { '2026-W47.md': MINE });
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type('\n- My own line');
+  const resume = await holdWrite(page, '2026-W47.md');
+  await page.clock.runFor(1000);
+  await page.waitForFunction(() => window.letWrite);
+  await writeStored(page, { '2026-W47.md': THEIRS });
+  await resume();
+  await expect(bar(page)).toContainText('Changed on disk: autosave paused');
+  await expect(page.locator('#diskview')).toHaveValue(THEIRS);
+  await expect(editor(page)).toHaveValue(/- My own line/);
+  expect(await readStored(page, '2026-W47.md')).toBe(THEIRS);
+});
+
+test('a change synced while my text is saved over the disk version is shown first', async ({ page }) => {
+  await openWith(page, { '2026-W47.md': MINE });
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type('\n- My own line');
+  await writeStored(page, { '2026-W47.md': THEIRS });
+  await comeBack(page);
+  await expect(bar(page)).toBeVisible();
+  const resume = await holdWrite(page, '2026-W47.md');
+  await page.click('#disk-mine');
+  await page.waitForFunction(() => window.letWrite);
+  const newer = THEIRS + '- And a third machine\n';
+  await writeStored(page, { '2026-W47.md': newer });
+  await resume();
+  await expect(status(page)).toHaveText('Changed on disk again: review the new version');
+  await expect(page.locator('#diskview')).toHaveValue(newer);
+  expect(await readStored(page, '2026-W47.md')).toBe(newer);
+  await page.click('#disk-mine');
+  await expect(status(page)).toHaveText('Saved my text');
+  expect(await readStored(page, '2026-W47.md')).toContain('- My own line');
 });
 
 test('switching Reports is refused while a conflict is open', async ({ page }) => {

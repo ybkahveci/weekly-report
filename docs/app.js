@@ -955,7 +955,7 @@ function highlightMd(text) {
    section labels, labels spelled as in Settings, "-" bullets indented by
    INDENT per level, no runs of blank lines. Fenced code is left as is. */
 function tidyReport(text) {
-  text = text.replace(/\r\n?/g, '\n');
+  text = toLf(text);
   const src = text.split('\n');
   const front = [];
   let start = 0;
@@ -1610,9 +1610,10 @@ async function listFiles() {
 async function readFile(name) {
   return (await (await state.dir.getFileHandle(name)).getFile()).text();
 }
+const toLf = text => text.replace(/\r\n?/g, '\n');
 /* the editor holds LF only, so the open Report is compared in LF too */
 async function readReport(name) {
-  return (await readFile(name)).replace(/\r\n?/g, '\n');
+  return toLf(await readFile(name));
 }
 async function writeFile(name, content) {
   const fh = await state.dir.getFileHandle(name, { create: true });
@@ -1675,6 +1676,15 @@ const createFile = (name, text) => rewriteFile(name, was => {
   if (was !== null) throw new Error(`${name} has just appeared in the folder`);
   return { text };
 });
+/* the open Report, over the text it is known to have; false when it has
+   another by now, which stays */
+async function writeReport(text, over) {
+  const { mine } = await rewriteFile(state.current, was => {
+    const mine = was !== null && [over, text].includes(toLf(was));
+    return { text: mine ? text : was, mine };
+  });
+  return mine;
+}
 /* for a file that is written again with what was read */
 async function readJsonToChange(path, fallback) {
   const text = await readIfThere(path);
@@ -1915,12 +1925,14 @@ function setPreviewZoom(z) {
 async function save() {
   if (!state.current) return true;
   const saved = await diskTurn(async () => {
-    if (await compareWithDisk() !== 'same') return false;
-    const text = $('editor').value;
-    await writeFile(state.current, text);
-    state.base = text;
-    markSaved(text, 'Saved');
-    return true;
+    while (await compareWithDisk() === 'same') {
+      const text = $('editor').value;
+      if (!await writeReport(text, state.base)) continue;
+      state.base = text;
+      markSaved(text, 'Saved');
+      return true;
+    }
+    return false;
   });
   if (saved) await refresh().catch(e => setStatus('Saved, but the Email cannot be shown: ' + e.message));
   return saved;
@@ -2085,7 +2097,7 @@ async function resolveConflict(useDisk) {
     return;
   }
   const mine = $('editor').value;
-  await writeFile(state.current, mine);
+  if (!await writeReport(mine, text)) return resolveConflict(useDisk);
   state.base = mine;
   clearDisk();
   markSaved(mine, 'Saved my text');
