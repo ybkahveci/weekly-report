@@ -90,6 +90,10 @@ function parseCapture(text) {
 /* an entry as its line in the Capture file, whatever its spacing there */
 const captureLine = record => record.id.slice(record.id.indexOf(':') + 1);
 
+/* a commit is known by as much of its hash as git writes at least; it writes
+   more as the repo grows */
+const HASH_LENGTH = 7;
+
 /* times: the minutes of the day a record is known by; a helper of an earlier
    release tells none */
 function summaryRecords(machine, summary) {
@@ -97,7 +101,7 @@ function summaryRecords(machine, summary) {
   const known = times => (times?.length ? { times: times.map(clockMinutes) } : {});
   for (const c of summary.commits || []) {
     out.push({
-      id: `commit:${c.repo}:${c.hash}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
+      id: `commit:${c.repo}:${c.hash.slice(0, HASH_LENGTH)}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
       date: c.date, repo: c.repo, hash: c.hash, text: c.subject, ...known(c.time && [c.time]),
     });
   }
@@ -145,18 +149,19 @@ function readEvidence({ capture, summaries, dates, previous }) {
   for (const { machine, summary } of summaries) {
     machines[machine] = { written: summary.written, window: summary.window };
     const all = summaryRecords(machine, summary);
-    const start = summary.window?.first ?? '';
+    const { first: start, last: end } = summary.window;
     for (const source of summary.sources || []) {
       const origin = `${machine}:${source.kind}:${source.name}`;
-      const read = all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start);
+      const read = all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start && r.date <= end);
       records.push(...read);
       if (source.status !== 'ok') {
         /* records: what one unreadable repo beside others left readable */
         keep(origin, { unreadable: source.reason || 'unreadable', records: read.length });
         continue;
       }
-      /* the summary no longer speaks for dates before its window */
-      records.push(...kept(origin).filter(r => r.date < start));
+      /* the summary no longer speaks for dates before its window, and an
+         earlier one that sync brings back does not for those after it */
+      records.push(...kept(origin).filter(r => r.date < start || r.date > end));
       origins[origin] = { available: summary.written, window: start };
     }
   }
@@ -306,11 +311,16 @@ function workRuns(records) {
 function workGroups(placed, sameWork) {
   const parent = new Map(placed.map(p => [p.record.id, p.record.id]));
   const project = new Map(placed.map(p => [p.record.id, p.project ?? null]));
-  const root = id => (parent.get(id) === id ? id : root(parent.get(id)));
-  for (const [a, b] of sameWork) {
-    if (parent.has(a) && parent.has(b) && project.get(a) === project.get(b)) parent.set(root(a), root(b));
+  const root = id => ((parent.get(id) ?? id) === id ? id : root(parent.get(id)));
+  for (const pair of sameWork) {
+    const [a, b] = pair.map(root);
+    /* one that no source tells of now still joins the others */
+    if (a === b || (project.has(a) && project.has(b) && project.get(a) !== project.get(b))) continue;
+    parent.set(a, b);
+    if (!project.has(b) && project.has(a)) project.set(b, project.get(a));
   }
-  const paired = new Set(sameWork.flat());
+  const together = Map.groupBy(placed, p => root(p.record.id));
+  const paired = new Set([...together.values()].filter(all => all.length > 1).flat().map(p => p.record.id));
   const days = Map.groupBy(placed.filter(p => p.project), p => `${p.record.date} ${p.project}`);
   for (const day of days.values()) {
     const entries = day.map(p => p.record).filter(r => r.start != null);

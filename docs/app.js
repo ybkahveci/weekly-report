@@ -3509,7 +3509,7 @@ async function readEvidenceSources() {
     }
     try {
       const summary = JSON.parse(await (await entry.getFile()).text());
-      if (summary.format === EVIDENCE_FORMAT) {
+      if (summary.format === EVIDENCE_FORMAT && summary.window && summary.sources) {
         summaries.push({ machine: entry.name.slice(0, -5), summary });
       }
     } catch { /* half synced: the machine's earlier records are kept */ }
@@ -3522,7 +3522,8 @@ const readSnapshot = name => readIfThere(snapshotPath(name)).catch(() => '');
 
 function parseSnapshot(text) {
   try {
-    const snap = JSON.parse(text);
+    /* an earlier release knew a commit by all of its hash that git wrote */
+    const snap = JSON.parse(text.replace(/"commit:([^":]+):([0-9a-f]{7})[0-9a-f]+"/g, '"commit:$1:$2"'));
     if (snap?.format !== EVIDENCE_FORMAT) return null;
     /* an earlier release knew fewer decisions */
     return { ...snap, decisions: { ...NO_DECISIONS(), ...snap.decisions } };
@@ -3667,22 +3668,13 @@ async function saveEvidence(name, snap) {
   }
 }
 
-/* decisions about records and dates that are gone would only collect */
-function prunedDecisions(decisions, records, dates) {
-  const ids = new Set(records.map(r => r.id));
-  const keep = (obj, wanted) => Object.fromEntries(Object.entries(obj)
-    .filter(([key]) => wanted.has(key)));
-  return {
-    assign: keep(decisions.assign, ids),
-    ignore: decisions.ignore.filter(id => ids.has(id)),
-    out: decisions.out,
-    same: decisions.same.filter(pair => pair.every(id => ids.has(id))),
-    links: keep(decisions.links, ids),
-    hours: keep(decisions.hours, new Set(dates)),
-    time: keep(decisions.time, new Set(dates)),
-    leave: keep(decisions.leave, new Set(dates)),
-    settled: decisions.settled,
-  };
+/* What was decided about a record stays when no source tells of it: a file
+   can be half synced, and the record comes back with the rest. A day outside
+   the Reporting period does not come back. */
+function decisionsWithin(decisions, dates) {
+  const days = new Set(dates);
+  const keep = field => Object.fromEntries(Object.entries(decisions[field]).filter(([date]) => days.has(date)));
+  return { ...decisions, hours: keep('hours'), time: keep('time'), leave: keep('leave') };
 }
 
 async function refreshEvidence({ quiet = false } = {}) {
@@ -3698,7 +3690,7 @@ async function refreshEvidence({ quiet = false } = {}) {
   clearSteps();
   ev.snapshot = {
     format: EVIDENCE_FORMAT, refreshed: new Date().toISOString(), ...read,
-    decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records, dates),
+    decisions: decisionsWithin(ev.snapshot?.decisions ?? NO_DECISIONS(), dates),
     proposals: ev.snapshot?.proposals ?? {},
   };
   ev.unreadable = false;

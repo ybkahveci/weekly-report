@@ -12,7 +12,7 @@
 import { expect, test } from '@playwright/test';
 import {
   block, blocks, choose, copyEmail, editor, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith, projectMenu,
-  readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored, showText, summaryJson,
+  readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored, showText, strip, summaryJson,
   writeStored,
 } from './helpers.js';
 
@@ -444,4 +444,80 @@ test('a place is left out whole, also a record given to a Project that is gone',
   await notForTheReport(page, 'notes');
   await expect(leftOut(page)).toHaveText('Left out2 records');
   await expect(main(page)).toHaveText(DONE);
+});
+
+const PC1 = '.weekly-report/evidence/pc1.json';
+const ADC = { repo: 'gps', date: '2026-12-16', hash: 'c0ffee1', subject: 'Bring up the ADC' };
+
+test('what was decided about a record holds once a source tells of it again', async ({ page }) => {
+  const lines = '2026-12-15 @beta 2h bench test\n2026-12-15 @beta 1h field trial\n';
+  const summary = summaryJson('pc1', { commits: [ADC] });
+  await openBoardWith(page, {
+    '2026-W51.md': report(), 'capture.txt': lines, [PC1]: summary,
+    '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
+  });
+  await choose(page, 'Beta');
+  await leaveOut(page, 'field trial');
+  await leaveOut(page, 'Bring up the ADC');
+  await expect(leftOut(page)).toHaveText('Left out2 records');
+
+  /* a file half synced, one without the repo, and one that says nothing */
+  for (const files of [
+    { 'capture.txt': lines.slice(0, -8) }, { 'capture.txt': '' },
+    { [PC1]: summaryJson('pc1') }, { [PC1]: '{"format":1}' },
+  ]) {
+    await writeStored(page, files);
+    await refreshBoard(page);
+    await writeStored(page, { 'capture.txt': lines, [PC1]: summary });
+    await refreshBoard(page);
+    await expect(leftOut(page)).toHaveText('Left out2 records');
+    expect(await blocks(page, '2026-12-15')).toEqual([['Beta', '2h']]);
+    expect(await blocks(page, '2026-12-16')).toEqual([]);
+  }
+});
+
+test('a summary says nothing about the days after its window', async ({ page }) => {
+  await openBoardWith(page, {
+    '2026-W51.md': report(), [PC1]: summaryJson('pc1', { commits: [ADC] }),
+    '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
+  });
+  /* an earlier version of the file that sync brings back */
+  const old = JSON.parse(summaryJson('pc1', { commits: [{ ...ADC, date: '2026-12-14', hash: 'c0ffee0', subject: 'Order parts' }] }));
+  old.window = { first: '2026-11-15', last: '2026-12-14' };
+  await writeStored(page, { [PC1]: JSON.stringify(old) });
+  await refreshBoard(page);
+  await expect(block(page, '14', 'Beta')).toContainText('Order parts');
+  await expect(block(page, '16', 'Beta')).toContainText('Bring up the ADC');
+});
+
+test('a commit is the same one when git writes its hash longer', async ({ page }) => {
+  const files = hash => ({ [PC1]: summaryJson('pc1', { commits: [{ ...ADC, hash }] }) });
+  await openBoardWith(page, {
+    '2026-W51.md': report(), ...files('c0ffee1'), '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
+  });
+  await choose(page, 'Beta');
+  await leaveOut(page, 'Bring up the ADC');
+  await writeStored(page, files('c0ffee1d00d'));
+  await refreshBoard(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+
+  /* decided by a release that took the hash as it was */
+  const path = '.weekly-report/snapshots/2026-W51.json';
+  const whole = await readStored(page, path);
+  await writeStored(page, { [path]: whole.replaceAll('commit:gps:c0ffee1', 'commit:gps:c0ffee1d00d') });
+  await reload(page);
+  await refreshBoard(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+});
+
+test('records of the same work stay that while the one between them is away', async ({ page }) => {
+  const lines = ['one', 'two', 'three'].map(w => `2026-12-15 @beta 2h ${w}\n`);
+  await openBoardWith(page, { '2026-W51.md': report(), 'capture.txt': lines.join('') });
+  await choose(page, 'Beta');
+  await recordMenu(page, 'two', 'one');
+  await recordMenu(page, 'three', 'one');
+  await expect.poll(async () => (await strip(page))[2]).toEqual(['Beta', '0.25']);
+  await writeStored(page, { 'capture.txt': lines.slice(1).join('') });
+  await refreshBoard(page);
+  expect((await strip(page))[2]).toEqual(['Beta', '0.25']);
 });
