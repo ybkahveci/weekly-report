@@ -83,6 +83,44 @@ for (const [name, from, line, next] of [
   });
 }
 
+test('what is typed during a move is kept when the focus leaves the field', async ({ page }) => {
+  await open(page);
+  await slow(page, 'backlog.md');
+  await caretAt(upcoming(page), 'Book the range');
+  await page.keyboard.press('Alt+Enter');
+  await writing(page);
+  await page.keyboard.type('soon ');
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(upcoming(page)).toHaveValue('- soon Write the driver\n    - with DMA');
+});
+
+test('another Project is chosen once what was typed during a move is in its text', async ({ page }) => {
+  await open(page);
+  await slow(page, 'backlog.md');
+  await caretAt(upcoming(page), 'Book the range');
+  await page.keyboard.press('Alt+Enter');
+  await writing(page);
+  await page.keyboard.type('soon ');
+  await choose(page, 'Others');
+  await expect(field(page, 'text')).toHaveValue('- Weekly meeting');
+  const [week] = await files(page);
+  expect(week).toBe(report({ upcoming: '- soon Write the driver\n    - with DMA\n' }));
+});
+
+test('what is typed in a Project while it is removed does not go into another', async ({ page }) => {
+  /* the same fields in both, so that it could */
+  const rest = '## Beta - _ days\nThis week:\n- Other work\n\nStatus:\n- Fine\n\nUpcoming:\n- Audit\n';
+  await open(page, { [REPORT]: report().replace(/## Others[\s\S]*/, rest) });
+  page.on('dialog', d => d.accept());
+  await slow(page, 'backlog.md');
+  await projectMenu(page, 'Alpha receiver', 'Remove');
+  await writing(page);
+  await caretAt(upcoming(page), 'with DMA');
+  await page.keyboard.type(' soon');
+  await expect(tile(page, 'Alpha receiver')).toHaveCount(0);
+  expect((await files(page))[0]).toBe(`---\nweek: 51\n---\n\n${rest}`);
+});
+
 test('a move is about the line the caret was in when the key was pressed', async ({ page }) => {
   await open(page);
   await slow(page, 'backlog.md');

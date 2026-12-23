@@ -303,17 +303,24 @@ const sameReport = file => state.current === file && ev.ready;
 
 /* while a step is between two files, typing would be part of neither text: it
    waits and goes where the caret is afterwards. The caret stays, as the next
-   key can be about its line */
-const typed = { field: null, text: '' };
+   key can be about its line, and a click that follows typing waits too, as it
+   can choose another Project */
+const typed = { field: null, text: '', project: null, click: null };
+const chosen = () => ({ at: bd.at, of: heads().length, name: heads()[bd.at]?.name });
+/* also when it has another name now */
+const sameProject = (a, b) => a.name === b.name || (a.at === b.at && a.of === b.of);
 async function holding(run) {
   bd.holding = true;
   try {
     await run();
   } finally {
     bd.holding = false;
-    const { field, text } = typed;
-    Object.assign(typed, { field: null, text: '' });
-    if (text && document.activeElement === field) replaceRange(field, field.selectionStart, field.selectionEnd, text);
+    const { field, text, project, click } = typed;
+    Object.assign(typed, { field: null, text: '', project: null, click: null });
+    if (text && field.isConnected && sameProject(project, chosen())) {
+      replaceRange(field, field.selectionStart, field.selectionEnd, text);
+    }
+    if (click?.isConnected) click.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   }
 }
 function holdTyping(e) {
@@ -321,9 +328,15 @@ function holdTyping(e) {
   e.preventDefault();
   e.stopPropagation();
   typed.field = e.target;
+  typed.project ??= chosen();
   typed.text += e.inputType === 'insertLineBreak' ? '\n' : e.data ?? '';
 }
-
+function holdClick(e) {
+  if (!bd.holding || !typed.text) return;
+  e.preventDefault();
+  e.stopPropagation();
+  typed.click = e.target;
+}
 function holdCaret(e) {
   if (!bd.holding || !e.target.matches?.('textarea')) return;
   if (e.type === 'mousedown' || /^(Arrow|Home|End|Page|Tab)/.test(e.key)) {
@@ -2362,6 +2375,7 @@ function initBoard() {
   $('bprev').addEventListener('click', () => stepWeek(-1));
   $('bnext').addEventListener('click', () => stepWeek(1));
   document.addEventListener('beforeinput', holdTyping, true);
+  document.addEventListener('click', holdClick, true);
   for (const type of ['keydown', 'mousedown']) document.addEventListener(type, holdCaret, true);
   $('editor').addEventListener('beforeinput', textWillChange);
   $('editor').addEventListener('input', noteTyping);
