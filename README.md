@@ -362,6 +362,9 @@ writes, and before **Copy email** or **.eml**.
   Tab makes a sub-bullet and Shift+Tab comes back out. Enter on an empty
   sub-bullet also steps out one level. Indent by four spaces if you type it
   by hand.
+- In Status and Upcoming, a bullet with others nested under it becomes a
+  heading in the Email, with those bullets listed below it. A numbered item
+  keeps its number and its place in the list.
 - Select a word and press Ctrl+B, Ctrl+I or Ctrl+U to write `**bold**`,
   `*italic*` or `<u>underline</u>`. The same key again removes the marks.
   Markdown has no syntax for underline, so that one is a literal HTML tag; the

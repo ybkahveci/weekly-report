@@ -53,11 +53,12 @@ const EMAIL_THEMES = {
 };
 /* a Project without work, whatever the theme */
 const QUIET = { accent: MUTED, fill: '#e4e8ec', rule: '#b8c1cb' };
+/* width: side by side, where planned work is the longer text by far */
 const PANELS = {
-  status: { ink: '#1b4f86', fill: '#e8f1f8' },
-  upcoming: { ink: '#7a4700', fill: '#fbf1de' },
+  status: { ink: '#1b4f86', fill: '#e8f1f8', width: 236 },
+  upcoming: { ink: '#7a4700', fill: '#fbf1de', width: 392 },
 };
-const PANEL_GAP = 12;
+const PANEL_GAP = EMAIL_WIDTH - PANELS.status.width - PANELS.upcoming.width;
 const PANEL_PAD = 14;
 
 /* rebuilt whenever settings change: Outlook needs every style inline, so
@@ -524,17 +525,17 @@ async function renderSections(bodyMd, warnings) {
       texts.set(role, texts.has(role) ? `${texts.get(role)}\n\n${md}` : md);
     }
   }
-  const panelImg = panelWidth([...texts.keys()]) - 2 * PANEL_PAD;
+  const roles = [...texts.keys()];
   const sections = [];
   for (const [role, md] of texts) {
     sections.push([role,
-      await mdFragment(md, warnings, PANELS[role] ? panelImg : MAX_IMG_WIDTH)]);
+      await mdFragment(md, warnings, PANELS[role] ? panelWidth(role, roles) - 2 * PANEL_PAD : MAX_IMG_WIDTH)]);
   }
   return sections;
 }
 
-const panelWidth = roles => roles.filter(r => PANELS[r]).length > 1
-  ? (EMAIL_WIDTH - PANEL_GAP) / 2 : EMAIL_WIDTH;
+/* roles: of all sections of the Project */
+const panelWidth = (role, roles) => roles.filter(r => PANELS[r]).length > 1 ? PANELS[role].width : EMAIL_WIDTH;
 
 const NO_WORK_RE = /^no activit(?:y|ies)(?: this week)?$/i;
 
@@ -580,14 +581,58 @@ function projectHead(project, quiet) {
     }) + '</tr>');
 }
 
+/* the words of a list item that does nothing but head the lists under it, or
+   null: an image, or text after those lists, has its place in the item */
+function headWords(li) {
+  const isList = el => el.matches('ul,ol');
+  const own = li.cloneNode(true);
+  const lists = [...own.children].filter(isList);
+  if (!lists.length) return null;
+  for (let n = lists[0].nextSibling; n; n = n.nextSibling) {
+    if (n.nodeType === Node.ELEMENT_NODE ? !isList(n) : n.textContent.trim()) return null;
+  }
+  lists.forEach(list => list.remove());
+  /* blank lines between the items make a paragraph of each */
+  const words = own.children.length === 1 && own.firstElementChild.matches('p') ? own.firstElementChild : own;
+  if (words.querySelector('p,img,table,blockquote,h1,h2,h3,h4') || !words.textContent.trim()) return null;
+  return words.innerHTML.trim();
+}
+
+/* Planned work is long and grouped, and two levels of bullets crowd it. An
+   item with others under it becomes a heading, and those a list of their own.
+   Numbered items keep their list, which has the numbers */
+function openLists(frag) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = frag;
+  for (const list of [...tpl.content.children].filter(el => el.matches('ul'))) {
+    let plain = null;
+    for (const li of [...list.children]) {
+      const words = headWords(li);
+      if (words === null) {
+        if (!plain) list.before(plain = list.cloneNode(false));
+        plain.append(li);
+        continue;
+      }
+      plain = null;
+      const head = document.createElement('p');
+      head.setAttribute('style', 'margin:0 0 2px 0;');
+      head.innerHTML = `<b>${words}</b>`;
+      list.before(head, ...li.querySelectorAll(':scope > ul, :scope > ol'));
+    }
+    list.remove();
+  }
+  styleLists(tpl.content);
+  return tpl.innerHTML;
+}
+
 /* the work first and unlabeled, then Status and Upcoming side by side */
 function projectBody(sections) {
   const work = sections.filter(([role]) => !PANELS[role]).map(([, frag]) => frag).join('');
   const panels = sections.filter(([role]) => PANELS[role]);
-  const width = panelWidth(panels.map(([role]) => role));
+  const roles = panels.map(([role]) => role);
   const cells = panels.map(([role, frag]) => cell(
-    `<p style="margin:0 0 4px 0;">${ink(esc(settings.labels[role]), PANELS[role].ink, true)}</p>${frag}`,
-    { fill: PANELS[role].fill, css: `padding:${ES.panelPad};`, attrs: `width="${width}" valign="top"` }));
+    `<p style="margin:0 0 6px 0;">${ink(esc(settings.labels[role]), PANELS[role].ink, true)}</p>${openLists(frag)}`,
+    { fill: PANELS[role].fill, css: `padding:${ES.panelPad};`, attrs: `width="${panelWidth(role, roles)}" valign="top"` }));
   return (work ? table(`<tr>${cell(work)}</tr>`) : '') +
     (cells.length ? table(`<tr>${cells.join(`<td width="${PANEL_GAP}">&nbsp;</td>`)}</tr>`) : '');
 }
