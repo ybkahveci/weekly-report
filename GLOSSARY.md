@@ -84,7 +84,12 @@ Work that leaves no trace in code history or agent sessions, such as lab time, m
 _Avoid_: untracked work
 
 **Capture entry**:
-A note about one outcome of **Off-repo work**, dated to the day the work happened. It is evidence for the **Draft**, not finished **Email** copy.
+A note about one piece of the author's work, dated to the day it happened, with its hours or a rough duration where the author gave them. It is mostly about **Off-repo work**, but commits made during its hours belong to it. It is evidence for the **Draft**, not finished **Email** copy.
+_Avoid_: time entry
+
+**Timer**:
+The clock the author starts when work begins. Stopped, it becomes a **Capture entry** with its hours; while it runs it is no **Evidence**.
+_Avoid_: stopwatch, tracker
 
 **Capture reminder**:
 A cue to recall **Off-repo work**, drawn from a calendar event or a message the author sent. Unlike a **Capture entry**, it is not evidence of work or time spent.
@@ -97,18 +102,18 @@ _Avoid_: activity, data
 The one folder the author chooses to hold their **Reports**, **Capture entries** and **Evidence**. It is the only place the **Draft** takes evidence from.
 
 **Place**:
-Where a record comes from: a repo, a working directory, or a single **Capture entry**. The author says once which **Project** a repo or directory belongs to, and it holds for later **Reports**; a single record can still go elsewhere in one **Report**.
+Where a record comes from: a repo, a working directory, or a single **Capture entry**. The author says once which **Project** a repo or directory belongs to, and it holds for later **Reports**; a single record can still go elsewhere in one **Report**. A repo or directory can also be left out of one **Report**, with all that is recorded there.
 _Avoid_: source, origin
 
 **Week board**:
-The view of a **Report** in which its **Reporting period** is laid out day by day, each day divided among its **Projects**. The author corrects the time there and confirms the **Days** of all **Projects** together.
+The view of a **Report** in which its **Reporting period** is laid out day by day, each day by the hour. The author adds and corrects **Capture entries** there, divides the rest of the time among the **Projects** and confirms the **Days** of all of them together.
 _Avoid_: timesheet, calendar
 
 **Refresh**:
 Reading current **Evidence** into an existing **Draft**, only when the author asks. Never happens on opening a **Report**.
 
 **Evidence snapshot**:
-A **Draft**'s **Evidence** as of its last **Refresh**, with the author's decisions about it: which **Project** each record belongs to, which records describe the same work, how the author divided the time of each day, which records are left out and which are already in the text. Kept beside its **Report**, never part of it or of the **Email**.
+A **Draft**'s **Evidence** as of its last **Refresh**, with the author's decisions about it: which **Project** each record belongs to, which records describe the same work, how the author divided the time of each day, which records and **Places** are left out and which are already in the text. Kept beside its **Report**, never part of it or of the **Email**.
 _Avoid_: review file, sidecar
 
 **Agent prompt**:

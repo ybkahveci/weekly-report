@@ -31,7 +31,7 @@ const FILES = {
 };
 const project = (page, name) => page.locator('#bstrip .bp', { hasText: name });
 
-test('the board stacks each day\'s time in the estimate\'s own figures', async ({ page }) => {
+test('the board shows each day\'s time in the estimate\'s own figures', async ({ page }) => {
   await openBoardWith(page, FILES);
   await expect(page.locator('#bname')).toHaveText('Week 51');
   await expect(page.locator('#bhead')).toContainText('14 to 20 Dec 2026');
@@ -41,8 +41,7 @@ test('the board stacks each day\'s time in the estimate\'s own figures', async (
   expect(await page.locator('.bcol').evaluateAll(all => all.map(c => c.dataset.date))).toEqual(
     ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19']);
   expect(await blocks(page, '2026-12-14')).toEqual([]);
-  expect((await blocks(page, '2026-12-15')).map(b => b[0])).toEqual(['Alpha', 'Beta']);
-  await expect(page.locator('.bcol[data-date="2026-12-15"] .bkt')).toHaveText([/5h$/, /3h$/]);
+  expect(await blocks(page, '2026-12-15')).toEqual([['Alpha', '2h'], ['Alpha', '≈3h'], ['Beta', '≈3h']]);
   await expect(page.locator('.bcol[data-date="2026-12-16"] .bkt')).toHaveText([/4h$/, /4h$/]);
   await expect(page.locator('.bcol[data-date="2026-12-16"] .bk.raw .bkn')).toHaveText('stray');
   await expect(page.locator('.bcol[data-date="2026-12-17"] .bk.raw .bkn')).toHaveText('shelf order');
@@ -94,8 +93,8 @@ const column = (page, day) => page.locator(`.bcol[data-date="2026-12-${day}"]`);
 test('a day with more than fifty records stays readable', async ({ page }) => {
   await openBoardWith(page, denseWeek());
   /* recorded time first, then commits by area with their count, then the rest counted */
-  await expect(block(page, '14', 'Alpha receiver').locator('.bkl').first()).toHaveText('Bench test of the receiver');
-  await expect(block(page, '14', 'Alpha receiver').locator('.bkl').last()).toHaveText(/^and \d+ more$/);
+  await expect(block(page, '14', 'Alpha receiver').locator('.bkl')).toHaveText(
+    ['Bench test of the receiver', 'lib: parser 11, lib: settings 4, and 24 more']);
   await expect(block(page, '15', 'Alpha receiver').locator('.bkl')).toHaveText(['/implement 2']);
 
   /* no line is cut through and no block covers another */
@@ -110,8 +109,9 @@ test('a day with more than fifty records stays readable', async ({ page }) => {
   }));
   expect(overlaps).toBe(false);
   await expect(block(page, '15', 'Long range').locator('.bkn')).toHaveText('Long range telemetry gateway firmware');
-  expect(await block(page, '15', 'Long range').locator('.bkn')
-    .evaluate(n => n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight + 1)).toBe(true);
+  /* what a chip has no room for is in its tooltip */
+  await expect(block(page, '15', 'Long range').locator('.bhit')).toHaveAttribute('title',
+    /^Long range telemetry gateway firmware\ndoc: record decision 1\n/);
 });
 
 test('the chosen Project\'s records are listed by date and folded by area', async ({ page }) => {

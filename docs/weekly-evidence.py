@@ -5,18 +5,20 @@
 # Writes .weekly-report/evidence/<hostname>.json in the Reports folder named
 # by the per-machine setting: the author's own commits and agent sessions of
 # the last 30 days, and one entry per source saying whether it could be read.
-# Only repo, date, short hash and subject leave a repo, and only tool, repo,
-# dates and the first author message on one line leave a session, so no code,
-# diff or transcript reaches the synced folder. Each run rewrites the file
+# Only repo, date, time, short hash and subject leave a repo, and only tool,
+# repo, dates, the quarter hours the author wrote in and their first message
+# on one line leave a session, so no code, diff or transcript reaches the
+# synced folder. Each run rewrites the file
 # from current sources, and each machine writes only its own file.
 #
 # Usage: weekly-evidence.py [run | sources | install | uninstall]
 #   install copies the helper beside the user's data and schedules it with
 #   a systemd user timer, hourly and at login; uninstall removes both.
 #   The setting file, ${XDG_CONFIG_HOME:-~/.config}/weekly-report/config,
-#   holds one "key = value" per line: "reports" names the Reports folder,
-#   "work" the directory holding the work (default ~/work) and "off" a
-#   comma-separated list of sources never to read, as "sources" names them.
+#   holds one "key = value" per line, and " #" starts a comment: "reports"
+#   names the Reports folder, "work" the directory holding the work (default
+#   ~/work) and "off" a comma-separated list of sources never to read, as
+#   "sources" names them.
 #   Each directory in "work" is one source with all the repos in it, under
 #   the name its agent sessions also get.
 #   "sources" also says where each source it reads is.
@@ -42,6 +44,8 @@ RELEASE = "dev"
 FORMAT = 1
 WINDOW_DAYS = 30
 FIRST_LENGTH = 120
+# when the author wrote in a session, to this many minutes
+SLOT_MINUTES = 15
 EXAMPLE = '"reports = ~/OneDrive/Documents/weekly-reports"'
 USAGE = "usage: weekly-evidence.py [run | sources | install | uninstall]"
 UNIT = "weekly-evidence"
@@ -131,7 +135,8 @@ def read_setting(path: Path) -> Setting:
     for line in path.read_text(encoding="utf-8").splitlines():
         key, sep, value = line.partition("=")
         if sep and not key.lstrip().startswith("#"):
-            values[key.strip()] = value.strip()
+            # read as part of a name in "off", it would leave that source on
+            values[key.strip()] = re.sub(r"\s#.*", "", value).strip()
     if not values.get("reports"):
         raise Refusal(f"{path} names no Reports folder; add a line such as {EXAMPLE}")
     reports = Path(values["reports"]).expanduser()
@@ -174,11 +179,18 @@ def commits(top: Path, inside: list[Path], first: date, last: date) -> list[dict
     found, failed = {}, []
     for repo in inside:
         try:
-            for written, short, day, subject in own_commits(repo, first, last):
+            for written, short, when, subject in own_commits(repo, first, last):
+                day, clock = when.split()
                 # clones, worktrees and rebased branches repeat the same work
                 found.setdefault(
                     (written, subject),
-                    {"repo": top.name, "date": day, "hash": short, "subject": subject},
+                    {
+                        "repo": top.name,
+                        "date": day,
+                        "time": clock,
+                        "hash": short,
+                        "subject": subject,
+                    },
                 )
         except Unreadable as e:
             where = "" if repo == top else f"{repo.relative_to(top)}: "
@@ -189,7 +201,7 @@ def commits(top: Path, inside: list[Path], first: date, last: date) -> list[dict
 
 
 def own_commits(repo: Path, first: date, last: date) -> Iterator[list[str]]:
-    """Author time, short hash, local date and subject, oldest first."""
+    """Author time, short hash, local date and time and subject, oldest first."""
     email = git(repo, "config", "--default", "", "user.email").strip().lower()
     if not email:
         raise Unreadable("user.email is not set")
@@ -201,13 +213,13 @@ def own_commits(repo: Path, first: date, last: date) -> Iterator[list[str]]:
         "--branches",
         "--no-show-signature",
         f"--since={first - timedelta(days=1)}",
-        "--date=format-local:%Y-%m-%d",
+        "--date=format-local:%Y-%m-%d %H:%M",
         "--format=%ae%x00%at%x00%h%x00%ad%x00%s",
     )
     # not splitlines(): a subject may hold a form feed or U+2028
     for line in reversed(log.split("\n")[:-1]):
         author, *commit = line.split("\0", 4)
-        if author.lower() == email and str(first) <= commit[2] <= str(last):
+        if author.lower() == email and str(first) <= commit[2][:10] <= str(last):
             yield commit
 
 
@@ -259,9 +271,9 @@ def pi_said(entry: dict) -> str | None:
 SAID = {"claude": claude_said, "omp": pi_said, "pi": pi_said}
 
 
-def local_date(stamp: object) -> date | None:
+def local_time(stamp: object) -> datetime | None:
     try:
-        return datetime.fromisoformat(stamp).astimezone().date()
+        return datetime.fromisoformat(stamp).astimezone()
     except (TypeError, ValueError):
         return None
 
@@ -289,7 +301,7 @@ def top_level(root: Path) -> list[Path]:
 
 
 def session(path: Path, said: Callable, work: Path, first: date, last: date):
-    cwd, opening, dates = None, None, set()
+    cwd, opening, slots = None, None, set()
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             # most lines are tool calls and replies; only author messages count
@@ -310,16 +322,20 @@ def session(path: Path, said: Callable, work: Path, first: date, last: date):
                 SETUP.fullmatch(opening) and not SETUP.fullmatch(text)
             ):
                 opening = text
-            day = local_date(entry.get("timestamp"))
-            if day and first <= day <= last:
-                dates.add(day)
-    if not dates:
+            at = local_time(entry.get("timestamp"))
+            if at and first <= at.date() <= last:
+                slots.add((str(at.date()), at.hour, at.minute // SLOT_MINUTES))
+    if not slots:
         return None
+    times = {}
+    for day, hour, slot in sorted(slots):
+        times.setdefault(day, []).append(f"{hour:02}:{slot * SLOT_MINUTES:02}")
     if len(opening) > FIRST_LENGTH:
         opening = opening[: FIRST_LENGTH - 1] + "…"
     return {
         "repo": repo_of(cwd, path.parent.name, work),
-        "dates": [str(d) for d in sorted(dates)],
+        "dates": list(times),
+        "times": times,
         "first": opening,
     }
 

@@ -59,6 +59,57 @@ export async function writeStored(page, files, folder = FOLDER) {
   }, [entries, folder]);
 }
 
+/* the editor's next write of a file fails, or waits for the function returned */
+const nextWrite = (page, file, wait) => page.evaluate(([file, wait]) => {
+  const original = FileSystemFileHandle.prototype.createWritable;
+  FileSystemFileHandle.prototype.createWritable = async function (...args) {
+    if (this.name !== file) return original.apply(this, args);
+    FileSystemFileHandle.prototype.createWritable = original;
+    if (!wait) throw new Error('disk full');
+    await new Promise(resolve => { window.letWrite = resolve; });
+    return original.apply(this, args);
+  };
+}, [file, wait]);
+export const failWrite = (page, file) => nextWrite(page, file, false);
+export async function holdWrite(page, file) {
+  await nextWrite(page, file, true);
+  return async () => {
+    await page.waitForFunction(() => window.letWrite);
+    await page.evaluate(() => window.letWrite());
+  };
+}
+
+/* the editor's next read of a file fails, as while sync has it; after: the
+   reads before it that do not */
+export const failRead = (page, file, after = 0) => page.evaluate(([file, after]) => {
+  const original = FileSystemFileHandle.prototype.getFile;
+  FileSystemFileHandle.prototype.getFile = async function () {
+    if (this.name !== file || after-- > 0) return original.call(this);
+    FileSystemFileHandle.prototype.getFile = original;
+    throw new DOMException('offline file', 'NotReadableError');
+  };
+}, [file, after]);
+
+/* the editor's next read of a file has what is there now, and waits with it for
+   the function returned */
+export async function holdRead(page, file) {
+  await page.evaluate(file => {
+    const original = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = async function () {
+      const read = await original.call(this);
+      if (this.name !== file) return read;
+      FileSystemFileHandle.prototype.getFile = original;
+      const text = await read.text();
+      await new Promise(resolve => { window.letRead = resolve; });
+      return new File([text], file, { lastModified: read.lastModified });
+    };
+  }, file);
+  return async () => {
+    await page.waitForFunction(() => window.letRead);
+    await page.evaluate(() => window.letRead());
+  };
+}
+
 export async function removeStored(page, path) {
   await page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();
@@ -220,10 +271,11 @@ export async function refreshBoard(page) {
   await boardMenu(page, 'Refresh');
   await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
 }
-/* a day's blocks as [name, time], top to bottom */
-export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .bk`)
-  .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt').textContent]));
-export const block = (page, day, name) => page.locator(`.bcol[data-date="2026-12-${day}"] .bk`)
+/* a day's blocks as [name, time], those without hours first; a stretch of
+   records says no time of its own */
+export const blocks = (page, date) => page.locator(`.bcol[data-date="${date}"] .bk[data-id]`)
+  .evaluateAll(all => all.map(b => [b.querySelector('.bkn').textContent, b.querySelector('.bkt')?.textContent ?? null]));
+export const block = (page, day, name) => page.locator(`.bcol[data-date="2026-12-${day}"] .bk[data-id]`)
   .filter({ has: page.locator('.bkn', { hasText: name }) });
 /* a field of the chosen Project's text: 'this week', 'status', 'upcoming' or,
    for text without clean sections, 'text' */

@@ -16,12 +16,12 @@ offline.
    folder on disk (the browser remembers it; with Chrome's "allow on every
    visit" it opens straight away). In an empty folder the first Report is
    one click away.
-2. The board shows the week, a column a day, with what your commits, agent
-   sessions and Capture entries say about each. **Place N things** asks
+2. The board shows the week by the hour, with what your commits, agent
+   sessions and Capture entries say about each day. **Place N things** asks
    where the rest belongs, one question per repo; the answer holds for
    later weeks.
-3. Correct what is wrong and fill what is empty: drag the edge of a block,
-   or click an empty part and type what it was. For work that left no
+3. Correct what is wrong and fill what is empty: drag a block to its hours,
+   or click an empty hour and type what it was. For work that left no
    trace, look through your calendar, sent mail and chats for those dates
    in their own applications. The editor reads none of them and keeps
    nothing from them.
@@ -46,19 +46,23 @@ outcome:
 ```sh
 capture fixed the bench rig
 capture -d "last fri" @alpha 3h bench test of the receiver
+capture @alpha 14:00-15:30 range test
 ```
 
 `bin/capture` appends `YYYY-MM-DD` and your text to `capture.txt` in the
 Reports folder, so folder sync carries it with the Reports, and prints the
-line. Only the outcome is required; an `@project` hint and a rough
-duration (`30m`, `3h`) are optional, and no duration means unknown, not
-zero. `-d` takes the day the work happened (`2026-12-18`, `yesterday`,
-`last fri`; never a future day). Put `bin/` on your `PATH` or link the
-script into `~/.local/bin`. Fix mistakes in the file by hand.
+line. Only the outcome is required. An `@project` hint is optional, and so
+is the time, as a rough duration (`30m`, `3h`) or as the hours of one day
+(`14:00-15:30`); without either it is unknown, not zero. `-d` takes the day
+the work happened (`2026-12-18`, `yesterday`, `last fri`; never a future
+day). Put `bin/` on your `PATH` or link the script into `~/.local/bin`. Fix
+mistakes on [the week board](#the-week-board) or in the file by hand. The week
+board adds entries to the same file, with the mouse or with its timer.
 
 Each machine names its Reports folder in one setting file,
 `~/.config/weekly-report/config` (or under `$XDG_CONFIG_HOME`), one
-`key = value` per line, `#` for comments:
+`key = value` per line; `#` starts a comment, on its own line or after a
+space:
 
 ```ini
 reports = ~/OneDrive/Documents/weekly-reports
@@ -75,16 +79,17 @@ download, from the same release as the editor. It needs Python 3.11 and
 `.weekly-report/evidence/<hostname>.json` in the Reports folder, covering
 the last 30 days:
 
-- your own commits (repo, local date, short hash and subject, nothing
-  more) from every local branch of the repos in the work directory, by
-  each repo's `user.email`. Each directory there is one source holding
+- your own commits (repo, local date and time, short hash and subject,
+  nothing more) from every local branch of the repos in the work directory,
+  by each repo's `user.email`. Each directory there is one source holding
   all the repos in it, three levels deep at most, and gets the name its
   sessions get. Copies of a commit in clones, worktrees and rebased
   branches count once;
-- your Claude Code, omp and pi sessions (tool, repo, the local dates you
-  wrote in it and your first message on one line, past any setup command
-  such as `/clear`, nothing more). Subagent and `claude -p` runs are left
-  out: a script or another agent wrote those prompts.
+- your Claude Code, omp and pi sessions (tool, repo, the local dates and
+  quarter hours you wrote in it and your first message on one line, past
+  any setup command such as `/clear`, nothing more). Subagent and
+  `claude -p` runs are left out: a script or another agent wrote those
+  prompts.
 
 A source it cannot read, or can read only in part, is listed as unreadable
 with the reason, never as an idle one. Each machine writes only its own
@@ -99,38 +104,60 @@ python3 weekly-evidence.py uninstall  # stop; written summaries stay
 
 `install` copies the helper to `~/.local/share/weekly-report/`, so the
 download can go, and sets up a systemd user timer that also catches up a
-run missed while the machine was off. Installing again replaces it.
+run missed while the machine was off. Installing again replaces it. A
+helper installed before the board had hours writes none: until you install it
+again, its commits and sessions show above the hours of their day.
 
 It reads the same setting file as `capture`; two more keys apply:
 
 ```ini
-work = ~/work                 # where the repos live (the default)
-off = secret-project, pi      # sources never read, as sources names them
+# where the repos live (the default)
+work = ~/work
+# sources never read, as sources names them
+off = secret-project, pi
 ```
 
 ## The week board
 
-**The week.** Each day holds one block per Project, as tall as its time.
-Solid blocks are time you recorded or set; pale ones with `≈` are
-estimates. Striped blocks have no Project yet. A block names its work:
-recorded entries first, then commits counted by the area in their subject
-(`lib: parser 11`).
+**The week.** Each day shows its work at the hours it was done. Solid
+blocks are entries with their hours. Pale ones with `≈` are stretches in
+which your commits and sessions follow one another, with a dot for each.
+Striped blocks have no Project yet. What has no hours stands above them: an
+entry with a duration only, leave, time you set, and what a Project gets of
+the rest of the day.
 
-- Drag the edge between two blocks, or choose a block and press `+` / `-`,
-  to move time in quarter hours. Time you set is kept when new records
-  arrive.
-- Drag a block onto a Project below to give it that day's records.
-- The figure at the top of a day is how long you worked that day. Weekend
-  work without a duration asks how long it was, and does not count until
-  you say.
-- Click an empty part, or several, and type what it was, in the notation
-  of `capture`: `1h planning meeting`. Enter puts it under Others, or
-  under the Project an `@hint` names; a click on a Project puts it there.
-  The line goes to `capture.txt` and into the Report as a bullet.
+- Click an empty hour, or drag over several, and type what it was. The form
+  takes the notation of `capture` and offers what you wrote before. Enter
+  keeps it, and so does a click elsewhere; Escape drops it. The entry goes to
+  `capture.txt` and into the Report as a bullet.
+- Drag an entry to move it to another hour or day, its edges to change when
+  it began or ended, and with Alt to copy it. Dropped on a Project below it
+  goes there. Click it to change its words, or to remove it.
+- An estimate becomes an entry with the `+` on it, or once you have named it
+  in the form. The `+ ≈` at the top of a day keeps all of that day's
+  estimates at the hours they show.
+- Choose a block above the hours and press `+` / `-` for a quarter hour more
+  or less. Time you set is kept when new records arrive. Drag it onto a
+  Project below to give that one the day's records.
+- The figure beside a day is what you recorded or set, and the one after it
+  how long you worked that day. Weekend work without a duration asks how long
+  it was, and does not count until you say.
+- **8h empty** at the top of a day takes work whose hours do not matter, as
+  in `1h planning meeting`. Click it on several days to answer for all of
+  them. Enter puts it under Others, or under the Project an `@hint` names; a
+  click on a Project puts it there.
 - The same place takes leave: Annual leave, Sick leave or any kind you
   named before, also for days still to come. Leave counts under Others,
   or under the Project you choose once, so the Report still adds up to
   the working days, and it writes its line there.
+
+**The timer.** Type what you are working on at the top and press Enter, or
+press `s` and say it later. Stopped, it becomes an entry with its hours;
+until then it counts nowhere. It can count from earlier when you start it
+late, asks when the work ended if it ran overnight, and Undo of a stop lets
+it run on unless another one has started since. It is kept in
+`.weekly-report/timer.json`, so it runs on when you close the tab or move to
+another machine that shares the folder.
 
 **The Projects.** The strip shows each Project's Days and what they rest
 on. Click a figure to type your own, a Project to see its text and
@@ -164,7 +191,9 @@ ask.
   without a hint is never credited to anything: it asks for its Project.
 - Commits and sessions follow their repo or working directory. Where you
   said it belongs is kept for every Report; a record or a day moved
-  elsewhere is an exception in this Report only.
+  elsewhere is an exception in this Report only. **Not for the Report**
+  leaves the repo or directory out of this Report, with what is recorded
+  there later; the next Report asks again.
 - A record's menu marks it as the same work as another of that day, so
   the two count once, or leaves it out of this Report.
 - **Records read …** under the board tells when the Capture file changed
@@ -183,7 +212,10 @@ ask.
 
 Each date's recorded and set time is reserved first, and the rest of the
 day is shared equally among the Projects with work without a duration;
-days without records get nothing. A weekday has eight hours unless you
+days without records get nothing. Commits and sessions during an entry of
+the same Project, or within 20 minutes of it, are part of that entry and
+get no share of their own. The length of a pale block is only when the work
+was; it does not change the share. A weekday has eight hours unless you
 change it, and a weekend day none. The Report's figures are rounded once,
 to quarter days. An estimate is written as Proposed Days (`~N`) and
 follows the records until you confirm it; Confirmed Days are never

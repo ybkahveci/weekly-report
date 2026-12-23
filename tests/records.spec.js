@@ -11,8 +11,9 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, choose, copyEmail, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith,
-  readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored, summaryJson, writeStored,
+  block, blocks, choose, copyEmail, editor, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith, projectMenu,
+  readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored, showText, strip, summaryJson,
+  writeStored,
 } from './helpers.js';
 
 /* 2026-W51 runs from Mon 14 Dec to Sun 20 Dec 2026 */
@@ -111,19 +112,19 @@ test('an entry and a session are the same work only when said so', async ({ page
   await expect(records(page)).toHaveText(['bench test of the receiver', 'Debug the bench test']);
   await expect(page.locator('#brecords')).not.toContainText('counted once');
   /* the session is untimed, so it fills the day beside the three hours */
-  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('≈8h');
+  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText(['3h', '≈5h']);
 
   await recordMenu(page, 'Debug the bench test', 'bench test of the receiver');
   await expect(record(page, 'Debug the bench test')).toContainText('counted once');
   await expect(record(page, 'bench test of the receiver')).toContainText('counted once');
-  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('3h');
+  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText(['3h']);
   await expect.poll(async () => (await decisions(page))?.same).toHaveLength(1);
   const [captureId, sessionId] = (await decisions(page)).same[0].sort();
   expect(captureId).toMatch(/^capture:/);
   expect(sessionId).toMatch(/^session:/);
 
   await recordMenu(page, 'Debug the bench test', 'Count it on its own');
-  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('≈8h');
+  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText(['3h', '≈5h']);
 });
 
 test('one of two records of the same work can go to another Project', async ({ page }) => {
@@ -266,13 +267,13 @@ test('two identical Capture lines are two pieces of work', async ({ page }) => {
   });
   await choose(page, 'Beta');
   await expect(record(page, 'supplier call')).toHaveCount(2);
-  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('2h');
+  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h', '1h']);
   await record(page, 'supplier call').first().hover();
   await record(page, 'supplier call').first().locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: 'Leave it out' }).click();
-  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('1h');
+  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h']);
   await refreshBoard(page);
-  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('1h');
+  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h']);
 });
 
 test('a session keeps its Project when its first day leaves the helper\'s window', async ({ page }) => {
@@ -316,4 +317,207 @@ test('what was left out can count again', async ({ page }) => {
   await page.locator('#brecords .bfold', { hasText: 'Left out' }).click();
   await page.locator('#brecords button', { hasText: 'Count it again' }).click();
   await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('2h');
+});
+
+/* the helper adds what was done since to its summary every hour */
+const notes = (...commits) => ({
+  '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+    commits: commits.map(([date, hash, subject, repo = 'notes']) => ({ repo, date, hash, subject })),
+  }),
+});
+const MONDAY = ['2026-12-14', 'a1a1a1a', 'Sort the notes'];
+const TUESDAY = ['2026-12-15', 'a2a2a2a', 'Rename the notes'];
+const LATER = ['2026-12-16', 'a3a3a3a', 'Print the notes'];
+const leftOut = page => page.locator('#brecords .bfold', { hasText: 'Left out' });
+const newer = page => page.locator('#evnew');
+const comeBack = page => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+const notForTheReport = async (page, place) => {
+  await main(page).click();
+  await expect(line(page)).toContainText(`Where does ${place} belong?`);
+  await line(page).locator('button', { hasText: 'Not for the Report' }).click();
+};
+const DONE = 'Yes, that was my week';
+
+test('a place that is not for the Report stays out with what is recorded there later', async ({ page }) => {
+  await openBoardWith(page, { '2026-W51.md': report(), ...notes(MONDAY, TUESDAY) });
+  await notForTheReport(page, 'notes');
+  await expect(leftOut(page)).toHaveText('Left out2 records');
+  await expect.poll(async () => (await decisions(page))?.out).toEqual(['notes']);
+
+  await writeStored(page, notes(MONDAY, TUESDAY, LATER));
+  await reload(page);
+  for (let i = 0; i < 2; i++) {
+    await refreshBoard(page);
+    await expect(leftOut(page)).toHaveText('Left out3 records');
+    expect(await blocks(page, '2026-12-16')).toEqual([]);
+    await expect(main(page)).toHaveText(DONE);
+  }
+});
+
+test('new records are announced only when they are for the Report', async ({ page }) => {
+  await openBoardWith(page, { '2026-W51.md': report(), ...notes(MONDAY) });
+  await notForTheReport(page, 'notes');
+  await expect(main(page)).toHaveText(DONE);
+  await writeStored(page, notes(MONDAY, LATER));
+  await comeBack(page);
+  /* long enough for the check to have answered */
+  await page.waitForTimeout(400);
+  await expect(newer(page)).toBeHidden();
+  await writeStored(page, notes(MONDAY, LATER, ['2026-12-17', 'b1b1b1b', 'Bring up the ADC', 'rx-fw']));
+  await comeBack(page);
+  await expect(newer(page)).toBeVisible();
+});
+
+test('one record of a place left out can count again, and the place is asked about from then on', async ({ page }) => {
+  await openBoardWith(page, { '2026-W51.md': report(), ...notes(MONDAY, TUESDAY) });
+  await notForTheReport(page, 'notes');
+  await leftOut(page).click();
+  await page.locator('#brecords .brec', { hasText: 'Rename the notes' })
+    .locator('button', { hasText: 'Count it again' }).click();
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await main(page).click();
+  await expect(line(page)).toContainText('its record goes there');
+  await page.keyboard.press('Escape');
+
+  await writeStored(page, notes(MONDAY, TUESDAY, LATER));
+  await refreshBoard(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await main(page).click();
+  await expect(line(page)).toContainText('all 2 records go there');
+  await line(page).locator('button', { hasText: 'Not for the Report' }).click();
+  await expect(leftOut(page)).toHaveText('Left out3 records');
+  await page.keyboard.press('Control+z');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+});
+
+test('a place left out of one Report is asked about in the next', async ({ page }) => {
+  await openBoardWith(page, { '2026-W51.md': report(), '2026-W50.md': W50, ...notes(MONDAY, ['2026-12-08', 'c1c1c1c', 'File the notes']) });
+  await notForTheReport(page, 'notes');
+  await expect(main(page)).toHaveText(DONE);
+  await openFile(page, '2026-W50.md');
+  await expectOpen(page, '2026-W50.md');
+  await refreshBoard(page);
+  await main(page).click();
+  await expect(line(page)).toContainText('Where does notes belong?');
+});
+
+/* notes belongs to Alpha jammer, but one of its records was given to Beta */
+async function withAnException(page) {
+  page.on('dialog', d => d.accept());
+  await openBoardWith(page, {
+    '2026-W51.md': report(), ...notes(MONDAY, TUESDAY),
+    '.weekly-report/associations.json': remembered({ notes: 'Alpha jammer' }),
+  });
+  await choose(page, 'Alpha jammer');
+  await recordMenu(page, 'Sort the notes', 'Beta');
+  await expect(block(page, '14', 'Beta')).toHaveCount(1);
+}
+
+/* removing a Project on the board would give its records back */
+async function dropByHand(page, sections) {
+  await showText(page);
+  await editor(page).fill((await editor(page).inputValue()).replace(sections, ''));
+}
+
+test('a record given to a Project stays there when its place is left out', async ({ page }) => {
+  await withAnException(page);
+  await projectMenu(page, 'Alpha jammer', 'Remove');
+  await notForTheReport(page, 'notes');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await expect(block(page, '14', 'Beta')).toHaveCount(1);
+});
+
+test('one record without a Project is left out without the others of its place', async ({ page }) => {
+  await withAnException(page);
+  await dropByHand(page, /## Beta[\s\S]*?(?=## Others)/);
+  await notForTheReport(page, 'notes');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await expect(block(page, '15', 'Alpha jammer')).toHaveCount(1);
+  await writeStored(page, notes(MONDAY, TUESDAY, LATER));
+  await refreshBoard(page);
+  await expect(block(page, '16', 'Alpha jammer')).toHaveCount(1);
+});
+
+test('a place is left out whole, also a record given to a Project that is gone', async ({ page }) => {
+  await withAnException(page);
+  await dropByHand(page, /## Alpha jammer[\s\S]*?(?=## Others)/);
+  await notForTheReport(page, 'notes');
+  await expect(leftOut(page)).toHaveText('Left out2 records');
+  await expect(main(page)).toHaveText(DONE);
+});
+
+const PC1 = '.weekly-report/evidence/pc1.json';
+const ADC = { repo: 'gps', date: '2026-12-16', hash: 'c0ffee1', subject: 'Bring up the ADC' };
+
+test('what was decided about a record holds once a source tells of it again', async ({ page }) => {
+  const lines = '2026-12-15 @beta 2h bench test\n2026-12-15 @beta 1h field trial\n';
+  const summary = summaryJson('pc1', { commits: [ADC] });
+  await openBoardWith(page, {
+    '2026-W51.md': report(), 'capture.txt': lines, [PC1]: summary,
+    '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
+  });
+  await choose(page, 'Beta');
+  await leaveOut(page, 'field trial');
+  await leaveOut(page, 'Bring up the ADC');
+  await expect(leftOut(page)).toHaveText('Left out2 records');
+
+  /* a file half synced, one without the repo, and one that says nothing */
+  for (const files of [
+    { 'capture.txt': lines.slice(0, -8) }, { 'capture.txt': '' },
+    { [PC1]: summaryJson('pc1') }, { [PC1]: '{"format":1}' },
+  ]) {
+    await writeStored(page, files);
+    await refreshBoard(page);
+    await writeStored(page, { 'capture.txt': lines, [PC1]: summary });
+    await refreshBoard(page);
+    await expect(leftOut(page)).toHaveText('Left out2 records');
+    expect(await blocks(page, '2026-12-15')).toEqual([['Beta', '2h']]);
+    expect(await blocks(page, '2026-12-16')).toEqual([]);
+  }
+});
+
+test('a summary says nothing about the days after its window', async ({ page }) => {
+  await openBoardWith(page, {
+    '2026-W51.md': report(), [PC1]: summaryJson('pc1', { commits: [ADC] }),
+    '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
+  });
+  /* an earlier version of the file that sync brings back */
+  const old = JSON.parse(summaryJson('pc1', { commits: [{ ...ADC, date: '2026-12-14', hash: 'c0ffee0', subject: 'Order parts' }] }));
+  old.window = { first: '2026-11-15', last: '2026-12-14' };
+  await writeStored(page, { [PC1]: JSON.stringify(old) });
+  await refreshBoard(page);
+  await expect(block(page, '14', 'Beta')).toContainText('Order parts');
+  await expect(block(page, '16', 'Beta')).toContainText('Bring up the ADC');
+});
+
+test('a commit is the same one when git writes its hash longer', async ({ page }) => {
+  const files = hash => ({ [PC1]: summaryJson('pc1', { commits: [{ ...ADC, hash }] }) });
+  await openBoardWith(page, {
+    '2026-W51.md': report(), ...files('c0ffee1'), '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
+  });
+  await choose(page, 'Beta');
+  await leaveOut(page, 'Bring up the ADC');
+  await writeStored(page, files('c0ffee1d00d'));
+  await refreshBoard(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+
+  /* decided by a release that took the hash as it was */
+  const path = '.weekly-report/snapshots/2026-W51.json';
+  const whole = await readStored(page, path);
+  await writeStored(page, { [path]: whole.replaceAll('commit:gps:c0ffee1', 'commit:gps:c0ffee1d00d') });
+  await reload(page);
+  await refreshBoard(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+});
+
+test('records of the same work stay that while the one between them is away', async ({ page }) => {
+  const lines = ['one', 'two', 'three'].map(w => `2026-12-15 @beta 2h ${w}\n`);
+  await openBoardWith(page, { '2026-W51.md': report(), 'capture.txt': lines.join('') });
+  await choose(page, 'Beta');
+  await recordMenu(page, 'two', 'one');
+  await recordMenu(page, 'three', 'one');
+  await expect.poll(async () => (await strip(page))[2]).toEqual(['Beta', '0.25']);
+  await writeStored(page, { 'capture.txt': lines.slice(1).join('') });
+  await refreshBoard(page);
+  expect((await strip(page))[2]).toEqual(['Beta', '0.25']);
 });

@@ -45,13 +45,15 @@ stamp index.html '<script src="evidence.js"></script>' "<script src=\"evidence.j
 stamp index.html '<script src="prompt.js"></script>' "<script src=\"prompt.js?v=$id\"></script>"
 stamp index.html '<script src="backlog.js"></script>' "<script src=\"backlog.js?v=$id\"></script>"
 stamp index.html '<script src="board.js"></script>' "<script src=\"board.js?v=$id\"></script>"
+stamp index.html '<script src="hours.js"></script>' "<script src=\"hours.js?v=$id\"></script>"
+stamp index.html '<script src="timer.js"></script>' "<script src=\"timer.js?v=$id\"></script>"
 stamp index.html '<script src="app.js"></script>' "<script src=\"app.js?v=$id\"></script>"
 stamp index.html 'href="weekly-evidence.py"' "href=\"weekly-evidence.py?v=$id\""
 stamp weekly-evidence.py 'RELEASE = "dev"' "RELEASE = \"$id\""
 
 # these name no release themselves, and the service worker must tell a script
 # of another release apart
-for script in zip.js evidence.js backlog.js board.js; do
+for script in zip.js evidence.js backlog.js board.js hours.js timer.js; do
 	echo "/* release $id */" >>"$out/$script"
 done
 

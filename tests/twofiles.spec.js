@@ -94,6 +94,36 @@ test('what is typed during a move is kept when the focus leaves the field', asyn
   await expect(upcoming(page)).toHaveValue('- soon Write the driver\n    - with DMA');
 });
 
+test('what is typed in two fields during a move goes to each of them', async ({ page }) => {
+  await open(page);
+  await slow(page, 'backlog.md', 1000);
+  await caretAt(field(page, 'status'), 'Ongoing');
+  await putOff(page, 'Book the range');
+  await writing(page);
+  await page.keyboard.type(' in public');
+  await backlog(page).click();
+  await page.keyboard.type(' in private');
+  await field(page, 'status').click();
+  await page.keyboard.type(' again');
+  await expect(field(page, 'status')).toHaveValue('- Ongoing in public again');
+  await expect(backlog(page)).toHaveValue(/ in private/);
+  const [week, planned] = await files(page);
+  expect(week).not.toContain('private');
+  expect(planned).toContain(' in private');
+});
+
+test('what is typed wrong during a move can be corrected', async ({ page }) => {
+  await open(page);
+  await slow(page, 'backlog.md', 1000);
+  await caretAt(field(page, 'status'), 'Ongoing');
+  await putOff(page, 'Book the range');
+  await writing(page);
+  await page.keyboard.type(' tX');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('est');
+  await expect(field(page, 'status')).toHaveValue('- Ongoing test');
+});
+
 test('another Project is chosen once what was typed during a move is in its text', async ({ page }) => {
   await open(page);
   await slow(page, 'backlog.md');

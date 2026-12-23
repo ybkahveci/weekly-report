@@ -122,7 +122,22 @@ const MARKS = {
 /* "## Name - <Days>": "_" unfilled, "?" unknown, "~N" proposed, "N"
    confirmed. Any dash, a decimal comma and "day" are older spellings. */
 const HEAD_DAYS_RE = /^(.+?)\s+[\u2014\u2013-]+\s+(_|\?|~?\d+(?:[.,]\d+)?)\s*days?\s*$/i;
-const FENCE_RE = /^\s*(?:```|~~~)/;
+const FENCE_RE = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
+
+/* tells of each line of a text in turn whether it is code, fences included;
+   its open is the fence that is still to be closed. Only one of the same kind
+   and at least as long closes it: a shorter one is part of the code */
+function codeScan() {
+  const isCode = line => {
+    const { open } = isCode;
+    const mark = line.trim();
+    if (!open) isCode.open = line.match(FENCE_RE)?.[1] ?? null;
+    else if (mark.startsWith(open) && new Set(mark).size === 1) isCode.open = null;
+    return Boolean(open || isCode.open);
+  };
+  isCode.open = null;
+  return isCode;
+}
 
 const esc = s => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -239,27 +254,32 @@ applySettings();
 
 /* ------------------------------------------------------------------ parsing */
 
+/* where the line that closes the frontmatter starts, or -1 without one. With
+   a heading above it, it is a rule in some Project's text: taken for the end,
+   it would hide that Project */
+function frontmatterEnd(text) {
+  const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+  return text.slice(0, Math.max(0, end)).includes('\n## ') ? -1 : end;
+}
+
 function parseReport(text) {
   const meta = {};
   let body = text;
-  if (text.startsWith('---')) {
-    const end = text.indexOf('\n---', 3);
-    if (end !== -1) {
-      for (const line of text.slice(3, end).trim().split('\n')) {
-        const i = line.indexOf(':');
-        if (i > 0) meta[line.slice(0, i).trim().toLowerCase()] =
-          line.slice(i + 1).trim();
-      }
-      body = text.slice(end + 4);
+  const end = frontmatterEnd(text);
+  if (end !== -1) {
+    for (const line of text.slice(3, end).trim().split('\n')) {
+      const i = line.indexOf(':');
+      if (i > 0) meta[line.slice(0, i).trim().toLowerCase()] =
+        line.slice(i + 1).trim();
     }
+    body = text.slice(end + 4);
   }
 
   const raw = [];
   let current = null;
-  let inFence = false;
+  const isCode = codeScan();
   for (const line of body.split('\n')) {
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    if (!inFence && line.startsWith('## ')) {
+    if (!isCode(line) && line.startsWith('## ')) {
       current = { head: line.slice(3).trim(), lines: [] };
       raw.push(current);
     } else if (current) {
@@ -267,7 +287,7 @@ function parseReport(text) {
     }
   }
 
-  const report = { meta, projects: [], warnings: [] };
+  const report = { meta, open: end === -1 && text.startsWith('---'), projects: [], warnings: [] };
   for (const item of raw) {
     const { name, state, days } = parseHeading(item.head);
     const lines = item.lines;
@@ -288,7 +308,7 @@ function splitBody(text) {
   const segments = [];
   let label = null;
   let current = [];
-  let inFence = false;
+  const isCode = codeScan();
 
   const flush = () => {
     const content = current.join('\n').replace(/^\n+|\n+$/g, '');
@@ -297,8 +317,7 @@ function splitBody(text) {
 
   for (const line of text.split('\n')) {
     const stripped = line.trim();
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    const m = (inFence || LIST_RE.test(line)) ? null : stripped.match(LABEL_RE);
+    const m = (isCode(line) || LIST_RE.test(line)) ? null : stripped.match(LABEL_RE);
     if (m) {
       flush();
       label = labelRole(m[1]);
@@ -813,7 +832,7 @@ function weekFieldProblem(file, week) {
 
 /* the frontmatter as parseReport reads it; a missing line or frontmatter is added */
 function withWeekField(text, week) {
-  const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+  const end = frontmatterEnd(text);
   if (end === -1) return `---\nweek: ${week}\n---\n\n${text}`;
   const head = text.slice(0, end);
   const line = /^week\s*:.*$/im;
@@ -825,7 +844,8 @@ function withWeekField(text, week) {
 function reportProblems(file, files, report) {
   const notReport = notReportReason(file);
   if (notReport) return [notReport];
-  const week = weekFieldProblem(file, report.meta.week);
+  const week = report.open ? 'the frontmatter is not closed: put --- in a line of its own after it'
+    : weekFieldProblem(file, report.meta.week);
   return [...overlapProblems(file, files), ...(week ? [week] : [])];
 }
 
@@ -906,18 +926,14 @@ function highlightInline(s) {
    advances of the textarea above it or the caret drifts off the text. */
 function highlightMd(text) {
   const lines = text.split('\n');
-  let front = lines[0] === '---';
-  let fence = false;
+  let front = frontmatterEnd(text) !== -1;
+  const isCode = codeScan();
   return lines.map((ln, i) => {
     if (front) {
-      if (i > 0 && ln === '---') front = false;
+      if (i > 0 && ln.startsWith('---')) front = false;
       return hl('hl-front', esc(ln));
     }
-    if (FENCE_RE.test(ln)) {
-      fence = !fence;
-      return hl('hl-code', esc(ln));
-    }
-    if (fence) return hl('hl-code', esc(ln));
+    if (isCode(ln)) return hl('hl-code', esc(ln));
     if (ln.startsWith('## ')) {
       const head = ln.slice(3);
       const m = head.match(HEAD_DAYS_RE);
@@ -940,15 +956,14 @@ function highlightMd(text) {
    section labels, labels spelled as in Settings, "-" bullets indented by
    INDENT per level, no runs of blank lines. Fenced code is left as is. */
 function tidyReport(text) {
-  const src = text.replace(/\r\n?/g, '\n').split('\n');
+  text = text.replace(/\r\n?/g, '\n');
+  const src = text.split('\n');
   const front = [];
   let start = 0;
-  if (src[0] === '---') {
-    const end = src.indexOf('---', 1);
-    if (end > 0) {
-      front.push(...src.slice(0, end + 1).map(l => l.trimEnd()), '');
-      start = end + 1;
-    }
+  const end = frontmatterEnd(text);
+  if (end !== -1) {
+    start = text.slice(0, end).split('\n').length + 1;
+    front.push(...src.slice(0, start).map(l => l.trimEnd()), '');
   }
   const lines = src.slice(start);
 
@@ -956,14 +971,9 @@ function tidyReport(text) {
   /* indents of the open list levels: nesting is relative to the parent item,
      since a top-level bullet may itself be indented up to three spaces */
   let open = [];
-  let fence = false;
+  const isCode = codeScan();
   for (const raw of lines) {
-    if (FENCE_RE.test(raw)) {
-      fence = !fence;
-      items.push({ kind: 'code', text: raw.trimEnd() });
-      continue;
-    }
-    if (fence) {
+    if (isCode(raw)) {
       items.push({ kind: 'code', text: raw });
       continue;
     }
@@ -1046,11 +1056,8 @@ function lintReport(report) {
   const out = [];
   const tw = settings.labels['this week'];
   const noCode = md => {
-    let fence = false;
-    return md.split('\n').filter(ln => {
-      if (FENCE_RE.test(ln)) fence = !fence;
-      return !fence && !FENCE_RE.test(ln);
-    }).join('\n').replace(/`[^`]*`/g, '');
+    const isCode = codeScan();
+    return md.split('\n').filter(ln => !isCode(ln)).join('\n').replace(/`[^`]*`/g, '');
   };
   for (const p of report.projects) {
     const segs = splitBody(p.bodyMd);
@@ -1204,7 +1211,7 @@ async function readAliases() {
 /* sets which Project earlier names stand for, {earlier name: name, or
    undefined for none}, and returns the same for what they stood for */
 const changeAliases = change => inTurn(async () => {
-  const raw = await readJson(ALIAS_FILE, {});
+  const raw = await readJsonToChange(ALIAS_FILE, {});
   const before = {};
   for (const [from, to] of Object.entries(change)) {
     const same = Object.keys(raw).filter(k => normKey(k) === normKey(from));
@@ -1314,9 +1321,14 @@ function renderTimeline(project, hist) {
     opt.value = opt.textContent = o.name;
     sel.appendChild(opt);
   }
+  $('merge-msg').textContent = '';
   $('mergebtn').onclick = async () => {
-    await changeAliases({ [project.name]: sel.value });
-    await showHistory();
+    try {
+      await changeAliases({ [project.name]: sel.value });
+      await showHistory();
+    } catch (e) {
+      $('merge-msg').textContent = `Merge failed: ${e.message}`;
+    }
   };
   const tl = $('histtl');
   tl.innerHTML = '';
@@ -1609,27 +1621,35 @@ async function writeFile(name, content) {
   await w.write(content);
   await w.close();
 }
-async function fileExists(name) {
-  try {
-    await state.dir.getFileHandle(name);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function readJson(name, fallback) {
-  try {
-    return JSON.parse(await readFile(name));
-  } catch {
-    return fallback;
-  }
-}
 async function fileAt(path) {
   const parts = path.split('/').filter(Boolean);
   let dir = state.dir;
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   return (await dir.getFileHandle(parts[parts.length - 1])).getFile();
 }
+/* A file that cannot be read is not one that is missing: sync can still bring
+   it, and what takes the one for the other writes over it. */
+const fileExists = path => fileAt(path).then(() => true, e => e.name !== 'NotFoundError');
+/* null for a missing file */
+async function readIfThere(path) {
+  try {
+    return await (await fileAt(path)).text();
+  } catch (e) {
+    if (e.name === 'NotFoundError') return null;
+    throw new Error(`${path} cannot be read: try again once it is synced`, { cause: e });
+  }
+}
+/* for a file that is written again with what was read */
+async function readJsonToChange(path, fallback) {
+  const text = await readIfThere(path);
+  if (text === null) return fallback;
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${path} is not complete: wait for the sync, or correct it`, { cause: e });
+  }
+}
+const readJson = (path, fallback) => readJsonToChange(path, fallback).catch(() => fallback);
 async function removePath(path) {
   const parts = path.split('/').filter(Boolean);
   let dir = state.dir;
@@ -1653,6 +1673,7 @@ async function loadSettings() {
 }
 
 async function saveSettings(raw) {
+  await readJsonToChange(SETTINGS_FILE, {});
   applySettings(raw);
   await writeFile(SETTINGS_FILE, JSON.stringify(changedSettings(), null, 2) + '\n');
 }
@@ -1661,7 +1682,7 @@ async function saveSettings(raw) {
 /* .git and other dot entries stay out of exports */
 const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE, HIDDEN_DIR]);
 const IMPORTABLE =
-  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif)|\.weekly-report\/(?:associations\.json|(?:snapshots|evidence)\/[^/.][^/]*\.json))$/i;
+  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif)|\.weekly-report\/(?:associations\.json|timer\.json|(?:snapshots|evidence)\/[^/.][^/]*\.json))$/i;
 
 async function collectFiles(dir, prefix = '') {
   const out = [];
@@ -1700,11 +1721,14 @@ async function importEntries(entries) {
   if (top && entries.every(e => e.path.startsWith(`${top}/`))) {
     for (const e of entries) e.path = e.path.slice(top.length + 1);
   }
-  const ok = entries.filter(e => IMPORTABLE.test(e.path));
+  const ok = [];
+  for (const e of entries.filter(e => IMPORTABLE.test(e.path))) {
+    if (e.path !== timerPath() || await bringsTimer(e.data)) ok.push(e);
+  }
   if (!ok.length) throw new Error('nothing to import: expected .md reports and images/');
   let clashes = 0;
   for (const e of ok) {
-    if (await fileAt(e.path).then(() => true, () => false)) clashes++;
+    if (await fileExists(e.path)) clashes++;
   }
   if (clashes && !confirm(`${clashes} of ${ok.length} files already exist and will ` +
                           'be overwritten. Continue?')) return 0;
@@ -1728,37 +1752,47 @@ async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
   showMissingCount(files, (await readLeave()).weeks);
-  /* typing with no file open would be silently lost */
-  $('editor').readOnly = !files.length;
   $('empty').hidden = files.length > 0;
   const due = suggestedWeek(new Date());
   $('empty-new').textContent = `Start week ${due.week}: ${
     shortDates({ year: due.year, first: due.week, last: due.week })}`;
   if (files.length) {
-    state.current = preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0];
-    await openFile(state.current);
+    await openReport(preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0]);
   } else {
-    state.current = null;
-    state.base = null;
-    clearDisk();
-    state.lastEmail = state.renderedText = null;
-    $('editor').value = '';
-    renderHighlight();
-    $('preview').srcdoc = '';
-    renderBoard();
+    closeReport();
     $('empty-new').focus();
     setStatus('');
   }
 }
 
-async function openReport(name) {
-  await flushAll();
-  $('histview').classList.remove('open');
-  await openFile(name);
+function closeReport() {
+  clearTimeout(state.saveTimer);
+  /* one that is still being rendered must not come back */
+  state.renderGen++;
+  Object.assign(state, { current: null, base: null, dirty: false, lastEmail: null, renderedText: null });
+  Object.assign(ev, { snapshot: null, unsaved: null, ready: false });
+  clearDisk();
+  /* typing with no file open would be silently lost */
+  $('editor').readOnly = true;
+  $('editor').value = '';
+  renderHighlight();
+  $('preview').srcdoc = '';
+  renderBoard();
 }
 
-async function openFile(name) {
-  const text = await readReport(name);
+async function openReport(name) {
+  let text;
+  /* the author can write on while the next one is read */
+  do {
+    await flushAll();
+    text = await readReport(name);
+  } while (unkept());
+  $('histview').classList.remove('open');
+  await openFile(name, text);
+}
+
+async function openFile(name, text) {
+  $('editor').readOnly = false;
   state.current = name;
   state.base = text;
   clearDisk();
@@ -1768,16 +1802,16 @@ async function openFile(name) {
   showDirty();
   setStatus('');
   /* until its own snapshot is read, the last Report's must not answer */
-  ev.snapshot = null;
-  ev.ready = false;
+  Object.assign(ev, { snapshot: null, unsaved: null, ready: false });
   clearSteps();
   showNewEvidence(false);
   bl.text = undefined;
   renderBoard();
   if (isNewest()) {
-    await syncBacklog().catch(e => setStatus(`${BACKLOG_FILE} cannot be read: ${e.message}`));
+    await syncBacklog().catch(e => setStatus(e.message));
   }
-  await loadEvidence(name);
+  /* a Refresh can have read it already */
+  if (!ev.ready) await loadEvidence(name);
   checkNewEvidence().catch(() => {});
   await refresh();
 }
@@ -1803,8 +1837,9 @@ async function refresh() {
     : warnings.map(w => `<div style="${note}">${esc(w)}</div>`).join('');
   const bg = getComputedStyle(document.documentElement)
     .getPropertyValue('--preview-bg').trim();
+  /* a link followed in place would take the preview away from the next edit */
   const doc =
-    '<!doctype html><html><head><meta charset="utf-8"></head>' +
+    '<!doctype html><html><head><meta charset="utf-8"><base target="_blank"></head>' +
     `<body style="margin:0;padding:18px;background:${bg};` +
     `zoom:${previewZoom()};">` +
     '<div style="max-width:700px;margin:0 auto;">' + banner +
@@ -1851,7 +1886,7 @@ async function save() {
     markSaved(text, 'Saved');
     return true;
   });
-  if (saved) await refresh();
+  if (saved) await refresh().catch(e => setStatus('Saved, but the Email cannot be shown: ' + e.message));
   return saved;
 }
 
@@ -1876,20 +1911,30 @@ async function flushSave() {
    keeps: one given up for the version on disk would leave the Backlog behind */
 async function settleReport() {
   await flushSave();
-  const disk = await checkDisk();
+  await diskTurn(sameOnDisk);
+}
+async function sameOnDisk() {
+  const disk = await compareWithDisk();
   if (disk === 'reloaded') throw new Error('the Report was updated from disk, look at it first');
   if (disk !== 'same') throw new Error('resolve the change on disk first');
 }
 
+/* what the author wrote that is in no file yet */
+const unkept = () => state.dirty || bl.edits.size > 0 || !!ev.unsaved || bd.holding;
+
 /* the same for all the author wrote, before another Report or folder and
    before anyone else reads the files */
 async function flushAll() {
+  if (!$('note').hidden && !await keepNote()) throw new Error('the entry in the form is not written');
+  if (timerUnkept()) await keepTimer();
+  if (timerUnkept()) throw new Error('the timer is not kept');
   /* one can be written in while the other is saved */
   do {
     await moving;
     await flushSave();
     await flushBacklog();
-  } while (state.dirty || bl.edits.size);
+    await flushEvidence();
+  } while (unkept());
 }
 
 /* ------------------------------------------------------- changes on disk */
@@ -1937,11 +1982,14 @@ function loadText(text, message) {
    'conflict' and 'missing' stop it. The editor is read after the file, so
    typing during the read counts. */
 async function compareWithDisk() {
-  if (!state.current) return 'same';
-  let text;
-  try {
-    text = await readReport(state.current);
-  } catch {
+  let name, text;
+  /* another Report can open while this one is read */
+  do {
+    name = state.current;
+    if (!name) return 'same';
+    text = await readReport(name).catch(() => null);
+  } while (name !== state.current);
+  if (text === null) {
     showDisk('missing');
     setStatus('Cannot read the Report on disk');
     return 'missing';
@@ -2053,14 +2101,7 @@ function scheduleSave() {
    or null} */
 const bl = { text: undefined, edits: new Map(), timer: null };
 
-async function readBacklog() {
-  try {
-    return await readFile(BACKLOG_FILE);
-  } catch (e) {
-    if (e.name === 'NotFoundError') return null;
-    throw e;
-  }
-}
+const readBacklog = () => readIfThere(BACKLOG_FILE);
 
 async function writeBacklog(text) {
   if (text === null) await state.dir.removeEntry(BACKLOG_FILE);
@@ -2174,10 +2215,10 @@ window.addEventListener('focus', () => checkBacklog().catch(() => {}));
 function splitSections(text) {
   const lines = text.split('\n');
   const sections = [];
-  let fence = false, cur = null;
+  const isCode = codeScan();
+  let cur = null;
   lines.forEach((ln, i) => {
-    if (FENCE_RE.test(ln)) fence = !fence;
-    if (!fence && ln.startsWith('## ')) {
+    if (!isCode(ln) && ln.startsWith('## ')) {
       if (cur) cur.end = i;
       cur = { start: i, end: lines.length, name: ln.slice(3).trim() };
       sections.push(cur);
@@ -2236,9 +2277,9 @@ function jumpTo(startLine, selectLine = false) {
 
 /* an edit the editor makes itself; the board's history keeps it, as the
    browser's own does not */
-function replaceRange(ed, start, end, text) {
+function replaceRange(ed, start, end, text, caret = 'end') {
   textWillChange();
-  ed.setRangeText(text, start, end, 'end');
+  ed.setRangeText(text, start, end, caret);
   ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -2246,11 +2287,7 @@ function replaceRange(ed, start, end, text) {
 function setText(ed, text) {
   const old = ed.value;
   if (old === text) return;
-  let a = 0;
-  while (a < old.length && a < text.length && old[a] === text[a]) a++;
-  let b = 0;
-  while (b < old.length - a && b < text.length - a &&
-         old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
+  const [a, b] = sameEnds(old, text);
   replaceRange(ed, a, old.length - b, text.slice(a, text.length - b));
 }
 
@@ -2444,33 +2481,52 @@ const TOOLBAR = {
 
 /* images */
 
+const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif' };
+
 async function upload(file) {
-  const [{ current }, { at }, target] = [state, bd, textTarget()];
-  const images = await state.dir.getDirectoryHandle('images', { create: true });
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif' }[file.type];
+  const ext = IMAGE_TYPES[file.type];
   if (!ext) throw new Error(`unsupported image type: ${file.type}`);
-  let name = `img-${stamp}${ext}`;
-  let counter = 1;
-  while (await images.getFileHandle(name).then(() => true, () => false)) {
-    name = `img-${stamp}-${counter++}${ext}`;
-  }
-  const fh = await images.getFileHandle(name, { create: true });
-  const w = await fh.createWritable();
-  await w.write(file);
-  await w.close();
-  /* where it was meant for can be gone by now */
-  if (state.current !== current || bd.at !== at || textTarget() !== target) {
-    setStatus(`Image kept as images/${name}, but its place in the text is gone`);
-    return;
-  }
-  insertImageRef(name);
+  const ed = textTarget();
+  /* the fields are those of one Project, the Markdown has them all */
+  const place = () => [state.current, bd.markdown, ed.isConnected, ed.id || bd.at].join('|');
+  const [was, text, { selectionStart, selectionEnd }] = [place(), ed.value, ed];
+  /* one after the other: two in one second would find the same name free */
+  const name = await inTurn(async () => {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    let name = `img-${stamp}${ext}`;
+    for (let n = 1; await fileExists(`images/${name}`); n++) name = `img-${stamp}-${n}${ext}`;
+    await writePath(`images/${name}`, file);
+    return name;
+  });
+  const range = place() === was ? rangeNow(text, ed.value, selectionStart, selectionEnd) : null;
+  if (range) insertImageRef(name, ed, range);
+  else setStatus(`Image kept as images/${name}, but its place in the text is gone`);
 }
 
-function insertImageRef(name) {
-  const ed = textTarget();
+/* the ends of the one changed middle: from the start, and from the end */
+function sameEnds(old, text) {
+  const most = Math.min(old.length, text.length);
+  let a = 0;
+  while (a < most && old[a] === text[a]) a++;
+  let b = 0;
+  while (b < most - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
+  return [a, b];
+}
+
+/* where a range of the old text is in the new one, or null once that part
+   was changed */
+function rangeNow(old, text, start, end) {
+  const [a, b] = sameEnds(old, text);
+  if (end <= a) return [start, end];
+  const moved = text.length - old.length;
+  return start >= old.length - b ? [start + moved, end + moved] : null;
+}
+
+function insertImageRef(name, ed = textTarget(), [start, end] = [ed.selectionStart, ed.selectionEnd]) {
   $('imgview').classList.remove('open');
-  replaceRange(ed, ed.selectionStart, ed.selectionEnd, `![](images/${name})\n`);
+  /* the author can have gone on elsewhere in the text */
+  const there = ed.selectionStart === start && ed.selectionEnd === end;
+  replaceRange(ed, start, end, `![](images/${name})\n`, there ? 'end' : 'preserve');
 }
 
 let imgUrls = [];
@@ -2515,6 +2571,7 @@ async function openImagePanel() {
                    'missing image.')) return;
       await images.removeEntry(n);
       await openImagePanel();
+      await refresh();
     };
     card.onclick = () => insertImageRef(n);
     card.append(im, cap, del);
@@ -2529,8 +2586,12 @@ async function openImagePanel() {
 /* storage gate */
 
 async function start(dir) {
+  /* its text belongs to the last folder */
+  closeReport();
   state.dir = dir;
   bl.edits.clear();
+  forgetTimer();
+  forgetEvidence();
   imageCache.clear();
   $('gate').style.display = 'none';
   await loadSettings();
@@ -2561,7 +2622,7 @@ async function offerBrowserReports() {
       'Nothing is overwritten or deleted.')) return;
   const kept = [];
   for (const { path, file } of entries) {
-    if (await fileAt(path).then(() => true, () => false)) kept.push(path);
+    if (await fileExists(path)) kept.push(path);
     else await writePath(path, file);
   }
   await loadSettings();
@@ -2574,6 +2635,7 @@ async function offerBrowserReports() {
 async function pickFolder() {
   const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
   await flushAll();
+  if (ev.owed) await saveAssociations({});
   await idbSet('dir', dir);
   await start(dir);
 }
@@ -2872,21 +2934,26 @@ function exportRefused(verb) {
   return true;
 }
 
+/* an image is a file of its own, which can change while the text stays */
+const imagesAsRendered = async () =>
+  (await renderEmail(parseReport(state.renderedText ?? ''))).html === state.lastEmail;
+
 async function copyEmail() {
   if (!state.current || !await diskAllowsExport('copied')) return;
   /* a Report synced in since the list was read can overlap this one */
   await readList();
   if (exportRefused('copied')) return;
-  /* execCommand needs the click's user activation, which outlives a short
-     file read but not a render, so copy the cached render (kept fresh by
-     refresh()) with no other awaits before it */
+  const fresh = await imagesAsRendered();
+  /* execCommand needs the click's user activation, which outlives short file
+     reads and a render of cached images but not one of new ones, so copy the
+     last render (kept fresh by refresh()) with no other awaits before it */
   const plain = $('editor').value;
   const html = state.lastEmail;
   if (!html) {
     setStatus('Nothing rendered yet');
     return;
   }
-  if (plain !== state.renderedText) {
+  if (plain !== state.renderedText || !fresh) {
     setStatus('Rendering…');
     clearTimeout(state.saveTimer);
     (state.dirty ? save() : refresh()).then(
@@ -2924,7 +2991,7 @@ async function downloadEmail() {
     await readList();
     if (exportRefused('downloaded')) return;
     await flushSave();
-    if ($('editor').value !== state.renderedText) await refresh();
+    if ($('editor').value !== state.renderedText || !await imagesAsRendered()) await refresh();
     /* the text can change while the save and render are awaited, so the
        render about to go out is checked again */
     if ($('editor').value !== state.renderedText) {
@@ -2950,42 +3017,87 @@ $('editor').addEventListener('scroll', () => {
 });
 $('editor').addEventListener('keydown', editorKeydown);
 
+/* The Report with its decisions, or neither: what it was goes last, once the
+   whole of it is under the new name. Returns the week its text now tells, or
+   null when that was right. */
+async function moveReport(from, to) {
+  await sameOnDisk();
+  const weeks = reportWeeks(to);
+  const week = weeks && weekFieldProblem(to, parseReport(state.base).meta.week) ? periodLabel(weeks) : null;
+  const renamed = text => (week ? withWeekField(text, week) : text);
+  const decisions = await readIfThere(snapshotPath(from));
+  try {
+    await writeFile(to, renamed(state.base));
+    if (decisions !== null) await writePath(snapshotPath(to), decisions);
+    /* a deleted Report can have left its own there */
+    else await removePath(snapshotPath(to)).catch(() => {});
+    /* a sync can bring either while they are copied */
+    await sameOnDisk();
+    if (await readIfThere(snapshotPath(from)) !== decisions) throw new Error('its decisions changed on disk, try again');
+    await state.dir.removeEntry(from);
+  } catch (e) {
+    await state.dir.removeEntry(to).catch(() => {});
+    await removePath(snapshotPath(to)).catch(() => {});
+    throw e;
+  }
+  state.current = to;
+  state.files = state.files.map(f => (f === from ? to : f)).sort().reverse();
+  state.base = renamed(state.base);
+  /* the board stays where the author is in it, but for days it may not have now */
+  Object.assign(bd, { file: to, week: 0, day: null, sel: null, free: [] });
+  if (week) acting(() => setText($('editor'), renamed($('editor').value)));
+  if ($('editor').value === state.base) {
+    clearTimeout(state.saveTimer);
+    markSaved(state.base, '');
+  }
+  if (decisions !== null) await removePath(snapshotPath(from));
+  await loadEvidence(to);
+  return week;
+}
+
 async function renameReport() {
-  if (!state.current) return;
-  let name = prompt('New file name:', state.current);
-  if (!name || name === state.current) return;
+  const from = state.current;
+  if (!from) return;
+  let name = prompt('New file name:', from);
+  if (!name || name === from) return;
   if (!name.endsWith('.md')) name += '.md';
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name) || name.toLowerCase() === BACKLOG_FILE) {
     alert('Invalid file name');
     return;
   }
   try {
-    /* a pending autosave would recreate the old file after removeEntry */
     await flushAll();
-    if (await checkDisk() !== 'same') return;
+    if (await checkDisk() !== 'same' || state.current !== from) return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
       return;
     }
     const weeks = reportWeeks(name);
     const clash = weeks &&
-      coverageClash((await listFiles()).filter(f => f !== state.current), weeks);
+      coverageClash((await listFiles()).filter(f => f !== from), weeks);
     if (clash) {
       alert(`Not renamed: ${clash}`);
       return;
     }
-    const was = reportWeeks(state.current);
+    const was = reportWeeks(from);
     if (was && !weeks && !confirm(`${name} is not a Report, so ` +
         `week${was.last > was.first ? 's' : ''} ${periodLabel(was)} will no longer ` +
         'be covered. Rename anyway?')) return;
-    let text = $('editor').value;
-    const fixWeek = weeks && weekFieldProblem(name, parseReport(text).meta.week);
-    if (fixWeek) text = withWeekField(text, periodLabel(weeks));
-    await writeFile(name, text);
-    await state.dir.removeEntry(state.current);
-    await moveSnapshot(state.current, name);
-    await loadList(name);
-    setStatus(fixWeek ? `Renamed; week: set to ${periodLabel(weeks)}` : 'Renamed');
+    /* what else the author does waits, so it is done to the renamed Report */
+    const renaming = moving.then(() => holding(async () => {
+      if (state.current !== from) throw new Error(`${from} is no longer open`);
+      await flushSave();
+      await flushEvidence();
+      return diskTurn(() => moveReport(from, name));
+    }));
+    moving = renaming.catch(() => {});
+    const week = await renaming;
+    if (state.current === name) {
+      await checkBacklog();
+      await refresh();
+    }
+    showMissingCount(state.files, (await readLeave()).weeks);
+    setStatus(week ? `Renamed; week: set to ${week}` : 'Renamed');
   } catch (e) { setStatus('Rename failed: ' + e.message); }
 }
 
@@ -3062,7 +3174,8 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || bl.edits.size || bd.holding || evidencePending) {
+  if (unkept() || evidencePending || ev.owed || timerUnkept() ||
+      (hr.draft?.was && edited(hr.draft))) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -3190,8 +3303,8 @@ const leaveKey = (year, week) => `${year}-W${String(week).padStart(2, '0')}`;
 
 /* blank and # lines are skipped; any other line that is not a real ISO week
    is reported, never guessed at */
-async function readLeave() {
-  const text = await readFile(LEAVE_FILE).catch(() => '');
+const readLeave = () => readFile(LEAVE_FILE).catch(() => '').then(parseLeave);
+function parseLeave(text) {
   const weeks = new Set();
   const bad = [];
   for (const raw of text.split('\n')) {
@@ -3359,7 +3472,7 @@ for (const id of ['wk-year', 'wk-first']) {
 $('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
 /* marks a week as a Leave week, or takes the mark back */
 async function toggleLeave(key) {
-  const { text, weeks } = await readLeave();
+  const { text, weeks } = parseLeave(await readIfThere(LEAVE_FILE) ?? '');
   await writeFile(LEAVE_FILE, weeks.has(key)
     ? text.split('\n').filter(line => line.trim() !== key).join('\n')
     : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}\n`);
@@ -3447,12 +3560,16 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
 
 /* snapshot: the open Report's Evidence snapshot, or null before its first
    Refresh; associations: the repo and hint associations the author asked
-   to remember, for every Report; saved: the snapshot's text on disk as last
-   read or written here; ready: all of this was read for the open Report */
+   to remember, for every Report; owed: those that are not in their file yet,
+   or null; saved: the snapshot's text on disk as last read or written here;
+   unsaved: the last change of it that is not there yet, or null; ready: all
+   of this was read for the open Report */
 const ev = {
-  snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, saved: null, ready: false,
-  unreadable: false,
+  snapshot: null, associations: { repos: {}, hints: {} }, owed: null, aliases: {}, saved: null, unsaved: null,
+  ready: false, unreadable: false,
 };
+/* another folder has its own */
+const forgetEvidence = () => Object.assign(ev, { associations: { repos: {}, hints: {} }, owed: null, unsaved: null });
 
 /* a Report whose Evidence was never read */
 const NO_SNAPSHOT = () => ({
@@ -3477,14 +3594,6 @@ function periodDays(file) {
     (_, i) => new Date(monday + i * DAY_MS).toISOString().slice(0, 10));
 }
 
-async function readJsonAt(path, fallback) {
-  try {
-    return JSON.parse(await (await fileAt(path)).text());
-  } catch {
-    return fallback;
-  }
-}
-
 async function readEvidenceSources() {
   let capture = null;
   try {
@@ -3503,7 +3612,7 @@ async function readEvidenceSources() {
     }
     try {
       const summary = JSON.parse(await (await entry.getFile()).text());
-      if (summary.format === EVIDENCE_FORMAT) {
+      if (summary.format === EVIDENCE_FORMAT && summary.window && summary.sources) {
         summaries.push({ machine: entry.name.slice(0, -5), summary });
       }
     } catch { /* half synced: the machine's earlier records are kept */ }
@@ -3511,11 +3620,13 @@ async function readEvidenceSources() {
   return { capture, summaries };
 }
 
-const readSnapshot = name => fileAt(snapshotPath(name)).then(f => f.text(), () => null);
+/* null without one; one that cannot be read is empty, as when half synced */
+const readSnapshot = name => readIfThere(snapshotPath(name)).catch(() => '');
 
 function parseSnapshot(text) {
   try {
-    const snap = JSON.parse(text);
+    /* an earlier release knew a commit by all of its hash that git wrote */
+    const snap = JSON.parse(text.replace(/"commit:([^":]+):([0-9a-f]{7})[0-9a-f]+"/g, '"commit:$1:$2"'));
     if (snap?.format !== EVIDENCE_FORMAT) return null;
     /* an earlier release knew fewer decisions */
     return { ...snap, decisions: { ...NO_DECISIONS(), ...snap.decisions } };
@@ -3524,78 +3635,115 @@ function parseSnapshot(text) {
   }
 }
 
-/* adds lines to the Capture file and returns the entries they are; the
-   capture command may be adding its own, so only the end is written */
-const appendCapture = lines => inTurn(async () => {
-  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: true });
-  const file = await handle.getFile();
-  const last = file.size ? await file.slice(-1).text() : '\n';
-  const w = await handle.createWritable({ keepExistingData: true });
-  await w.write({ type: 'write', position: file.size, data: `${last === '\n' ? '' : '\n'}${lines.join('\n')}\n` });
-  await w.close();
-  return parseCapture(await (await handle.getFile()).text()).entries.slice(-lines.length);
-});
-
-/* takes lines out again; if one is gone, the file stays as it is */
-const removeCapture = lines => inTurn(async () => {
-  const kept = (await (await fileAt(CAPTURE_FILE)).text()).split('\n');
-  for (const line of lines) {
-    const at = kept.findLastIndex(l => l.trim().split(/\s+/).join(' ') === line);
-    if (at < 0) throw new Error(`"${line}" is no longer in ${CAPTURE_FILE}`);
-    kept.splice(at, 1);
+/* changes lines of the Capture file, [[line, next, at]]: without a line the
+   next one is added, at the line it had or at the end, without a next one the
+   line is taken out. Returns {done, entries}: the same changes with each line
+   as it was in the file and where, which taken back restore it, and the entry
+   each next is, or null. If a line is gone, the file stays as it is; if the
+   capture command added one meanwhile, it is read again */
+const CAPTURE_TRIES = 5;
+const plainLine = line => line.trim().split(/\s+/).join(' ');
+function changedLines(text, pairs) {
+  const lines = text.split('\n');
+  const done = pairs.map(([line, next, was]) => {
+    const ends = lines.at(-1) === '' ? lines.length - 1 : lines.length;
+    if (line === null) {
+      const at = Math.min(was ?? ends, ends);
+      lines.splice(at, 0, next);
+      /* the last line of all ends as the capture command would end it */
+      if (was === undefined && at === lines.length - 1) lines.push('');
+      return [null, next, at];
+    }
+    const is = l => l !== undefined && plainLine(l) === plainLine(line);
+    const at = is(lines[was]) ? was : lines.findLastIndex(is);
+    if (at < 0) throw new Error(`"${plainLine(line)}" is no longer in ${CAPTURE_FILE}`);
+    const [old] = lines.splice(at, 1);
+    if (next === null) return [old, null, at];
+    const ended = old.endsWith('\r') && !next.endsWith('\r') ? `${next}\r` : next;
+    lines.splice(at, 0, ended);
+    return [old, ended, at];
+  });
+  return { text: lines.join('\n'), done };
+}
+const changeCapture = pairs => inTurn(async () => {
+  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: pairs.every(([line]) => line === null) });
+  for (let left = CAPTURE_TRIES; ; left--) {
+    const file = await handle.getFile();
+    const { text, done } = changedLines(await file.text(), pairs);
+    const w = await handle.createWritable();
+    try {
+      await w.write(text);
+      const now = await handle.getFile();
+      if (now.size !== file.size || now.lastModified !== file.lastModified) {
+        if (!left) throw new Error(`${CAPTURE_FILE} keeps changing`);
+        await w.abort();
+        continue;
+      }
+      await w.close();
+    } catch (e) {
+      await w.abort().catch(() => {});
+      throw e;
+    }
+    /* of equal lines the last is the new one: they are told apart by number */
+    const { entries } = parseCapture(text);
+    return { done, entries: pairs.map(([, next]) => {
+      const at = next === null ? -1 : entries.findLastIndex(e => captureLine(e) === plainLine(next));
+      return at < 0 ? null : entries.splice(at, 1)[0];
+    }) };
   }
-  await writePath(CAPTURE_FILE, kept.join('\n'));
 });
 
+let loads = 0;
 async function loadEvidence(name) {
+  const load = ++loads;
   /* what was decided in the last Report can still be on its way to the folder */
   while (evidencePending) await evidenceWrites;
   const saved = reportWeeks(name) ? await readSnapshot(name) : null;
-  const associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  const associations = await readJsonToChange(ASSOCIATIONS_FILE, {}).catch(() => ev.associations);
   const aliases = await readAliases();
-  /* a slow read must not put one Report's snapshot under the next */
-  if (state.current !== name) return;
+  /* a slow read must not put one Report's snapshot under the next, nor an
+     older one over what was read and decided since */
+  if (state.current !== name || load !== loads) return;
   clearSteps();
   const snapshot = parseSnapshot(saved);
   Object.assign(ev, {
-    snapshot, saved, associations, aliases, ready: true,
+    snapshot, saved, unsaved: null, associations: mergeAssociations(associations, ev.owed ?? {}), aliases, ready: true,
     unreadable: saved !== null && saved.trim() !== 'null' && !snapshot,
   });
   renderBoard();
+  readTimer().catch(() => {});
 }
 
 const showNewEvidence = on => { $('evnew').hidden = !on; };
 
-/* takes over decisions another machine synced, and says when a Refresh
-   would add records; the helper rewrites its summary every hour, so a newer
-   file alone says nothing. Reads nothing in: only Refresh does. */
-async function checkNewEvidence() {
+/* takes over decisions another machine synced; false when another Report
+   opened meanwhile, or this one's were read again */
+async function takeSynced() {
   const name = state.current;
-  if (!name || !reportWeeks(name)) return;
   await evidenceWrites;
+  /* what could not be written, or not yet */
+  if (ev.owed) await saveAssociations({}).catch(() => {});
+  if (ev.unsaved) await saveEvidence(name, ev.snapshot).catch(e => setStatus('Save failed: ' + e.message));
   const { saved } = ev;
   const onDisk = await readSnapshot(name);
-  if (state.current !== name || ev.saved !== saved) return;
-  if (onDisk !== null && onDisk !== saved) await loadEvidence(name);
+  if (state.current !== name || ev.saved !== saved) return false;
+  if (onDisk !== null && onDisk !== saved && !ev.unsaved) await loadEvidence(name);
+  return state.current === name;
+}
+
+/* says when a Refresh would add records; the helper rewrites its summary
+   every hour, so a newer file alone says nothing. Reads nothing in: only
+   Refresh does. */
+async function checkNewEvidence() {
+  const name = state.current;
+  if (!name || !reportWeeks(name) || !await takeSynced()) return;
   const snap = ev.snapshot;
   if (!snap) return;
   const sources = await readEvidenceSources();
   if (ev.snapshot !== snap) return;
   const next = readEvidence({ ...sources, dates: periodDays(name), previous: snap });
-  showNewEvidence(next.added.length > 0);
-}
-
-/* a Report's decisions follow it; an orphan snapshot left at the new name
-   by a deleted Report must not */
-async function moveSnapshot(from, to) {
-  await evidenceWrites;
-  const text = await readSnapshot(from);
-  if (text === null) {
-    await removePath(snapshotPath(to)).catch(() => {});
-    return;
-  }
-  await writePath(snapshotPath(to), text);
-  await removePath(snapshotPath(from));
+  const added = new Set(next.added);
+  showNewEvidence(next.records.some(r => added.has(r.id) && !inPlaceLeftOut(r, snap.decisions)));
 }
 
 /* decisions come faster than writes finish; two writes of one file in
@@ -3617,35 +3765,59 @@ async function saveEvidence(name, snap) {
   try {
     await flushSave();
   } finally {
-    const text = JSON.stringify(snap, null, 1) + '\n';
-    if (ev.snapshot === snap) ev.saved = text;
-    await queueWrite(snapshotPath(name), text);
+    await inTurn(() => writeEvidence(name, snap));
   }
 }
+async function writeEvidence(name, snap) {
+  /* the write before this one had it all */
+  if (ev.snapshot !== snap || !ev.unsaved) return;
+  const onDisk = await readSnapshot(name);
+  if (onDisk !== null && onDisk !== ev.saved) joinEvidence(name, snap, onDisk);
+  const { unsaved } = ev;
+  const text = JSON.stringify(snap, null, 1) + '\n';
+  await writePath(snapshotPath(name), text);
+  if (ev.snapshot !== snap) return;
+  ev.saved = text;
+  if (ev.unsaved === unsaved) ev.unsaved = null;
+}
+/* what another machine decided since the file was last read here joins what
+   the author decides now, and the steps that lead back from it */
+function joinEvidence(name, snap, onDisk) {
+  const theirs = parseSnapshot(onDisk);
+  if (!theirs) throw new Error(`${snapshotPath(name)} is not complete: wait for the sync`);
+  const base = parseSnapshot(ev.saved)?.decisions ?? NO_DECISIONS();
+  const joined = decisions => mergedDecisions(base, decisions, theirs.decisions);
+  const decisions = joined(snap.decisions);
+  if ((theirs.refreshed ?? '') > (snap.refreshed ?? '')) {
+    Object.assign(snap, theirs);
+    clearSteps();
+  }
+  snap.decisions = decisions;
+  for (const step of [...steps, ...undone]) if (step.decisions) step.decisions = joined(step.decisions);
+  acting(proposeDays);
+}
+async function flushEvidence() {
+  if (ev.unsaved) await saveEvidence(state.current, ev.snapshot);
+  while (evidencePending) await evidenceWrites;
+}
 
-/* decisions about records and dates that are gone would only collect */
-function prunedDecisions(decisions, records, dates) {
-  const ids = new Set(records.map(r => r.id));
-  const keep = (obj, wanted) => Object.fromEntries(Object.entries(obj)
-    .filter(([key]) => wanted.has(key)));
-  return {
-    assign: keep(decisions.assign, ids),
-    ignore: decisions.ignore.filter(id => ids.has(id)),
-    same: decisions.same.filter(pair => pair.every(id => ids.has(id))),
-    links: keep(decisions.links, ids),
-    hours: keep(decisions.hours, new Set(dates)),
-    time: keep(decisions.time, new Set(dates)),
-    leave: keep(decisions.leave, new Set(dates)),
-    settled: decisions.settled,
-  };
+/* What was decided about a record stays when no source tells of it: a file
+   can be half synced, and the record comes back with the rest. A day outside
+   the Reporting period does not come back. */
+function decisionsWithin(decisions, dates) {
+  const days = new Set(dates);
+  const keep = field => Object.fromEntries(Object.entries(decisions[field]).filter(([date]) => days.has(date)));
+  return { ...decisions, hours: keep('hours'), time: keep('time'), leave: keep('leave') };
 }
 
 async function refreshEvidence({ quiet = false } = {}) {
   const name = state.current;
   if (!name || !reportWeeks(name)) return;
-  /* the rest of a half synced file can be there by now; if not, the author
-     asked to start anew */
-  if (ev.unreadable) await loadEvidence(name);
+  /* before its decisions are read there would be none to keep, and the rest
+     of a half synced file can be there by now */
+  if (!ev.ready || ev.unreadable) await loadEvidence(name);
+  if (state.current !== name || !ev.ready) return;
+  if (ev.unreadable && !confirm('The decisions about this Report cannot be read. Start anew without them?')) return;
   const sources = await readEvidenceSources();
   const dates = periodDays(name);
   const read = readEvidence({ ...sources, dates, previous: ev.snapshot });
@@ -3653,10 +3825,10 @@ async function refreshEvidence({ quiet = false } = {}) {
   clearSteps();
   ev.snapshot = {
     format: EVIDENCE_FORMAT, refreshed: new Date().toISOString(), ...read,
-    decisions: prunedDecisions(ev.snapshot?.decisions ?? NO_DECISIONS(), read.records, dates),
+    decisions: decisionsWithin(ev.snapshot?.decisions ?? NO_DECISIONS(), dates),
     proposals: ev.snapshot?.proposals ?? {},
   };
-  ev.unreadable = false;
+  Object.assign(ev, { unreadable: false, unsaved: {} });
   proposeDays();
   showNewEvidence(false);
   await saveEvidence(name, ev.snapshot);
@@ -3746,11 +3918,21 @@ function mergeAssociations(base, change) {
 
 /* each field merges into what is on disk: another Report or machine may have
    remembered something since this one opened */
-const saveAssociations = change => inTurn(async () => {
-  const next = mergeAssociations(await readJsonAt(ASSOCIATIONS_FILE, {}), change);
+async function writeAssociations(change) {
+  const next = mergeAssociations(await readJsonToChange(ASSOCIATIONS_FILE, {}), change);
   await writePath(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
-  return next;
-});
+}
+/* what the author asked to remember is owed until it is in the file */
+function saveAssociations(change) {
+  const fields = new Set([...Object.keys(ev.owed ?? {}), ...Object.keys(change)]);
+  ev.owed = Object.fromEntries([...fields].map(f => [f, { ...ev.owed?.[f], ...change[f] }]));
+  return inTurn(async () => {
+    const { owed } = ev;
+    if (!owed) return;
+    await writeAssociations(owed);
+    if (ev.owed === owed) ev.owed = null;
+  });
+}
 
 function placedEvidence() {
   const snap = ev.snapshot;
@@ -3838,32 +4020,52 @@ function freshnessLines(snap, dates) {
   return lines;
 }
 
-/* the record the author marked as the same work, if any */
-function sameWorkAs(r) {
-  const pair = ev.snapshot.decisions.same.find(ids => ids.includes(r.id));
-  return pair && ev.snapshot.records.find(o => o.id !== r.id && pair.includes(o.id));
+/* a record the author marked as the same work, if any; among: those it may be */
+function sameWorkAs(r, among = ev.snapshot.records) {
+  const same = new Set(ev.snapshot.decisions.same.filter(ids => ids.includes(r.id)).flat());
+  return among.find(o => o.id !== r.id && same.has(o.id));
+}
+
+/* what the agent may know of the records, null before the first Refresh: then
+   it reads the Capture file, which tells it nothing of what is left out */
+function promptEvidenceOf(name) {
+  if (!ev.ready) throw new Error('the Report is still being read, try again');
+  if (ev.unreadable) {
+    throw new Error('the decisions about this Report cannot be read yet: wait for the sync, or Refresh to start anew');
+  }
+  const snap = ev.snapshot;
+  if (!snap?.refreshed) {
+    if (snap?.decisions.ignore.length) throw new Error('Refresh the records first, as some are left out');
+    return null;
+  }
+  /* a Report renamed to another week still has the records of the last one */
+  const days = new Set(periodDays(name));
+  const placed = placedEvidence().filter(p => !p.ignored && days.has(p.record.date));
+  const records = placed.map(p => p.record);
+  return {
+    asOf: timeLabel(snap.refreshed), placed, links: snap.decisions.links, sameAs: r => sameWorkAs(r, records),
+  };
 }
 
 async function openPrompt() {
   if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
   if (!reportWeeks(state.current ?? '')) throw new Error('open a Report first');
   /* the agent works on the files, so they must hold the Projects named here
-     and what is planned */
+     and what is planned; they can have been synced since the author looked */
   await flushAll();
+  await settleReport();
+  await checkBacklog();
+  await takeSynced();
   const name = state.current;
   const period = reportWeeks(name);
   const weeks = period.last > period.first ? 'weeks' : 'week';
-  const snap = ev.snapshot;
   $('prompt-text').value = agentPrompt({
     file: name,
     period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
     projects: parseReport($('editor').value).projects.map(p => p.name),
     labels: ROLES.map(role => settings.labels[role]),
     backlog: isNewest(),
-    evidence: snap?.refreshed && {
-      asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
-      links: snap.decisions.links, sameAs: sameWorkAs,
-    },
+    evidence: promptEvidenceOf(name),
   });
   $('promptview').classList.add('open');
   $('prompt-copy').focus();

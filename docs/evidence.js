@@ -26,15 +26,33 @@ function durationMinutes(word) {
   return Number(m[3]) * 60 + Number(m[4]);
 }
 
+/* a time of day in minutes and back; the end of the day is 24:00 */
+const CLOCK_RE = /^(\d{1,2}):([0-5]\d)$/;
+const DAY_END = 24 * 60;
+function clockMinutes(word) {
+  const m = word.match(CLOCK_RE);
+  const minutes = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+  return minutes <= DAY_END ? minutes : NaN;
+}
+const clockText = minutes =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/* the hours of one piece of work, "14:00-15:30", as {start, end} */
+function clockRange(word) {
+  const [start, end, ...more] = word.split('-').map(clockMinutes);
+  return !more.length && start < end ? { start, end } : null;
+}
+
 function realDate(s) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/* "YYYY-MM-DD outcome [@hint] [duration]" per line; a line without a real
-   date is returned for correction, never dropped or moved to today. Equal
-   lines are separate work until the author says otherwise. */
+/* "YYYY-MM-DD outcome [@hint] [HH:MM-HH:MM or duration]" per line; a line
+   without a real date is returned for correction, never dropped or moved to
+   today. Beside the hours a duration is part of the text. Equal lines are
+   separate work until the author says otherwise. */
 function parseCapture(text) {
   const entries = [];
   const bad = [];
@@ -48,19 +66,22 @@ function parseCapture(text) {
       return;
     }
     let hint = null;
-    let minutes = null;
+    const at = words.findIndex(clockRange);
+    const hours = at < 0 ? null : clockRange(words[at]);
+    let minutes = hours && hours.end - hours.start;
     const outcome = [];
-    for (const w of words) {
+    words.forEach((w, n) => {
+      if (n === at) return;
       if (hint === null && /^@\S/.test(w)) hint = w.slice(1);
       else if (minutes === null && durationMinutes(w) !== null) minutes = durationMinutes(w);
       else outcome.push(w);
-    }
+    });
     const key = `${date} ${words.join(' ')}`;
     const nth = (seen.get(key) ?? 0) + 1;
     seen.set(key, nth);
     entries.push({
       id: `capture${nth > 1 ? nth : ''}:${key}`, kind: 'capture', origin: 'capture',
-      date, text: outcome.join(' '), hint, minutes,
+      date, text: outcome.join(' '), hint, minutes, ...hours,
     });
   });
   return { entries, bad };
@@ -69,25 +90,35 @@ function parseCapture(text) {
 /* an entry as its line in the Capture file, whatever its spacing there */
 const captureLine = record => record.id.slice(record.id.indexOf(':') + 1);
 
+/* a commit is known by as much of its hash as git writes at least; it writes
+   more as the repo grows */
+const HASH_LENGTH = 7;
+
+/* times: the minutes of the day a record is known by; a helper of an earlier
+   release tells none. Sessions of one day with the same first words are one
+   record with the times of all, as nothing else tells them apart */
 function summaryRecords(machine, summary) {
   const out = [];
   for (const c of summary.commits || []) {
     out.push({
-      id: `commit:${c.repo}:${c.hash}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
-      date: c.date, repo: c.repo, hash: c.hash, text: c.subject,
+      id: `commit:${c.repo}:${c.hash.slice(0, HASH_LENGTH)}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
+      date: c.date, repo: c.repo, hash: c.hash, text: c.subject, ...(c.time ? { times: [clockMinutes(c.time)] } : {}),
     });
   }
+  const sessions = new Map();
   for (const s of summary.sessions || []) {
     for (const date of s.dates) {
       /* without the session's first date, which moves with the helper's window */
-      out.push({
-        id: `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`,
-        kind: 'session', origin: `${machine}:sessions:${s.tool}`,
-        date, repo: s.repo, tool: s.tool, text: s.first,
+      const id = `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`;
+      const { times = [] } = sessions.get(id) ?? {};
+      const all = [...new Set([...times, ...(s.times?.[date] ?? []).map(clockMinutes)])].sort((a, b) => a - b);
+      sessions.set(id, {
+        id, kind: 'session', origin: `${machine}:sessions:${s.tool}`,
+        date, repo: s.repo, tool: s.tool, text: s.first, ...(all.length ? { times: all } : {}),
       });
     }
   }
-  return out;
+  return [...out, ...sessions.values()];
 }
 
 const originMachine = origin => origin.slice(0, origin.indexOf(':'));
@@ -121,18 +152,19 @@ function readEvidence({ capture, summaries, dates, previous }) {
   for (const { machine, summary } of summaries) {
     machines[machine] = { written: summary.written, window: summary.window };
     const all = summaryRecords(machine, summary);
-    const start = summary.window?.first ?? '';
+    const { first: start, last: end } = summary.window;
     for (const source of summary.sources || []) {
       const origin = `${machine}:${source.kind}:${source.name}`;
-      const read = all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start);
+      const read = all.filter(r => r.origin === origin && period.has(r.date) && r.date >= start && r.date <= end);
       records.push(...read);
       if (source.status !== 'ok') {
         /* records: what one unreadable repo beside others left readable */
         keep(origin, { unreadable: source.reason || 'unreadable', records: read.length });
         continue;
       }
-      /* the summary no longer speaks for dates before its window */
-      records.push(...kept(origin).filter(r => r.date < start));
+      /* the summary no longer speaks for dates before its window, and an
+         earlier one that sync brings back does not for those after it */
+      records.push(...kept(origin).filter(r => r.date < start || r.date > end));
       origins[origin] = { available: summary.written, window: start };
     }
   }
@@ -179,13 +211,30 @@ function matchProject(word, projects, { canonical = n => n, remembered = {} } = 
   return prefix.length === 1 ? { project: prefix[0], how: 'prefix' } : { candidates: prefix };
 }
 
-/* hours: date -> working minutes the author gave a short day, time off (0)
-   or a worked weekend day; time: date -> Project -> minutes the author gave
+/* out: the repos and working directories that are not for this Report, with
+   what is recorded there later; hours: date -> working minutes the author
+   gave a short day, time off (0) or a worked weekend day; time: date -> Project -> minutes the author gave
    it that day; leave: date -> kind of leave -> minutes; settled: Project ->
    the Days it had when the author confirmed the week as the board showed it */
 const NO_DECISIONS = () => ({
-  assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
+  assign: {}, ignore: [], out: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
 });
+
+/* the decisions of two machines as one: base is what both began with, and what
+   only one of them changed is as that one left it. mine wins the rest */
+function mergedDecisions(base, mine, theirs) {
+  const entries = v => (Array.isArray(v) ? v.map(item => [JSON.stringify(item), item]) : Object.entries(v));
+  const merged = field => {
+    const [was, my, their] = [base, mine, theirs].map(d => new Map(entries(d[field])));
+    const equal = key => JSON.stringify(my.get(key)) === JSON.stringify(was.get(key));
+    const all = [...new Set([...my.keys(), ...their.keys()])]
+      .map(key => [key, (equal(key) ? their : my).get(key)]).filter(([, v]) => v !== undefined);
+    return Array.isArray(mine[field]) ? all.map(([, item]) => item) : Object.fromEntries(all);
+  };
+  return Object.fromEntries(Object.keys(NO_DECISIONS()).map(field => [field, merged(field)]));
+}
+
+const inPlaceLeftOut = (record, decisions) => record.kind !== 'capture' && decisions.out.includes(record.repo);
 
 /* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
 function placeRecords(records, projects, decisions, associations, canonical) {
@@ -198,6 +247,7 @@ function placeRecords(records, projects, decisions, associations, canonical) {
         ? { record, project: chosen, reason: 'your assignment' }
         : { record, candidates: [], note: `assigned to ${chosen}, which is not a Project here` };
     }
+    if (inPlaceLeftOut(record, decisions)) return { record, ignored: true };
     if (record.kind === 'capture') {
       /* a missing hint is not evidence for whichever Project was active */
       if (!record.hint) return { record, candidates: [] };
@@ -235,15 +285,66 @@ function workDay(date) {
   };
 }
 
+const RUN_GAP = 90;
+const RUN_STEP = 15;
+/* a commit ends the work it is about */
+const COMMIT_LEAD = 20;
+/* the author's hours are round: a commit or session this near is within them */
+const ENTRY_SLACK = 20;
+
+/* the Capture entry whose hours have all that is known of an untimed record */
+function entryAround(record, entries) {
+  const [first, ...more] = (record.times ?? []).map(at =>
+    entries.find(e => at >= e.start - ENTRY_SLACK && at <= e.end + ENTRY_SLACK));
+  return first && more.every(Boolean) ? first : null;
+}
+
+/* one Project's day by the clock: the stretches in which its records without
+   a duration follow one another, outside the hours of its Capture entries:
+   [{start, end, marks: [{at, record}]}] */
+function workRuns(records) {
+  const entries = records.filter(r => r.start != null);
+  const marks = records.filter(r => r.minutes == null).flatMap(record => (record.times ?? [])
+    .filter(at => !entryAround({ times: [at] }, entries)).map(at => ({ at, record }))).sort((a, b) => a.at - b.at);
+  const runs = [];
+  for (const mark of marks) {
+    if (runs.length && mark.at - runs.at(-1).at(-1).at <= RUN_GAP) runs.at(-1).push(mark);
+    else runs.push([mark]);
+  }
+  return runs.map(all => {
+    const lead = all[0].record.kind === 'commit' ? COMMIT_LEAD : 0;
+    const last = all.at(-1).at + (all.at(-1).record.kind === 'commit' ? 0 : RUN_STEP);
+    const start = Math.max(0, Math.min(DAY_END - 2 * RUN_STEP, Math.floor((all[0].at - lead) / RUN_STEP) * RUN_STEP));
+    const end = Math.min(DAY_END, Math.max(start + 2 * RUN_STEP, Math.ceil(last / RUN_STEP) * RUN_STEP));
+    return { start, end, marks: all };
+  });
+}
+
 /* records the author marked as the same work count once: the group's
    longest recorded duration, or untimed work when none has one. Under two
-   Projects they are two pieces of work, or one of them would be nowhere. */
+   Projects they are two pieces of work, or one of them would be nowhere.
+   What was committed or written during an entry's hours is that entry's work,
+   unless the author said what it belongs with. */
 function workGroups(placed, sameWork) {
   const parent = new Map(placed.map(p => [p.record.id, p.record.id]));
   const project = new Map(placed.map(p => [p.record.id, p.project ?? null]));
-  const root = id => (parent.get(id) === id ? id : root(parent.get(id)));
-  for (const [a, b] of sameWork) {
-    if (parent.has(a) && parent.has(b) && project.get(a) === project.get(b)) parent.set(root(a), root(b));
+  const root = id => ((parent.get(id) ?? id) === id ? id : root(parent.get(id)));
+  for (const pair of sameWork) {
+    const [a, b] = pair.map(root);
+    /* one that no source tells of now still joins the others */
+    if (a === b || (project.has(a) && project.has(b) && project.get(a) !== project.get(b))) continue;
+    parent.set(a, b);
+    if (!project.has(b) && project.has(a)) project.set(b, project.get(a));
+  }
+  const together = Map.groupBy(placed, p => root(p.record.id));
+  const paired = new Set([...together.values()].filter(all => all.length > 1).flat().map(p => p.record.id));
+  const days = Map.groupBy(placed.filter(p => p.project), p => `${p.record.date} ${p.project}`);
+  for (const day of days.values()) {
+    const entries = day.map(p => p.record).filter(r => r.start != null);
+    for (const { record } of day.filter(p => p.record.minutes == null && !paired.has(p.record.id))) {
+      const entry = entryAround(record, entries);
+      if (entry) parent.set(record.id, entry.id);
+    }
   }
   const groups = new Map();
   for (const p of placed) {

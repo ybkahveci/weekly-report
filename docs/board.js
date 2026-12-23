@@ -1,8 +1,8 @@
 /*
  * board: the week board, where a Report's time is read and settled.
  *
- * Draws the open Report's per-date estimate as blocks of time in Project
- * colors, and the Projects with their Days below them. It takes every
+ * Accounts for the open Report's dates, asks where work belongs, and shows
+ * the Projects with their Days; hours.js draws the days. It takes every
  * figure from evidence.js and every change goes through the Report's text
  * and the Evidence snapshot, so nothing on the board is state of its own
  * except what is chosen and how it is shown.
@@ -15,7 +15,9 @@
 
 /* what is chosen and how the board is shown
    at: the Project chosen on the strip; week: which week of the Report, from 0
-   sel: the chosen block, or 'few' for the small places asked about together
+   day: the date a narrow window shows; weekend: its empty days are unfolded
+   sel: the chosen block, or 'few' for the small places asked about together;
+     run: the one of its stretches that is meant, {id, start}, or null
    free: the days whose empty time is asked about; amount: how many minutes of
      it, or null for all; leave: the kind of leave that waits for its Project
    kinds: the kinds of leave to offer; alone: small places to ask about singly
@@ -28,7 +30,7 @@
    before: the text an edit is about to replace; acting: a step changes it;
    holding: a step is between its files, see holding() */
 const bd = {
-  at: 0, week: 0, sel: null, free: [], amount: null, leave: null, kinds: null, alone: new Set(),
+  at: 0, week: 0, day: null, weekend: false, sel: null, run: null, free: [], amount: null, leave: null, kinds: null, alone: new Set(),
   side: 'records', pane: null, markdown: false, role: null, open: new Set(), folded: null,
   before: null, acting: false, holding: false,
 };
@@ -43,8 +45,6 @@ function draw(el, html) {
 }
 
 const COLORS = 8;
-/* pixels per minute: an eight-hour day is 240 tall */
-const BLOCK_SCALE = 0.5;
 
 /* a Project's color follows its name through every Report; new names take
    the colors used least so far */
@@ -60,7 +60,7 @@ function projectColors(names) {
   /* a heading being typed is a new name with every key */
   if (Object.keys(fresh).length && document.activeElement !== $('editor')) {
     ev.associations = { ...ev.associations, colors };
-    saveAssociations({ colors: fresh }).catch(e => setStatus('Colors not kept: ' + e.message));
+    inTurn(() => writeAssociations({ colors: fresh })).catch(e => setStatus('Colors not kept: ' + e.message));
   }
   return colors;
 }
@@ -111,11 +111,12 @@ function canDecide() {
 
 /* one change of the decisions, with everything that follows from it.
    associations: what to remember for every Report, {field: {key: value}};
-   the step has already written: capture, the lines added to that file or
-   taken out, {added, removed}; backlog, where this change takes it back;
-   held: it is the step that others wait for */
+   the step has already written: capture, the lines changed in that file,
+   [[was, is, at]]; timer, {from, to}, what Undo makes of the running one;
+   backlog, where this change takes it back; held: it is the step that others
+   wait for */
 async function takeStep(label, change, associations = null, made = {}) {
-  const { capture = null, backlog, held = false } = made;
+  const { capture = null, timer = null, backlog, held = false } = made;
   if (bd.holding && !held) {
     const file = state.current;
     moving = moving.then(() => sameReport(file) && takeStep(label, change, associations, made));
@@ -124,7 +125,7 @@ async function takeStep(label, change, associations = null, made = {}) {
   }
   if (!canDecide()) return;
   if (!ev.snapshot) ev.snapshot = NO_SNAPSHOT();
-  steps.push({ ...momentNow(label), capture, backlog });
+  steps.push({ ...momentNow(label), capture, timer, backlog });
   undone.length = 0;
   acting(() => {
     reopening(() => {
@@ -164,15 +165,20 @@ function acting(fn) {
 async function keepStep(associations) {
   /* another Report may be open by the time the associations are written */
   const [file, snap] = [state.current, ev.snapshot];
+  if (snap) ev.unsaved = {};
   let kept = true;
+  const failed = e => setStatus('Save failed: ' + e.message);
+  /* one that cannot be written does not keep the other from it */
+  const remembering = associations && saveAssociations(associations).then(() => null, e => e);
   try {
-    if (associations) await saveAssociations(associations);
     if (snap) await saveEvidence(file, snap);
     else await flushSave();
   } catch (e) {
     kept = false;
-    setStatus('Save failed: ' + e.message);
+    failed(e);
   }
+  const e = await remembering;
+  if (e) failed(e);
   /* the Email warns about the Days due, which can change without the text */
   if (state.current === file && state.renderedText === $('editor').value) {
     await refresh().catch(e => setStatus('Render failed: ' + e.message));
@@ -234,26 +240,28 @@ function associationsBetween(from, to) {
   return Object.keys(change).length ? change : null;
 }
 
+/* the last change first, so each finds its line where it left it */
+const takenBack = capture => capture.map(([was, is, at]) => [is, was, at]).reverse();
 async function moveInTime(from, to) {
   const moment = from.at(-1);
   if (!moment || !ev.ready) return;
-  const { capture } = moment;
+  const { timer } = moment;
   const file = state.current;
-  let aliases, backlog;
+  let aliases, backlog, capture;
   const done = [];
   try {
+    if (timer) {
+      await swapTimer(timer);
+      done.unshift(() => swapTimer({ from: timer.to, to: timer.from }));
+    }
     if (moment.backlog) {
       if (!backlogShown()) throw new Error('a newer Report has the Backlog now');
       await settleReport();
       await flushBacklog();
     }
-    if (capture?.added) {
-      await removeCapture(capture.added);
-      done.unshift(() => appendCapture(capture.added));
-    }
-    if (capture?.removed) {
-      await appendCapture(capture.removed);
-      done.unshift(() => removeCapture(capture.removed));
+    if (moment.capture) {
+      capture = (await changeCapture(takenBack(moment.capture))).done;
+      done.unshift(() => changeCapture(takenBack(capture)));
     }
     if (moment.aliases) {
       aliases = await changeAliases(moment.aliases);
@@ -278,8 +286,7 @@ async function moveInTime(from, to) {
   if (!sameReport(file)) return;
   from.pop();
   const step = {
-    ...momentNow(moment.label), aliases, backlog,
-    capture: capture && { added: capture.removed, removed: capture.added },
+    ...momentNow(moment.label), aliases, backlog, capture, timer: timer && { from: timer.to, to: timer.from },
   };
   to.push(step);
   const associations = associationsBetween(ev.associations, moment.associations);
@@ -302,56 +309,63 @@ async function moveInTime(from, to) {
 const sameReport = file => state.current === file && ev.ready;
 
 /* while a step is between two files, typing would be part of neither text: it
-   waits and goes where the caret is afterwards. The caret stays, as the next
-   key can be about its line, and a click that follows typing waits too, as it
-   can choose another Project */
-const typed = { field: null, text: '', project: null, click: null };
+   waits and goes where the caret of its field is afterwards. That caret
+   stays, as the next key can be about its line, but another field can be
+   written in. A click that follows typing waits too, as it can choose
+   another Project */
+const held = { typed: [], click: null };
 const chosen = () => ({ at: bd.at, of: heads().length, name: heads()[bd.at]?.name });
 /* also when it has another name now */
 const sameProject = (a, b) => a.name === b.name || (a.at === b.at && a.of === b.of);
 async function holding(run) {
   bd.holding = true;
   try {
-    await run();
+    return await run();
   } finally {
     bd.holding = false;
-    const { field, text, project, click } = typed;
-    Object.assign(typed, { field: null, text: '', project: null, click: null });
-    if (text && field.isConnected && sameProject(project, chosen())) {
-      replaceRange(field, field.selectionStart, field.selectionEnd, text);
+    const { typed, click } = held;
+    Object.assign(held, { typed: [], click: null });
+    for (const { field, text, project } of typed) {
+      if (text && field.isConnected && sameProject(project, chosen())) {
+        replaceRange(field, field.selectionStart, field.selectionEnd, text);
+      }
     }
     if (click?.isConnected) click.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   }
 }
+const isText = el => !!el.matches?.('textarea');
 function holdTyping(e) {
-  if (!bd.holding || !e.target.matches?.('textarea')) return;
+  if (!bd.holding || !isText(e.target)) return;
   e.preventDefault();
   e.stopPropagation();
-  typed.field = e.target;
-  typed.project ??= chosen();
-  typed.text += e.inputType === 'insertLineBreak' ? '\n' : e.data ?? '';
+  let part = held.typed.find(part => part.field === e.target);
+  if (!part) held.typed.push(part = { field: e.target, text: '', project: chosen() });
+  if (e.inputType === 'deleteContentBackward') part.text = part.text.replace(/.$/su, '');
+  else part.text += e.inputType === 'insertLineBreak' ? '\n' : e.data ?? '';
 }
 function holdClick(e) {
-  if (!bd.holding || !typed.text) return;
+  if (!bd.holding || !held.typed.length || isText(e.target)) return;
   e.preventDefault();
   e.stopPropagation();
-  typed.click = e.target;
+  held.click = e.target;
 }
 function holdCaret(e) {
-  if (!bd.holding || !e.target.matches?.('textarea')) return;
-  if (e.type === 'mousedown' || /^(Arrow|Home|End|Page|Tab)/.test(e.key)) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
+  if (!bd.holding || !isText(e.target)) return;
+  const stays = e.type === 'mousedown' ? e.target === document.activeElement || held.typed.some(part => part.field === e.target)
+    : /^(Arrow|Home|End|Page|Tab)/.test(e.key);
+  if (!stays) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.target.focus();
 }
 
 /* pressed twice, the second waits for the first */
 let moving = Promise.resolve();
 function travel(from, to) {
   moving = moving.then(() => {
-    const { backlog, capture, aliases } = from.at(-1) ?? {};
+    const { backlog, capture, aliases, timer } = from.at(-1) ?? {};
     const go = () => moveInTime(from, to);
-    return backlog || capture || aliases ? holding(go) : go();
+    return backlog || capture || aliases || timer ? holding(go) : go();
   }).catch(e => setStatus('Not undone: ' + e.message));
 }
 const undoStep = () => travel(steps, undone);
@@ -449,11 +463,23 @@ function answerPlaces(project) {
   renderBoard();
 }
 
+/* a repo's answer holds for what is recorded there later as well, unless its
+   other records are at home in a Project: then it is about these alone */
 function leaveOutPlaces() {
-  const asked = askedPlaces(openPlaces(placedEvidence()));
+  const placed = placedEvidence();
+  const asked = askedPlaces(openPlaces(placed));
   if (!asked.length) return;
-  const ids = asked.flatMap(p => p.records.map(r => r.id));
-  takeStep(`${plural(ids.length, 'record')} left out of this Report`, d => { d.ignore.push(...ids); });
+  const { assign } = ev.snapshot.decisions;
+  const atHome = place => placed.some(p => p.project && placeOf(p.record) === place && !assign[p.record.id]);
+  const places = asked.filter(p => p.records[0].kind !== 'capture' && !atHome(p.place)).map(p => p.place);
+  const ids = asked.filter(p => !places.includes(p.place)).flatMap(p => p.records.map(r => r.id));
+  const what = asked.length > 1 ? `${asked.length} places` : places[0] ?? plural(ids.length, 'record');
+  takeStep(`${what} left out of this Report`, d => {
+    d.ignore.push(...ids);
+    d.out = [...new Set([...d.out, ...places])];
+    /* an exception made earlier would hold against the answer */
+    for (const { records } of asked) for (const r of records) delete d.assign[r.id];
+  });
   askNext();
   renderBoard();
 }
@@ -471,16 +497,18 @@ const STEP = 15;
 function stretched(c, project, by) {
   const mine = c.blocks.filter(b => b.project && !b.leave);
   const i = mine.findIndex(b => b.project === project);
-  const near = [mine[i + 1], mine[i - 1]].find(b => b?.minutes);
+  /* what an entry says stays as it is */
+  const least = b => Math.max(STEP, notedMinutes(b));
+  const near = [mine[i + 1], mine[i - 1]].find(b => b && restMinutes(b) > 0.5);
   const empty = emptyMinutes(c);
-  let to = Math.max(STEP, Math.round((mine[i].minutes + by) / STEP) * STEP);
+  let to = Math.max(least(mine[i]), Math.round((mine[i].minutes + by) / STEP) * STEP);
   const change = to - mine[i].minutes;
   const gives = near && (change > empty || (change < 0 && !empty));
   if (!gives) return { [project]: to };
   let left = near.minutes - (change > 0 ? change - empty : change);
-  if (left < STEP) {
-    to -= STEP - left;
-    left = STEP;
+  if (left < least(near)) {
+    to -= least(near) - left;
+    left = least(near);
   }
   return { [project]: to, [near.project]: left };
 }
@@ -494,6 +522,10 @@ const columnOf = id => boardNow().find(c => c.date === id.split('|')[0]);
 const setTime = (d, date, minutes) => { d.time[date] = { ...d.time[date], ...minutes }; };
 
 function nudge(by) {
+  if (noteOf(bd.sel)) {
+    stretchNote(by);
+    return;
+  }
   const project = projectOf(bd.sel);
   if (!project) return;
   const c = columnOf(bd.sel);
@@ -590,10 +622,9 @@ function removeLeave(id) {
    whether its label is there; without labels all of its text is the work */
 function workLines(lines, section) {
   const labels = [];
-  let fence = false;
+  const isCode = codeScan();
   for (let i = section.start + 1; i < section.end; i++) {
-    if (FENCE_RE.test(lines[i])) fence = !fence;
-    const m = fence || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
+    const m = isCode(lines[i]) || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
     if (m) labels.push([i, labelRole(m[1])]);
   }
   const at = labels.findIndex(([, role]) => role === 'this week');
@@ -617,13 +648,15 @@ function withBullet(report, index, bullet) {
   else lines.splice(first, 0, `${settings.labels['this week']}:`, ...bullet, '');
   return lines.join('\n');
 }
-/* a record whose words are there already adds none */
+/* a record whose words are there already adds none; true when it added one */
 function addBullet(index, text) {
   const ed = $('editor');
   const { lines, sections } = splitSections(ed.value);
   const { first, last } = workLines(lines, sections[index]);
   const words = lines.slice(first, last).map(l => l.replace(/^\s*[-*+]\s+/, '').trim().toLowerCase());
-  if (!words.includes(text.toLowerCase())) setText(ed, withBullet(ed.value, index, [`- ${text}`]));
+  if (words.includes(text.toLowerCase())) return false;
+  setText(ed, withBullet(ed.value, index, [`- ${text}`]));
+  return true;
 }
 
 function removeBullet(index, text) {
@@ -639,86 +672,31 @@ function removeBullet(index, text) {
 
 /* what was typed about empty time, in the capture command's own notation,
    goes to a Project; without a Project it goes to the one it hints at */
-async function fillEmpty(typed, project) {
+function fillEmpty(typed, project) {
   if (!canDecide()) return;
   const dates = boardNow().filter(c => bd.free.includes(c.date));
-  const [entry] = parseCapture(`${dates[0].date} ${typed.trim() || '-'}`).entries;
-  const names = currentEstimate().heads.map(h => h.name);
-  const to = project ?? (entry.hint && matchProject(entry.hint, names).project) ?? catchAll();
+  const { start = null, end = null, minutes, text, project: hinted } = readTyped(typed);
+  const to = project ?? hinted ?? catchAll();
   if (!to) {
     setStatus('Pick a Project for it below');
     return;
   }
   const given = new Map(dates.map(c =>
-    [c, entry.minutes ?? Math.min(bd.amount ?? Infinity, emptyMinutes(c))]));
-  const text = typed.trim() ? entry.text : '';
+    [c.date, minutes ?? Math.min(bd.amount ?? Infinity, emptyMinutes(c))]));
   const days = dates.map(c => workDay(c.date).label).join(', ');
   Object.assign(bd, { free: [], amount: null, sel: null, at: projectIndex(to), side: 'records' });
   if (!text) {
     takeStep(`${days} went to ${to}`, d => {
       for (const c of dates) {
         const had = c.blocks.find(b => b.project === to && !b.leave)?.minutes ?? 0;
-        setTime(d, c.date, { [to]: had + given.get(c) });
+        setTime(d, c.date, { [to]: had + given.get(c.date) });
       }
     });
     return;
   }
-  const lines = dates.map(c => `${c.date} @${hintKey(to)} ${durationText(given.get(c))} ${text}`);
-  const file = state.current;
-  let entries;
-  try {
-    entries = await appendCapture(lines);
-  } catch (e) {
-    setStatus('Not written: ' + e.message);
-    return;
-  }
-  if (!sameReport(file)) return;
-  takeStep(`${days}: ${text}, under ${to}`, d => {
-    const { origins, records } = ev.snapshot;
-    /* a Refresh meanwhile has read the new lines itself */
-    const known = new Set(records.map(r => r.id));
-    ev.snapshot.records = [...records, ...entries.filter(r => !known.has(r.id))]
-      .sort((a, b) => a.date.localeCompare(b.date));
-    origins.capture = {
-      available: new Date().toISOString(),
-      records: ev.snapshot.records.filter(r => r.kind === 'capture').length,
-    };
-    for (const r of entries) d.links[r.id] = text;
-    /* set time replaces what is recorded, so it has to grow with it */
-    for (const [c, minutes] of given) {
-      if (to in (d.time[c.date] ?? {})) setTime(d, c.date, { [to]: d.time[c.date][to] + minutes });
-    }
-    addBullet(projectIndex(to), text);
-  }, null, { capture: { added: lines } });
-}
-
-/* takes a Capture entry out of the file, the board and the text */
-async function removeNote(record) {
-  if (!canDecide()) return;
-  const line = captureLine(record);
-  const project = placedEvidence().find(p => p.record.id === record.id)?.project;
-  const file = state.current;
-  try {
-    await removeCapture([line]);
-  } catch (e) {
-    setStatus('Not removed: ' + e.message);
-    return;
-  }
-  if (!sameReport(file)) return;
-  bd.sel = null;
-  takeStep('Note removed', d => {
-    const link = d.links[record.id];
-    ev.snapshot.records = ev.snapshot.records.filter(r => r.id !== record.id);
-    delete d.links[record.id];
-    delete d.assign[record.id];
-    d.same = d.same.filter(ids => !ids.includes(record.id));
-    const used = Object.values(d.links).includes(link);
-    if (link && project && !used) removeBullet(projectIndex(project), link);
-    const day = d.time[record.date];
-    if (!(project in (day ?? {}))) return;
-    if (day[project] > (record.minutes ?? 0)) day[project] -= record.minutes ?? 0;
-    else delete day[project];
-  }, null, { capture: { removed: [line] } });
+  takeNotes(`${days}: ${text}, under ${to}`, dates.map(({ date }) => ({
+    next: { date, start, end, minutes: given.get(date), project: to, text, link: true },
+  })));
 }
 
 /* chooses an empty day, or takes it out of the days chosen together */
@@ -752,10 +730,9 @@ function projectFields(lines, section) {
     return first === last ? { first: from, last: from } : { first, last };
   };
   const labels = [];
-  let fence = false;
+  const isCode = codeScan();
   for (let i = top; i < section.end; i++) {
-    if (FENCE_RE.test(lines[i])) fence = !fence;
-    const m = fence || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
+    const m = isCode(lines[i]) || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
     if (m) labels.push({ at: i, role: labelRole(m[1]), inline: m[2].trim() });
   }
   const clean = labels.length && !labels.some(l => l.inline) &&
@@ -794,11 +771,9 @@ function backlogOf(project) {
 /* what the file holds of a text still being typed. A heading would start
    another Project, which one space before it prevents */
 function storedPlan(value) {
-  let fence = false;
-  return EMPTY_BULLET_RE.test(value) ? '' : storedText(value).split('\n').map(line => {
-    if (FENCE_RE.test(line)) fence = !fence;
-    return !fence && line.startsWith('## ') ? ` ${line}` : line;
-  }).join('\n');
+  const isCode = codeScan();
+  return EMPTY_BULLET_RE.test(value) ? '' : storedText(value).split('\n')
+    .map(line => (!isCode(line) && line.startsWith('## ') ? ` ${line}` : line)).join('\n');
 }
 
 function typeBacklog(value) {
@@ -940,8 +915,9 @@ const boardField = () => $('bfields').querySelector(`textarea[data-role="${bd.ro
    rest of the Report */
 function storedText(value) {
   const lines = value.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '').split('\n');
-  const fences = lines.filter(l => FENCE_RE.test(l));
-  if (fences.length % 2) lines.push(fences.at(-1).trim().slice(0, 3));
+  const isCode = codeScan();
+  lines.forEach(line => isCode(line));
+  if (isCode.open) lines.push(isCode.open);
   return lines.join('\n');
 }
 
@@ -1095,10 +1071,7 @@ function workCount(lines, section) {
 function putIn(record) {
   const project = placedEvidence().find(p => p.record.id === record.id)?.project;
   if (!project) return;
-  takeStep('Put in the text: reword it as you like', d => {
-    d.links[record.id] = record.text;
-    addBullet(projectIndex(project), record.text);
-  });
+  takeStep('Put in the text: reword it as you like', d => putWords(d, record.id, project, record.text));
 }
 
 /* ------------------------------------------------------------- confirming */
@@ -1175,55 +1148,18 @@ function showPending() {
   renderBoard();
 }
 
-/* a day's edge follows the pointer; the whole drag is one step */
-function startStretch(e) {
-  const id = e.target.closest('.bk').dataset.id;
-  const c = columnOf(id);
-  const project = projectOf(id);
-  if (!ev.snapshot) return;
-  e.preventDefault();
-  const before = momentNow(`${project} on ${workDay(c.date).label}`);
-  let last = 0;
-  Object.assign(bd, { sel: id, at: projectIndex(project) });
-  const move = m => {
-    const by = Math.round((m.clientY - e.clientY) / BLOCK_SCALE / STEP) * STEP;
-    if (by === last) return;
-    last = by;
-    acting(() => {
-      Object.assign(ev.snapshot, structuredClone({ decisions: before.decisions, proposals: before.proposals }));
-      setText($('editor'), before.text);
-      if (by) reopening(() => setTime(ev.snapshot.decisions, c.date, stretched(c, project, by)));
-      proposeDays();
-    });
-  };
-  const stop = () => {
-    removeEventListener('pointermove', move);
-    removeEventListener('pointerup', stop);
-    removeEventListener('pointercancel', stop);
-    renderBoard();
-    if (!last) return;
-    steps.push(before);
-    undone.length = 0;
-    say(before.label);
-    keepStep();
-  };
-  addEventListener('pointermove', move);
-  addEventListener('pointerup', stop);
-  addEventListener('pointercancel', stop);
-}
-
-/* a Project's whole day goes to another. Where the author set either time,
-   the other Project gets both as they were shown */
+/* a Project's day goes to another, without its entries, which are moved one by
+   one. Where the author set either time, the other Project gets both as they
+   were shown */
 function moveBlock(id, project) {
   const [date] = id.split('|');
-  const records = boardRecords(id);
-  const from = projectOf(id);
-  const both = columnOf(id).blocks.filter(b => !b.leave && [from, project].includes(b.project));
+  const { blocks } = columnOf(id);
+  const [mine, other] = [projectOf(id), project].map(name => blocks.find(b => !b.leave && b.project === name));
   takeStep(`${workDay(date).label} moved to ${project}`, d => {
-    for (const r of records) d.assign[r.id] = project;
-    if (!both.some(b => b.set)) return;
-    const { [from]: moved, ...rest } = d.time[date];
-    d.time[date] = { ...rest, [project]: both.reduce((sum, b) => sum + b.minutes, 0) };
+    for (const r of mine.records) if (!isNote(r)) d.assign[r.id] = project;
+    if (!mine.set && !other?.set) return;
+    const { [mine.project]: moved, ...rest } = d.time[date];
+    d.time[date] = { ...rest, [project]: (other?.minutes ?? 0) + restMinutes(mine) };
   });
 }
 
@@ -1330,68 +1266,22 @@ function gist(records) {
 /* the figure a Project stands at: its heading's, or the estimate's */
 const daysOf = (h, proposals) => h.days ?? proposals[h.name]?.days ?? null;
 
-const LINE = 17;
 const placeName = b => (b.records[0].kind === 'capture' ? b.records[0].text : b.place);
 
-/* as many lines as the block has room for, the last one counting the rest */
-function blockLines({ records, names }, room) {
+/* what a block is about in one line, the end of it counting the rest */
+const GISTS = 3;
+function gistLine({ records, names }) {
   const lines = names?.length > 1 ? names.map(name => ({ label: null, records: [{ text: name }] })) : gist(records);
-  const shown = lines.length > room ? lines.slice(0, Math.max(0, room - 1)) : lines;
+  const shown = lines.length > GISTS ? lines.slice(0, GISTS - 1) : lines;
   const rest = lines.slice(shown.length).reduce((s, l) => s + l.records.length, 0);
-  const html = shown.map(l => (l.label
-    ? `${esc(l.label)} <b>${l.records.length}</b>` : esc(l.records[0].text)));
-  if (rest && room) html.push(`<i>${shown.length ? `and ${rest} more` : plural(rest, 'record')}</i>`);
-  return html.map(l => `<span class="bkl">${l}</span>`).join('');
+  return [...shown.map(l => (l.label ? `${l.label} ${l.records.length}` : l.records[0].text)),
+    ...(rest ? [`and ${rest} more`] : [])].join(', ');
 }
 
 /* a Project's block whose work has no time: nothing was left of the day, or
    it was a weekend, and only the author knows */
 const asksTime = b => Boolean(b.project && !b.leave && !b.minutes);
 const ANSWERS = [60, 120, 240];
-
-function blockHtml(b, colors) {
-  const name = b.leave ?? b.project ?? placeName(b);
-  const height = asksTime(b) ? 70 : Math.max(24, Math.round(b.minutes * BLOCK_SCALE));
-  const tall = height >= 58;
-  /* a long name takes a second line where there is one */
-  const room = Math.max(0, Math.floor((height - (tall && name.length > 22 ? 42 : 24)) / LINE));
-  const cls = ['bk', b.project ? '' : 'raw', b.leave ? 'away' : isSure(b) ? 'sure' : '', tall ? 'tall' : '',
-    asksTime(b) ? 'asks' : '', b.id === bd.sel ? 'on' : ''].filter(Boolean).join(' ');
-  return `<div class="${cls}" data-id="${esc(b.id)}" style="height:${height}px` +
-    `${b.project ? `;--t:var(--c${colors[b.project] + 1})` : ''}">` +
-    `<button class="bhit" aria-pressed="${b.id === bd.sel}" title="${esc(b.records.map(r => r.text).join('\n'))}">` +
-    `<span class="bkh"><span class="bkn">${esc(name)}</span><span class="bkt">${timeText(b)}</span></span>` +
-    `${asksTime(b) ? '' : b.leave ? `<span class="bkl"><i>counts under ${esc(b.project ?? 'no Project')}</i></span>`
-      : blockLines(b, room)}</button>` +
-    (asksTime(b) ? `<div class="bask"><span>How long was it?</span>${ANSWERS.map(m =>
-      `<button data-took="${m}">${durationText(m)}</button>`).join('')}</div>`
-      : b.project && !b.leave ? '<i class="bgrip" title="Drag to give it more or less time"></i>' : '') + '</div>';
-}
-
-const DAY_LENGTHS = [480, 360, 240, 120];
-
-function columnHtml(c, colors) {
-  const day = workDay(c.date);
-  const [weekday, number] = day.label.split(' ');
-  const late = day.weekday && c.date > today();
-  const empty = emptyMinutes(c);
-  const on = bd.free.includes(c.date) ? ' on' : '';
-  const free = late && !c.minutes ? `<button class="bfree late${on}" data-free="${c.date}">Still to come` +
-    '<small>leave planned?</small></button>'
-    : empty >= 15 ? `<button class="bfree${on}" data-free="${c.date}" ` +
-      `style="height:${Math.max(26, empty * BLOCK_SCALE)}px"><b>${durationText(empty)}</b> empty` +
-      '<small>what was it?</small></button>' : '';
-  const length = dayLength(c.date);
-  const lengths = [...new Set([...DAY_LENGTHS, length])].sort((a, b) => b - a);
-  const over = day.weekday && c.minutes > length + 0.5
-    ? `<span class="bover" title="More than the day's ${durationText(length)}">${durationText(c.minutes)}</span>` : '';
-  return `<section class="bcol${day.weekday && !late ? '' : ' we'}" data-date="${c.date}">` +
-    `<h2><span>${weekday} <b>${number}</b></span>${over}${day.weekday && !(late && !c.minutes)
-      ? `<select title="How long you worked that day" aria-label="Working time on ${day.label}">${lengths.map(m =>
-        `<option value="${m}"${m === length ? ' selected' : ''}>${m ? durationText(m) : 'off'}</option>`).join('')}</select>`
-      : ''}</h2>` +
-    `<div class="bstack">${c.blocks.map(b => blockHtml(b, colors)).join('')}${free}</div></section>`;
-}
 
 const RECORD_ICONS = {
   commit: '<circle cx="8" cy="8" r="3"/><path d="M1 8h4M11 8h4"/>',
@@ -1401,7 +1291,8 @@ const RECORD_ICONS = {
 
 function recordHtml(r, withPlace, out = false) {
   const used = Boolean(ev.snapshot.decisions.links[r.id]);
-  const meta = [used ? 'in the text' : '', sameWorkAs(r) ? 'counted once' : '', r.minutes == null ? '' : durationText(r.minutes),
+  const meta = [used ? 'in the text' : '', sameWorkAs(r) ? 'counted once' : '',
+    r.start == null ? '' : `${clockText(r.start)}–${clockText(r.end)}`, r.minutes == null ? '' : durationText(r.minutes),
     withPlace && r.repo ? r.repo : ''].filter(Boolean).join(' · ');
   return `<div class="brec" data-record="${esc(r.id)}">` +
     `<svg viewBox="0 0 16 16" aria-hidden="true">${RECORD_ICONS[r.kind]}</svg>` +
@@ -1416,6 +1307,7 @@ const SHOWN = 4;
 function recordsHtml(name, dates) {
   const days = dates.map(c => ({ ...c, block: c.blocks.find(b => b.project === name && !b.leave) }))
     .filter(c => c.block);
+  const note = noteOf(bd.sel);
   const withPlace = new Set(days.flatMap(c => c.block.records.map(r => r.repo)).filter(Boolean)).size > 1;
   const fold = (id, label, count, records) => {
     const open = bd.open.has(id);
@@ -1430,7 +1322,7 @@ function recordsHtml(name, dates) {
     const rest = lines.filter(l => !l.label && l.records[0].kind !== 'capture').map(l => l.records[0]);
     const shown = rest.length > SHOWN + 2 ? rest.slice(0, SHOWN) : rest;
     const more = rest.slice(shown.length);
-    return `<div class="bday${c.block.id === bd.sel ? ' on' : ''}"><h3>${workDay(c.date).label}</h3>` +
+    return `<div class="bday${c.block.id === bd.sel || c.block.records.includes(note) ? ' on' : ''}"><h3>${workDay(c.date).label}</h3>` +
       notes.map(l => recordHtml(l.records[0], withPlace)).join('') +
       folds.map(l => fold(`${c.block.id}|${l.label}`, l.label,
         plural(l.records.length, l.records[0].kind), l.records)).join('') +
@@ -1447,6 +1339,20 @@ function leftOutHtml() {
   return `<button class="bfold" data-fold="out" aria-expanded="${open}"><span>Left out</span>` +
     `<span class="brm">${plural(out.length, 'record')}</span></button>` +
     (open ? `<div class="bin">${out.map(r => recordHtml(r, true, true)).join('')}</div>` : '');
+}
+
+/* one record of a place left out: the others read so far stay out, and the
+   place is asked about again */
+function countAgain(record) {
+  const others = placedEvidence().filter(p => p.ignored && p.record.kind !== 'capture' && p.record.repo === record.repo)
+    .map(p => p.record.id);
+  takeStep('Counted again', d => {
+    if (inPlaceLeftOut(record, d)) {
+      d.out = d.out.filter(place => place !== record.repo);
+      d.ignore = [...new Set([...d.ignore, ...others])];
+    }
+    d.ignore = d.ignore.filter(id => id !== record.id);
+  });
 }
 
 /* each kind of right side has its own width, in percent */
@@ -1528,6 +1434,11 @@ function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
 const KEY = '<span class="bkey"><i class="sure"></i>recorded or set by you</span>' +
   '<span class="bkey"><i></i>≈ estimated from records</span><span class="bkey"><i class="raw"></i>no Project yet</span>';
 
+const moveSelect = (names, project, title) => `<select data-move title="${title}"><option value="">Move to…</option>${
+  names.filter(n => n !== project).map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
+/* the notes of a block that say no time, so they are no blocks of their own */
+const looseNotes = b => b.records.filter(r => r.kind === 'capture' && !isNote(r));
+
 /* the line under the board: the question, what is chosen, or the key */
 function lineHtml(asked, chosen, names, dates) {
   if (bd.leave) {
@@ -1563,6 +1474,13 @@ function lineHtml(asked, chosen, names, dates) {
         : `all ${records.length} records go`} there, now and in later weeks.`) +
       '</span><span class="grow"></span><button data-out>Not for the Report</button>';
   }
+  if (chosen?.note) {
+    const { note, project } = chosen;
+    return `<b>${workDay(note.date).label}, ${esc(project)}: ${durationText(note.minutes)}</b>` +
+      `<span class="bwords">${esc(note.text)}</span><span class="grow"></span>` +
+      '<button data-by="-15">− 15m</button><button data-by="15">+ 15m</button>' +
+      `<button data-unnote>Remove the note</button>${moveSelect(names, project, 'Give this entry to another Project')}`;
+  }
   if (chosen?.b.leave) {
     const { b, date } = chosen;
     return `<b>${workDay(date).label}, ${esc(b.leave)}: ${timeText(b)}</b><span>counts under ${esc(b.project ?? 'no Project')}` +
@@ -1577,9 +1495,8 @@ function lineHtml(asked, chosen, names, dates) {
     return `<b>${workDay(date).label}, ${esc(b.project)}: ${timeText(b) || 'no time yet'}</b>` +
       `<span>${how}</span><span class="grow"></span>` +
       '<button data-by="-15">− 15m</button><button data-by="15">+ 15m</button>' +
-      (b.records.filter(r => r.kind === 'capture').length === 1 ? '<button data-unnote>Remove the note</button>' : '') +
-      `<select data-move title="Give this day's records to another Project"><option value="">Move to…</option>${
-        names.filter(n => n !== b.project).map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
+      (looseNotes(b).length === 1 ? '<button data-unnote>Remove the note</button>' : '') +
+      moveSelect(names, b.project, 'Give this day\'s records to another Project');
   }
   const { notices } = sourceNotes();
   const read = ev.snapshot?.refreshed
@@ -1605,7 +1522,9 @@ function renderBoard() {
   $('bprev').disabled = here < 1;
   $('bnext').disabled = here < 0 || here >= order.length - 1;
   if (!weeks) {
-    for (const id of ['bspan', 'bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold', 'bpadd']) $(id).hidden = true;
+    for (const id of ['bspan', 'bdays', 'bweek', 'bline', 'bband', 'bmain', 'bconfirm', 'bfold', 'bpadd', 'timer', 'note']) {
+      $(id).hidden = true;
+    }
     $('bnote').textContent = '';
     for (const id of ['btotal', 'bstrip', 'btabs', 'brecords']) draw($(id), '');
     $('pwrap').classList.remove('records');
@@ -1615,8 +1534,10 @@ function renderBoard() {
   }
   if (bd.file !== file) {
     Object.assign(bd, {
-      file, at: 0, week: 0, sel: null, free: [], leave: null, kinds: null, alone: new Set(), open: new Set(), folded: null,
+      file, at: 0, week: 0, day: null, weekend: false, sel: null, free: [], leave: null, kinds: null, alone: new Set(),
+      open: new Set(), folded: null,
     });
+    closeForm();
     /* read ahead, so the choices do not move under the pointer later */
     readLeaveKinds().then(kinds => {
       bd.kinds = kinds;
@@ -1634,16 +1555,17 @@ function renderBoard() {
   const shown = every.filter(c => workDay(c.date).weekday || c.blocks.length);
   const weekOf = date => Math.floor(every.findIndex(c => c.date === date) / 7);
   /* a question or a choice brings its own week up */
-  const chosenDate = every.find(c => c.blocks.some(b => b.id === bd.sel && b.id !== 'few'))?.date;
-  if (chosenDate && bd.shownFor !== bd.sel) bd.week = weekOf(chosenDate);
-  bd.shownFor = bd.sel;
-  const dates = shown.filter(c => weekOf(c.date) === bd.week);
+  const chosenDate = every.find(c => c.date === bd.sel?.split('|')[0])?.date;
+  const shows = `${bd.sel}@${bd.run?.start}`;
+  const chose = chosenDate && bd.shownFor !== shows;
+  if (chose) Object.assign(bd, { week: weekOf(chosenDate), day: chosenDate });
+  bd.shownFor = shows;
+  const dates = every.filter(c => weekOf(c.date) === bd.week);
   draw($('bspan'), spanHtml(every, weeks));
   $('bpadd').hidden = false;
-  $('bweek').style.gridTemplateColumns = dates
-    .map(c => `minmax(0, ${workDay(c.date).weekday ? 1 : 0.78}fr)`).join(' ');
-  draw($('bweek'), dates.map(c => columnHtml(c, colors)).join(''));
-  const chosen = every.flatMap(c => c.blocks.filter(b => (b.project || b.leave) && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
+  renderWeek(dates, colors);
+  const note = noteOf(bd.sel);
+  const chosen = note ? { note, project: noteFrom(note).project } : every.flatMap(c => c.blocks.filter(b => (b.project || b.leave) && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
   bd.free = bd.free.filter(date => shown.some(c => c.date === date && freeMinutes(c)));
   const asking = asked.length > 0 || bd.free.length > 0;
   $('bline').classList.toggle('ask', asking);
@@ -1664,7 +1586,10 @@ function renderBoard() {
   $('bconfirm').hidden = settled || !places.length;
   $('bnote').textContent = settled ? '' : uncounted(every);
   $('bweek').hidden = $('bline').hidden = folded && !asking;
+  $('bdays').hidden = $('bweek').hidden;
   $('bspan').hidden = $('bweek').hidden || every.length <= 7;
+  settleWeek(dates, chose);
+  renderTimer();
   $('bband').hidden = !folded || asking;
   draw($('bband'), bandHtml(shown, colors));
   $('bfold').textContent = folded ? 'Show the week' : 'Hide the week';
@@ -2056,10 +1981,12 @@ async function openWeekList() {
 }
 
 /* a block leads to its Project and, in the list, to its day */
-function chooseBlock(id) {
+function chooseBlock(id, start = null) {
   bd.sel = bd.sel === id ? null : id;
+  bd.run = start === null ? null : { id, start };
   bd.free = [];
-  const name = projectOf(bd.sel);
+  const note = noteOf(bd.sel);
+  const name = note ? noteFrom(note).project : projectOf(bd.sel);
   if (name) Object.assign(bd, { at: projectIndex(name), side: 'records' });
   renderBoard();
   document.querySelector('#brecords .bday.on')?.scrollIntoView({ block: 'nearest' });
@@ -2137,59 +2064,6 @@ function openRecordMenu(anchor, record) {
   ]);
 }
 
-/* a block dropped on a Project of the strip goes there */
-function startBlockDrag(e) {
-  if (e.target.closest('.bgrip')) {
-    startStretch(e);
-    return;
-  }
-  const block = e.target.closest('.bk');
-  if (!block || e.button || e.target.closest('.bask')) return;
-  const from = { x: e.clientX, y: e.clientY };
-  let ghost = null;
-  const under = m => document.elementsFromPoint(m.clientX, m.clientY)
-    .map(n => n.closest('#bstrip .bp')).find(Boolean);
-  const move = m => {
-    if (!ghost) {
-      if (Math.hypot(m.clientX - from.x, m.clientY - from.y) < 7) return;
-      ghost = block.cloneNode(true);
-      ghost.classList.add('ghost');
-      ghost.style.width = `${block.offsetWidth}px`;
-      document.body.append(ghost);
-      $('bstrip').classList.add('drop');
-    }
-    ghost.style.left = `${m.clientX - 40}px`;
-    ghost.style.top = `${m.clientY - 14}px`;
-    const hot = under(m);
-    for (const b of $('bstrip').children) b.classList.toggle('hot', b === hot);
-  };
-  const stop = m => {
-    removeEventListener('pointermove', move);
-    removeEventListener('pointerup', stop);
-    removeEventListener('pointercancel', stop);
-    if (!ghost) return;
-    ghost.remove();
-    $('bstrip').classList.remove('drop');
-    /* the click that ends a drag is not a choice */
-    addEventListener('click', c => c.stopPropagation(), { capture: true, once: true });
-    setTimeout(() => dispatchEvent(new Event('click')));
-    const to = m.type === 'pointerup' && under(m);
-    if (!to) { renderBoard(); return; }
-    const name = parseHeading(splitSections($('editor').value).sections[to.dataset.at].name).name;
-    if (projectOf(block.dataset.id)) {
-      moveBlock(block.dataset.id, name);
-      bd.sel = null;
-    } else {
-      bd.sel = block.dataset.id;
-      answerPlaces(name);
-    }
-    renderBoard();
-  };
-  addEventListener('pointermove', move);
-  addEventListener('pointerup', stop);
-  addEventListener('pointercancel', stop);
-}
-
 /* the records of a Project's block */
 function boardRecords(id) {
   const date = id.split('|')[0];
@@ -2198,18 +2072,22 @@ function boardRecords(id) {
 
 /* the block beside the chosen one: dx columns along, dy blocks down */
 function moveChoice(dx, dy) {
-  const cols = [...$('bweek').children].map(c => [...c.querySelectorAll('.bk')].map(b => b.dataset.id));
-  let col = cols.findIndex(c => c.includes(bd.sel));
-  let row = col < 0 ? 0 : cols[col].indexOf(bd.sel) + dy;
+  const cols = [...$('bweek').children].map(c => [...c.querySelectorAll('.bk[data-id]')]);
+  const chosen = b => b.classList.contains('on');
+  let col = cols.findIndex(c => c.some(chosen));
+  let row = col < 0 ? 0 : cols[col].findIndex(chosen) + dy;
   if (col < 0) [col, dx] = [-1, 1];
   if (dx) {
     do col += dx; while (cols[col] && !cols[col].length);
   }
   if (!cols[col]) return;
   row = Math.max(0, Math.min(row, cols[col].length - 1));
-  if (cols[col][row] === bd.sel) return;
+  const block = cols[col][row];
+  if (chosen(block)) return;
   bd.sel = null;
-  chooseBlock(cols[col][row]);
+  chooseBlock(block.dataset.id, runStart(block));
+  /* Enter is about the block now, no longer about the button last pressed */
+  document.activeElement.blur();
 }
 
 const MOVES = {
@@ -2232,18 +2110,31 @@ function boardKeydown(e) {
     moveProject(bd.at, e.key === 'ArrowLeft' ? -1 : 1);
     return;
   }
-  if (mod || e.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) || e.target.closest('#bmenu')) return;
-  if (e.key === 'Escape') {
+  if (mod || e.altKey || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) ||
+    e.target.closest('#bmenu, #note, #timer')) return;
+  const note = noteOf(bd.sel);
+  const [dx, dy] = MOVES[e.key] ?? [];
+  if (e.key === 'Escape' && !$('note').hidden) closeForm();
+  else if (e.key === 'Escape') {
     Object.assign(bd, { sel: null, free: [], leave: null });
     renderBoard();
     $('bmain').focus();
+  } else if (/^[1-9]$/.test(e.key) && note) {
+    const to = heads()[e.key - 1];
+    if (to && to.state !== 'malformed') giveNote(to.name);
   } else if (/^[1-9]$/.test(e.key)) chooseProject(e.key - 1);
+  else if (e.key === 'Enter' && bd.sel && e.target === document.body) openBlock(bd.sel);
+  else if (e.key === 'Delete' && note) removeNote(note);
+  else if (e.key === 'n') newNoteNow();
+  else if (e.key === 's') pressTimer();
   else if (e.key === 'x') leaveOutPlaces();
   else if (e.key === 'u') undoStep();
   else if (e.key === 'i') writeText();
   else if (e.key === 'b') foldBacklog();
   else if (/^[-+=]$/.test(e.key)) nudge(e.key === '-' ? -STEP : STEP);
-  else if (MOVES[e.key]) moveChoice(...MOVES[e.key]);
+  else if (e.shiftKey && note && dy) shiftNote(STEP * dy);
+  else if (e.shiftKey && note && dx) shiftNoteDay(dx);
+  else if (MOVES[e.key]) moveChoice(dx, dy);
   else return;
   e.preventDefault();
 }
@@ -2263,7 +2154,6 @@ function initBoard() {
     Object.assign(bd, { week: Number(b.dataset.week), sel: null });
     renderBoard();
   });
-  $('bweek').addEventListener('pointerdown', startBlockDrag);
   $('bmain').addEventListener('click', () => {
     if ($('bmain').dataset.does === 'copy') copyNow();
     else if ($('bmain').dataset.does === 'confirm') confirmWeek();
@@ -2296,7 +2186,9 @@ function initBoard() {
       renderBoard();
     } else if (b.dataset.leave) takeLeave(b.dataset.leave);
     else if ('unleave' in b.dataset) removeLeave(bd.sel);
-    else if ('unnote' in b.dataset) removeNote(boardRecords(bd.sel).find(r => r.kind === 'capture'));
+    else if ('unnote' in b.dataset) {
+      removeNote(noteOf(bd.sel) ?? boardRecords(bd.sel).find(r => r.kind === 'capture' && !isNote(r)));
+    }
     else if (b.dataset.alone) {
       bd.alone.add(b.dataset.alone);
       const place = openPlaces(placedEvidence()).find(p => p.place === b.dataset.alone);
@@ -2317,6 +2209,10 @@ function initBoard() {
   $('bline').addEventListener('change', e => {
     if (!('move' in e.target.dataset) || !e.target.value) return;
     const { value } = e.target;
+    if (noteOf(bd.sel)) {
+      giveNote(value);
+      return;
+    }
     moveBlock(bd.sel, value);
     bd.sel = null;
     renderBoard();
@@ -2389,13 +2285,22 @@ function initBoard() {
       chooseFree(free.dataset.free);
       return;
     }
+    if (e.target.closest('[data-shut]')) {
+      bd.weekend = true;
+      renderBoard();
+      return;
+    }
+    if (e.target.closest('[data-keepday]')) {
+      keepRuns(e.target.closest('.bcol').dataset.date);
+      return;
+    }
     const b = e.target.closest('.bk');
     const took = Number(e.target.closest('[data-took]')?.dataset.took);
     if (took) {
       const [date] = b.dataset.id.split('|');
       const project = projectOf(b.dataset.id);
       takeStep(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
-    } else if (b && !e.target.closest('.bgrip')) chooseBlock(b.dataset.id);
+    } else clickHours(e);
   });
   $('bweek').addEventListener('change', e => {
     const date = e.target.closest('.bcol').dataset.date;
@@ -2429,9 +2334,11 @@ function initBoard() {
     } else if ('put' in b.dataset) putIn(record);
     else if ('more' in b.dataset) openRecordMenu(b, record);
     else if ('restore' in b.dataset) {
-      takeStep('Counted again', d => { d.ignore = d.ignore.filter(id => id !== record.id); });
+      countAgain(record);
     }
   });
+  initHours();
+  initTimer();
   bd.markdown = localStorage.getItem('boardmarkdown') === '1';
   applySides();
 }

@@ -8,8 +8,9 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, caretAfter, editor, field, insertAfter, leaveOut, openBoardWith, openFile, openText, openWith,
-  readStored, record, refreshBoard, reload, remembered, removeStored, renameReport, summaryJson, writeStored,
+  boardMenu, caretAfter, editor, expectOpen, failWrite, field, holdWrite, insertAfter, leaveOut, openBoardWith,
+  openFile, openText, openWith, readStored, record, refreshBoard, reload, remembered, removeStored, renameReport,
+  summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---
@@ -240,4 +241,121 @@ test('typing and undoing in a Report never read leaves no snapshot behind', asyn
   await expect(editor(page)).toHaveValue(REPORT);
   await settle(page);
   await expect(readStored(page, SNAPSHOT)).rejects.toThrow();
+});
+
+const ignored = async page => (await stored(page, SNAPSHOT))?.decisions.ignore;
+const ADC_ID = 'commit:alpha:a1a1a1a';
+const NOTE_ID = 'capture:2026-12-15 @alpha 2h bench bring-up';
+/* as another machine does it while this one is not looked at */
+async function decideElsewhere(page, change) {
+  const theirs = await stored(page, SNAPSHOT);
+  change(theirs);
+  await writeStored(page, { [SNAPSHOT]: JSON.stringify(theirs) });
+}
+const canLeave = page => page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+test('a decision joins those another machine made meanwhile, and Undo takes back only it', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await decideElsewhere(page, ({ decisions }) => decisions.ignore.push(ADC_ID));
+  await leaveOut(page, 'bench bring-up');
+  await expect(leftOut(page)).toHaveText('Left out2 records');
+  await expect.poll(() => ignored(page)).toEqual([NOTE_ID, ADC_ID]);
+  await page.keyboard.press('Control+z');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await expect.poll(() => ignored(page)).toEqual([ADC_ID]);
+});
+
+test('Undo of typing keeps what another machine decided', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await field(page, 'this week').fill('- Something else');
+  await decideElsewhere(page, ({ decisions }) => {
+    decisions.ignore.push(ADC_ID);
+    decisions.time['2026-12-16'] = { Beta: 120 };
+  });
+  await page.keyboard.press('Control+z');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await expect.poll(() => ignored(page)).toEqual([ADC_ID]);
+  expect((await stored(page, SNAPSHOT)).decisions.time).toEqual({ '2026-12-16': { Beta: 120 } });
+});
+
+test('what another machine read later comes with its decisions', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  await decideElsewhere(page, theirs => {
+    theirs.refreshed = '2099-01-01T00:00:00.000Z';
+    theirs.records.push({ ...theirs.records.find(r => r.id === ADC_ID), id: 'commit:alpha:b2b2b2b', hash: 'b2b2b2b', text: 'Tune the AGC' });
+  });
+  await leaveOut(page, 'bench bring-up');
+  await expect(record(page, 'Tune the AGC')).toBeVisible();
+  await expect.poll(() => ignored(page)).toEqual([NOTE_ID]);
+  expect((await stored(page, SNAPSHOT)).records).toHaveLength(3);
+});
+
+test('a decision that could not be written stays, warns who leaves and is written later', async ({ page }) => {
+  await openBoardWith(page, { ...FILES, '2026-W50.md': REPORT.replace('week: 51', 'week: 50') });
+  await failWrite(page, '2026-W51.json');
+  await leaveOut(page, 'Bring up the ADC');
+  await expect(page.locator('#status')).toHaveText('Save failed: disk full');
+  expect(await ignored(page)).toEqual([]);
+  expect(await canLeave(page)).toBe(false);
+
+  /* another Report opens once it is written */
+  await failWrite(page, '2026-W51.json');
+  await page.locator('#bprev').click();
+  await expect(page.locator('#status')).toHaveText('Open failed: disk full');
+  await expectOpen(page, '2026-W51.md');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+
+  await focus(page);
+  await expect.poll(() => ignored(page)).toEqual([ADC_ID]);
+  await expect.poll(() => canLeave(page)).toBe(true);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+});
+
+test('a Refresh before the decisions are read waits for them', async ({ page }) => {
+  await openBoardWith(page, { ...FILES, '2026-W50.md': REPORT.replace('week: 51', 'week: 50') });
+  await leaveOut(page, 'Bring up the ADC');
+  await expect.poll(() => ignored(page)).toEqual([ADC_ID]);
+  await page.locator('#bprev').click();
+  await expectOpen(page, '2026-W50.md');
+  await slow(page, '2026-W51.json');
+  await page.locator('#bnext').click();
+  await expectOpen(page, '2026-W51.md');
+  await refreshBoard(page);
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  expect(await ignored(page)).toEqual([ADC_ID]);
+});
+
+test('a backup has the decision that is still being written', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  const resume = await holdWrite(page, '2026-W51.json');
+  await leaveOut(page, 'Bring up the ADC');
+  await boardMenu(page, 'Storage');
+  const download = page.waitForEvent('download');
+  await page.click('#st-export');
+  await resume();
+  const zip = await (await download).path();
+  await expect.poll(() => ignored(page)).toEqual([ADC_ID]);
+  const kept = await readStored(page, SNAPSHOT);
+  await removeStored(page, SNAPSHOT);
+  page.on('dialog', d => d.accept());
+  await page.setInputFiles('#importzip', zip);
+  await expect(page.locator('#st-msg')).toHaveText(/^Imported/);
+  expect(await readStored(page, SNAPSHOT)).toBe(kept);
+});
+
+test('a decision on its way stays in its own folder', async ({ page }) => {
+  await openBoardWith(page, FILES);
+  const resume = await holdWrite(page, '2026-W51.json');
+  await leaveOut(page, 'Bring up the ADC');
+  await leaveOut(page, 'bench bring-up');
+  await writeStored(page, { '2026-W51.md': REPORT.replace('Alpha', 'Gamma') }, 'other-folder');
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('other-folder');
+  });
+  await boardMenu(page, 'Storage');
+  await page.click('#st-folder');
+  await resume();
+  await expect(editor(page)).toHaveValue(/Gamma/);
+  expect((await ignored(page)).toSorted()).toEqual([NOTE_ID, ADC_ID].toSorted());
+  await expect(readStored(page, SNAPSHOT, 'other-folder')).rejects.toThrow();
 });

@@ -51,7 +51,9 @@ function withBacklogText(file, who, text) {
   const { lines, sections } = splitSections(file);
   const own = sections.filter(s => who.owns(headingName(s)));
   if (!own.length) {
-    if (lines.filter(l => FENCE_RE.test(l)).length % 2) {
+    const isCode = codeScan();
+    lines.forEach(line => isCode(line));
+    if (isCode.open) {
       throw new Error(`a code block in ${BACKLOG_FILE} is not closed`);
     }
     const gap = !file || /\n\r?\n$/.test(file) ? '' : file.endsWith('\n') ? eol : eol + eol;
@@ -122,11 +124,11 @@ const columns = line => expandTabs(line.match(/^\s*/)[0]).length;
 function planItems(text) {
   const items = [];
   let above = [];
-  let fence = false;
+  const isCode = codeScan();
   text.split('\n').forEach((line, i) => {
     const last = items.at(-1);
-    const inside = fence;
-    if (FENCE_RE.test(line)) fence = !fence;
+    const inside = isCode.open;
+    isCode(line);
     if (!inside && !line.trim()) return;
     const indent = columns(line);
     if (inside || (last && indent > last.indent && !BULLET_RE.test(line))) last.own = i + 1;
@@ -252,10 +254,8 @@ const workBullet = ({ block: [first, ...rest] }) => [FENCE_RE.test(first) ? firs
 /* in a Report a line such as "Status: waits" starts a section, unless it is a
    bullet */
 function withoutLabels(lines) {
-  let fence = false;
-  return lines.map(line => {
-    if (FENCE_RE.test(line)) fence = !fence;
-    return fence || LIST_RE.test(line) || !LABEL_RE.test(line.trim()) ? line : line.replace(/\S/, first => `- ${first}`);
-  });
+  const isCode = codeScan();
+  return lines.map(line => (isCode(line) || LIST_RE.test(line) || !LABEL_RE.test(line.trim()) ? line
+    : line.replace(/\S/, first => `- ${first}`)));
 }
 const bulleted = ({ headings, block }) => ({ headings: headings.map(bulletFirst), block: bulletFirst(block) });

@@ -63,8 +63,23 @@ test('"last fri" files Friday\'s work under that Friday', async () => {
   expect(line.slice(11)).toBe('lab session');
 });
 
+test('the hours of the work are kept', async () => {
+  expect(capture(['-d', '2026-12-18', '14:00-15:30', '@alpha', 'bench test']).status).toBe(0);
+  expect(capture(['-d', '2026-12-18', 'night run', '08:08-09:09']).status).toBe(0);
+  expect(await lines()).toEqual(['2026-12-18 14:00-15:30 @alpha bench test', '2026-12-18 night run 08:08-09:09']);
+});
+
+test('hours that end before they start or name no time record nothing', async () => {
+  for (const range of ['23:00-01:00', '14:00-14:00', '25:00-26:00', '23:00-24:01', '13:75-15:08']) {
+    const run = capture([range, '@alpha', 'bench test']);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(range);
+  }
+  expect(existsSync(file)).toBe(false);
+});
+
 test('a future date or a missing outcome records nothing', async () => {
-  for (const args of [['-d', 'tomorrow', 'planned work'], ['@alpha', '30m'], []]) {
+  for (const args of [['-d', 'tomorrow', 'planned work'], ['@alpha', '30m'], ['@alpha', '14:00-15:30'], []]) {
     const run = capture(args);
     expect(run.status).not.toBe(0);
     expect(run.stderr).not.toBe('');
@@ -100,6 +115,12 @@ test('without the setting nothing is recorded and the message names it', async (
   expect(nokey.status).toBe(1);
   expect(nokey.stderr).toContain(`${join(config, 'weekly-report', 'config')} names no Reports folder`);
   expect(existsSync(file)).toBe(false);
+});
+
+test('a comment after the folder is no part of its name', async () => {
+  await setting(`# reports = /nowhere\nreports = ${reports}   # synced\n`);
+  expect(capture(['Bench', 'work']).status).toBe(0);
+  expect(await readFile(file, 'utf8')).toMatch(/ Bench work\n$/);
 });
 
 test('the setting lives in ~/.config unless XDG_CONFIG_HOME moves it', async () => {
