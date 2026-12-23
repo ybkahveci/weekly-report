@@ -2268,9 +2268,9 @@ function jumpTo(startLine, selectLine = false) {
 
 /* an edit the editor makes itself; the board's history keeps it, as the
    browser's own does not */
-function replaceRange(ed, start, end, text) {
+function replaceRange(ed, start, end, text, caret = 'end') {
   textWillChange();
-  ed.setRangeText(text, start, end, 'end');
+  ed.setRangeText(text, start, end, caret);
   ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -2278,11 +2278,7 @@ function replaceRange(ed, start, end, text) {
 function setText(ed, text) {
   const old = ed.value;
   if (old === text) return;
-  let a = 0;
-  while (a < old.length && a < text.length && old[a] === text[a]) a++;
-  let b = 0;
-  while (b < old.length - a && b < text.length - a &&
-         old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
+  const [a, b] = sameEnds(old, text);
   replaceRange(ed, a, old.length - b, text.slice(a, text.length - b));
 }
 
@@ -2476,33 +2472,52 @@ const TOOLBAR = {
 
 /* images */
 
+const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif' };
+
 async function upload(file) {
-  const [{ current }, { at }, target] = [state, bd, textTarget()];
-  const images = await state.dir.getDirectoryHandle('images', { create: true });
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  const ext = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif' }[file.type];
+  const ext = IMAGE_TYPES[file.type];
   if (!ext) throw new Error(`unsupported image type: ${file.type}`);
-  let name = `img-${stamp}${ext}`;
-  let counter = 1;
-  while (await images.getFileHandle(name).then(() => true, () => false)) {
-    name = `img-${stamp}-${counter++}${ext}`;
-  }
-  const fh = await images.getFileHandle(name, { create: true });
-  const w = await fh.createWritable();
-  await w.write(file);
-  await w.close();
-  /* where it was meant for can be gone by now */
-  if (state.current !== current || bd.at !== at || textTarget() !== target) {
-    setStatus(`Image kept as images/${name}, but its place in the text is gone`);
-    return;
-  }
-  insertImageRef(name);
+  const ed = textTarget();
+  /* the fields are those of one Project, the Markdown has them all */
+  const place = () => [state.current, bd.markdown, ed.isConnected, ed.id || bd.at].join('|');
+  const [was, text, { selectionStart, selectionEnd }] = [place(), ed.value, ed];
+  /* one after the other: two in one second would find the same name free */
+  const name = await inTurn(async () => {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    let name = `img-${stamp}${ext}`;
+    for (let n = 1; await fileExists(`images/${name}`); n++) name = `img-${stamp}-${n}${ext}`;
+    await writePath(`images/${name}`, file);
+    return name;
+  });
+  const range = place() === was ? rangeNow(text, ed.value, selectionStart, selectionEnd) : null;
+  if (range) insertImageRef(name, ed, range);
+  else setStatus(`Image kept as images/${name}, but its place in the text is gone`);
 }
 
-function insertImageRef(name) {
-  const ed = textTarget();
+/* the ends of the one changed middle: from the start, and from the end */
+function sameEnds(old, text) {
+  const most = Math.min(old.length, text.length);
+  let a = 0;
+  while (a < most && old[a] === text[a]) a++;
+  let b = 0;
+  while (b < most - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
+  return [a, b];
+}
+
+/* where a range of the old text is in the new one, or null once that part
+   was changed */
+function rangeNow(old, text, start, end) {
+  const [a, b] = sameEnds(old, text);
+  if (end <= a) return [start, end];
+  const moved = text.length - old.length;
+  return start >= old.length - b ? [start + moved, end + moved] : null;
+}
+
+function insertImageRef(name, ed = textTarget(), [start, end] = [ed.selectionStart, ed.selectionEnd]) {
   $('imgview').classList.remove('open');
-  replaceRange(ed, ed.selectionStart, ed.selectionEnd, `![](images/${name})\n`);
+  /* the author can have gone on elsewhere in the text */
+  const there = ed.selectionStart === start && ed.selectionEnd === end;
+  replaceRange(ed, start, end, `![](images/${name})\n`, there ? 'end' : 'preserve');
 }
 
 let imgUrls = [];

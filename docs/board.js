@@ -309,10 +309,11 @@ async function moveInTime(from, to) {
 const sameReport = file => state.current === file && ev.ready;
 
 /* while a step is between two files, typing would be part of neither text: it
-   waits and goes where the caret is afterwards. The caret stays, as the next
-   key can be about its line, and a click that follows typing waits too, as it
-   can choose another Project */
-const typed = { field: null, text: '', project: null, click: null };
+   waits and goes where the caret of its field is afterwards. That caret
+   stays, as the next key can be about its line, but another field can be
+   written in. A click that follows typing waits too, as it can choose
+   another Project */
+const held = { typed: [], click: null };
 const chosen = () => ({ at: bd.at, of: heads().length, name: heads()[bd.at]?.name });
 /* also when it has another name now */
 const sameProject = (a, b) => a.name === b.name || (a.at === b.at && a.of === b.of);
@@ -322,34 +323,40 @@ async function holding(run) {
     return await run();
   } finally {
     bd.holding = false;
-    const { field, text, project, click } = typed;
-    Object.assign(typed, { field: null, text: '', project: null, click: null });
-    if (text && field.isConnected && sameProject(project, chosen())) {
-      replaceRange(field, field.selectionStart, field.selectionEnd, text);
+    const { typed, click } = held;
+    Object.assign(held, { typed: [], click: null });
+    for (const { field, text, project } of typed) {
+      if (text && field.isConnected && sameProject(project, chosen())) {
+        replaceRange(field, field.selectionStart, field.selectionEnd, text);
+      }
     }
     if (click?.isConnected) click.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   }
 }
+const isText = el => !!el.matches?.('textarea');
 function holdTyping(e) {
-  if (!bd.holding || !e.target.matches?.('textarea')) return;
+  if (!bd.holding || !isText(e.target)) return;
   e.preventDefault();
   e.stopPropagation();
-  typed.field = e.target;
-  typed.project ??= chosen();
-  typed.text += e.inputType === 'insertLineBreak' ? '\n' : e.data ?? '';
+  let part = held.typed.find(part => part.field === e.target);
+  if (!part) held.typed.push(part = { field: e.target, text: '', project: chosen() });
+  if (e.inputType === 'deleteContentBackward') part.text = part.text.replace(/.$/su, '');
+  else part.text += e.inputType === 'insertLineBreak' ? '\n' : e.data ?? '';
 }
 function holdClick(e) {
-  if (!bd.holding || !typed.text) return;
+  if (!bd.holding || !held.typed.length || isText(e.target)) return;
   e.preventDefault();
   e.stopPropagation();
-  typed.click = e.target;
+  held.click = e.target;
 }
 function holdCaret(e) {
-  if (!bd.holding || !e.target.matches?.('textarea')) return;
-  if (e.type === 'mousedown' || /^(Arrow|Home|End|Page|Tab)/.test(e.key)) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
+  if (!bd.holding || !isText(e.target)) return;
+  const stays = e.type === 'mousedown' ? e.target === document.activeElement || held.typed.some(part => part.field === e.target)
+    : /^(Arrow|Home|End|Page|Tab)/.test(e.key);
+  if (!stays) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.target.focus();
 }
 
 /* pressed twice, the second waits for the first */

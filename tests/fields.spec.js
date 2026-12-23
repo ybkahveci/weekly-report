@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  editor, field, openBoardWith, openFile, openWeek, openWith, PNG, readStored, reload, remembered, strip,
+  caretAt, editor, field, openBoardWith, openFile, openText, openWeek, openWith, PNG, readStored, reload, remembered, strip,
   summaryJson,
 } from './helpers.js';
 
@@ -201,26 +201,39 @@ test('a code block opened in a field stays in it', async ({ page }) => {
   await expect(editor(page)).toHaveValue(/- Measured\n```c\nint gain = 4;\n```\n(?!```)/);
 });
 
-test('an image goes where it was pasted, and nowhere once that is gone', async ({ page }) => {
-  const copy = '---\nweek: 51\n---\n\n## Alpha - 1 day\nThis week:\n- Text of the copy\n';
-  await openBoardWith(page, { ...FILES, '2026-W51 (1).md': copy });
-  const paste = () => page.evaluate(async bytes => {
-    const data = new DataTransfer();
-    data.items.add(new File([Uint8Array.from(bytes)], 'plot.png', { type: 'image/png' }));
-    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-  }, [...PNG]);
-  /* another Project is chosen while the file is written */
-  const before = await editor(page).inputValue();
-  await field(page, 'this week').click();
+const pasteImage = page => page.evaluate(bytes => {
+  const data = new DataTransfer();
+  data.items.add(new File([Uint8Array.from(bytes)], 'plot.png', { type: 'image/png' }));
+  document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}, [...PNG]);
+/* a pasted image waits to be written for the function returned */
+async function holdImage(page) {
   await page.evaluate(() => {
     const original = FileSystemFileHandle.prototype.createWritable;
     FileSystemFileHandle.prototype.createWritable = async function (...args) {
-      if (this.name.startsWith('img-')) await new Promise(ok => setTimeout(ok, 300));
+      if (this.name.startsWith('img-')) {
+        FileSystemFileHandle.prototype.createWritable = original;
+        await new Promise(resolve => { window.letImage = resolve; });
+      }
       return original.apply(this, args);
     };
   });
-  await paste();
+  return async () => {
+    await page.waitForFunction(() => window.letImage);
+    await page.evaluate(() => window.letImage());
+  };
+}
+
+test('an image goes where it was pasted, and nowhere once that is gone', async ({ page }) => {
+  const copy = '---\nweek: 51\n---\n\n## Alpha - 1 day\nThis week:\n- Text of the copy\n';
+  await openBoardWith(page, { ...FILES, '2026-W51 (1).md': copy });
+  /* another Project is chosen while the file is written */
+  const before = await editor(page).inputValue();
+  await field(page, 'this week').click();
+  const resume = await holdImage(page);
+  await pasteImage(page);
   await page.locator('#bstrip .bpw').nth(1).click();
+  await resume();
   await expect(page.locator('#status')).toHaveText(/^Image kept as images\/img-/);
   await expect(editor(page)).toHaveValue(before);
 
@@ -228,6 +241,44 @@ test('an image goes where it was pasted, and nowhere once that is gone', async (
   await expect(editor(page)).toHaveValue(copy);
   await editor(page).click();
   await page.keyboard.press('Control+End');
-  await paste();
+  await pasteImage(page);
   await expect(editor(page)).toHaveValue(new RegExp(`^${copy}!\\[\\]\\(images/img-`));
+});
+
+test('an image goes where it was pasted while the author writes on elsewhere', async ({ page }) => {
+  await openText(page, FILES);
+  const before = await editor(page).inputValue();
+  const resume = await holdImage(page);
+  await caretAt(editor(page), '- Ongoing');
+  await pasteImage(page);
+  await page.keyboard.type(' until May');
+  await caretAt(editor(page), '- Weekly meeting');
+  await page.keyboard.press('Shift+Home');
+  await resume();
+  await expect(editor(page)).toHaveValue(/!\[\]\(images\/img-/);
+  const text = (await editor(page).inputValue()).replace(/!\[\]\(images\/img-\d+\.png\)\n/, '<image>');
+  expect(text).toBe(before.replace('- Ongoing', '- Ongoing<image> until May'));
+  expect(await editor(page).evaluate(ed => ed.value.slice(ed.selectionStart, ed.selectionEnd))).toBe('- Weekly meeting');
+});
+
+test('an image does not take the place of what replaced its own', async ({ page }) => {
+  await openText(page, FILES);
+  const resume = await holdImage(page);
+  await caretAt(editor(page), '- Ongoing');
+  await page.keyboard.press('Shift+Home');
+  await pasteImage(page);
+  await page.keyboard.type('- Done');
+  const typed = await editor(page).inputValue();
+  await resume();
+  await expect(page.locator('#status')).toHaveText(/^Image kept as images\/img-/);
+  await expect(editor(page)).toHaveValue(typed);
+});
+
+test('two images pasted at once are two files', async ({ page }) => {
+  await openText(page, FILES);
+  await caretAt(editor(page), '- Ongoing');
+  await Promise.all([pasteImage(page), pasteImage(page)]);
+  const names = async () => [...(await editor(page).inputValue()).matchAll(/images\/(img-[\d-]+\.png)/g)].map(m => m[1]);
+  await expect.poll(async () => new Set(await names()).size).toBe(2);
+  for (const name of await names()) expect(await readStored(page, `images/${name}`)).toBe(PNG.toString());
 });
