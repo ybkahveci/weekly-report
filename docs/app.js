@@ -893,14 +893,13 @@ function nearestEarlier(files, period) {
 
 async function createReport(period) {
   await flushAll();
-  const files = await listFiles();
-  const previous = nearestEarlier(files, period);
+  const previous = nearestEarlier(await listFiles(), period);
   const name = periodFile(period);
+  const draft = scaffold(previous ? await readFile(previous) : null, periodLabel(period));
   /* a sync may have added a covering Report since the dialog looked */
-  const clash = coverageClash(files, period);
+  const clash = coverageClash(await listFiles(), period);
   if (clash) throw new Error(clash);
-  await writeFile(name, scaffold(previous ? await readFile(previous) : null,
-    periodLabel(period)));
+  await createFile(name, draft);
   await loadList(name);
   /* the first Project's work section, so typing starts there */
   const at = $('editor').value.indexOf('\n- \n');
@@ -1671,6 +1670,11 @@ async function rewriteFile(name, change) {
   }
   throw new Error(`${name} keeps changing`);
 }
+/* never in place of a file that a sync brings meanwhile */
+const createFile = (name, text) => rewriteFile(name, was => {
+  if (was !== null) throw new Error(`${name} has just appeared in the folder`);
+  return { text };
+});
 /* for a file that is written again with what was read */
 async function readJsonToChange(path, fallback) {
   const text = await readIfThere(path);
@@ -3055,8 +3059,8 @@ async function moveReport(from, to) {
   const week = weeks && weekFieldProblem(to, parseReport(state.base).meta.week) ? periodLabel(weeks) : null;
   const renamed = text => (week ? withWeekField(text, week) : text);
   const decisions = await readIfThere(snapshotPath(from));
+  await createFile(to, renamed(state.base));
   try {
-    await writeFile(to, renamed(state.base));
     if (decisions !== null) await writePath(snapshotPath(to), decisions);
     /* a deleted Report can have left its own there */
     else await removePath(snapshotPath(to)).catch(() => {});

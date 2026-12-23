@@ -257,6 +257,21 @@ test('a Rename stops for a change synced meanwhile', async ({ page }) => {
   await expect(editor(page)).toHaveValue(/- Synced/);
 });
 
+test('a Rename does not replace a Report that takes the name meanwhile', async ({ page }) => {
+  await openWith(page, { '2026-W41.md': report(41) });
+  renameTo(page, '2026-W42.md');
+  const resume = await holdWrite(page, '2026-W42.md');
+  await renameReport(page);
+  await page.waitForFunction(() => window.letWrite);
+  const theirs = `${report(42)}- From the other machine\n`;
+  await writeStored(page, { '2026-W42.md': theirs });
+  await resume();
+  await expect(status(page)).toHaveText('Rename failed: 2026-W42.md has just appeared in the folder');
+  expect(await listStored(page)).toEqual(['2026-W41.md', '2026-W42.md']);
+  expect(await readStored(page, '2026-W42.md')).toBe(theirs);
+  expect(await readStored(page, '2026-W41.md')).toBe(report(41));
+});
+
 test('a Rename that cannot take the decisions along leaves all as it was', async ({ page }) => {
   await openBoardWith(page, {
     '2026-W41.md': report(41), 'capture.txt': '2026-10-06 @alphar 2h bench\n2026-10-07 @alphar 1h trial\n',
