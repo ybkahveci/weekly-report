@@ -67,8 +67,9 @@ function projectColors(names) {
 /* ------------------------------------------------------------------- steps */
 
 /* what can be taken back, latest last, and what was: each holds the text,
-   the decisions and the associations of the moment it returns to, and what
-   the step changed in the Capture file and among the History aliases */
+   the decisions and the associations of the moment it returns to, what the
+   step changed in the Capture file and among the History aliases, and the
+   change of the Backlog that takes the step's own back */
 const steps = [];
 const undone = [];
 const TYPING_MS = 1000;
@@ -90,7 +91,7 @@ function noteTyping() {
   if (bd.acting || bd.before === null) return;
   const last = steps.at(-1);
   undone.length = 0;
-  if (!last?.typed || Date.now() - last.typed > TYPING_MS) {
+  if (!last?.typed || last.backlog || Date.now() - last.typed > TYPING_MS) {
     steps.push({ ...momentNow('typing'), text: bd.before, typed: Date.now() });
   } else {
     last.typed = Date.now();
@@ -182,8 +183,12 @@ async function moveInTime(from, to) {
   if (!moment || !ev.ready) return;
   const { capture } = moment;
   const file = state.current;
-  let aliases;
+  let aliases, backlog;
   try {
+    if (moment.backlog) {
+      await flushBacklog();
+      backlog = await changeBacklog(moment.backlog);
+    }
     if (capture?.added) await removeCapture(capture.added);
     if (capture?.removed) await appendCapture(capture.removed);
     if (moment.aliases) {
@@ -192,12 +197,14 @@ async function moveInTime(from, to) {
     }
   } catch (e) {
     setStatus('Not undone: ' + e.message);
+    /* no other step rests on what was typed in the Backlog */
+    if (moment.plan && !pausedBacklog()) from.pop();
     return;
   }
   if (!sameReport(file)) return;
   from.pop();
   to.push({
-    ...momentNow(moment.label), aliases,
+    ...momentNow(moment.label), aliases, backlog,
     capture: capture && { added: capture.removed, removed: capture.added },
   });
   const associations = associationsBetween(ev.associations, moment.associations);
@@ -620,6 +627,60 @@ const fieldText = (lines, f) => {
   return EMPTY_BULLET_RE.test(text) ? '' : text;
 };
 
+const backlogShown = () => ev.ready && bl.text !== undefined && isNewest();
+
+/* whose text in the Backlog is meant, by the Projects of this moment */
+function backlogOf(project) {
+  const names = heads().map(h => h.name);
+  const { aliases } = ev;
+  return { project, owns: name => backlogOwner(name, names, n => resolveAlias(n, aliases)) === project };
+}
+
+/* what the file holds of a text still being typed. A heading would start
+   another Project, which one space before it prevents */
+function storedPlan(value) {
+  let fence = false;
+  return EMPTY_BULLET_RE.test(value) ? '' : storedText(value).split('\n').map(line => {
+    if (FENCE_RE.test(line)) fence = !fence;
+    return !fence && line.startsWith('## ') ? ` ${line}` : line;
+  }).join('\n');
+}
+
+function typeBacklog(value) {
+  if (!backlogShown()) return;
+  const { name } = heads()[bd.at];
+  const who = backlogOf(name);
+  const edit = bl.edits.get(name) ?? { who, base: backlogText(bl.text ?? '', who), theirs: null };
+  const was = edit.mine ?? edit.base;
+  const mine = storedPlan(value);
+  if (mine !== was) {
+    notePlanTyping(who, was, mine);
+    bl.edits.set(name, { ...edit, mine });
+    scheduleBacklog();
+  }
+  renderFields();
+}
+
+/* typing in the Backlog is a step like typing in the Report. It is undone
+   only as long as the text is still what was typed */
+function notePlanTyping(who, was, mine) {
+  const swap = (from, to) => file => {
+    if (backlogText(file, who) !== from) throw new Error(`the Backlog of ${who.project} has changed since`);
+    return withBacklogText(file, who, to);
+  };
+  const last = steps.at(-1);
+  undone.length = 0;
+  if (last?.plan?.project !== who.project || Date.now() - last.typed > TYPING_MS) {
+    steps.push({ ...momentNow('typing'), plan: { project: who.project, was, file: bl.text } });
+  }
+  const step = steps.at(-1);
+  step.typed = Date.now();
+  step.backlog = {
+    edit: swap(mine, step.plan.was), back: swap(step.plan.was, mine),
+    was: { now: withBacklogText(step.plan.file ?? '', who, mine), before: step.plan.file },
+  };
+}
+
 const boardField = () => $('bfields').querySelector(`textarea[data-role="${bd.role}"]`) ??
   $('bfields').querySelector('textarea');
 
@@ -656,7 +717,10 @@ function writeField(role, value) {
 const FIELD_HINTS = {
   'this week': 'What came out of it? Write it, or put in a record.',
   status: 'Where does it stand?', upcoming: 'What is next?', text: 'What came out of it?',
+  backlog: 'What is planned for later? Your readers never see it.',
 };
+const fieldHtml = (role, label) =>
+  `<textarea data-role="${role}" rows="1" aria-label="${esc(label)}" placeholder="${esc(FIELD_HINTS[role])}"></textarea>`;
 
 /* changes a field from outside without losing the caret's place in it */
 function setFieldText(field, text) {
@@ -686,12 +750,48 @@ function renderFields() {
   const key = `${bd.file}|${bd.at}|${fields.map(f => f.role).join()}`;
   if (box.dataset.key !== key) {
     box.dataset.key = key;
-    box.innerHTML = '<h2></h2><div class="bfgrid">' + fields.map(f =>
-      `<label class="bf ${f.role.replace(' ', '-')}"><span>${esc(settings.labels[f.role] ?? 'Text')}</span>` +
-      `<textarea data-role="${f.role}" rows="1" placeholder="${esc(FIELD_HINTS[f.role])}"></textarea></label>`).join('') + '</div>';
+    box.innerHTML = '<h2></h2><div class="bfgrid">' + fields.map((f, i) => {
+      const label = settings.labels[f.role] ?? 'Text';
+      return `<div class="bf ${f.role.replace(' ', '-')}"><label><span>${esc(label)}</span>${fieldHtml(f.role, label)}</label>` +
+        `${i === fields.length - 1 ? '<div id="bbacklog"></div>' : ''}</div>`;
+    }).join('') + '</div>';
   }
   box.querySelector('h2').innerHTML = `${esc(name)}${subtitle ? ` <small>${esc(subtitle)}</small>` : ''}`;
   for (const f of fields) setFieldText(box.querySelector(`[data-role="${f.role}"]`), fieldText(lines, f));
+  renderBacklog(name);
+}
+
+/* the chosen Project's planned work, folded to one line. A text that waits
+   for the author's choice shows in any case */
+function renderBacklog(name) {
+  const box = $('bbacklog');
+  if (!backlogShown()) {
+    draw(box, '');
+    return;
+  }
+  const edit = bl.edits.get(name);
+  const text = edit?.mine ?? backlogText(bl.text ?? '', backlogOf(name));
+  const waits = (edit?.theirs ?? null) !== null;
+  const open = waits || bd.open.has('backlog');
+  /* drawn apart, so the field stays when the choice appears below it */
+  draw(box, '<div></div><div></div><div></div>');
+  const [line, write, choice] = box.children;
+  draw(line, `<button type="button" class="bfold" data-fold="backlog" aria-expanded="${open}" ` +
+    'title="Planned work for later, which your readers never see (b)">' +
+    `<span>Backlog</span><span class="brm">${countEntries(text)}</span></button>`);
+  draw(write, open ? fieldHtml('backlog', 'Backlog') : '');
+  if (open) setFieldText(write.firstChild, EMPTY_BULLET_RE.test(text) ? '' : text);
+  draw(choice, waits ? '<div class="bldisk"><p>Changed on disk too: saving paused. Copy across what you want to ' +
+    `keep, then choose a version.</p><pre>${esc(edit.theirs) || '(nothing)'}</pre>` +
+    '<button type="button" data-plan="disk">Use disk</button>' +
+    '<button type="button" data-plan="mine">Save my text</button></div>' : '');
+}
+
+function foldBacklog() {
+  if (bd.markdown || !backlogShown()) return;
+  if (!bd.open.delete('backlog')) bd.open.add('backlog');
+  renderFields();
+  $('bbacklog').querySelector('textarea')?.focus();
 }
 
 /* the caret goes into the chosen Project's text */
@@ -1769,6 +1869,7 @@ function boardKeydown(e) {
   else if (e.key === 'x') leaveOutPlaces();
   else if (e.key === 'u') undoStep();
   else if (e.key === 'i') writeText();
+  else if (e.key === 'b') foldBacklog();
   else if (/^[-+=]$/.test(e.key)) nudge(e.key === '-' ? -STEP : STEP);
   else if (MOVES[e.key]) moveChoice(...MOVES[e.key]);
   else return;
@@ -1849,7 +1950,19 @@ function initBoard() {
     renderBoard();
   });
   const fields = $('bfields');
-  fields.addEventListener('input', e => writeField(e.target.dataset.role, e.target.value));
+  fields.addEventListener('input', e => {
+    const { role } = e.target.dataset;
+    if (role === 'backlog') typeBacklog(e.target.value);
+    else writeField(role, e.target.value);
+  });
+  fields.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b?.dataset.fold) foldBacklog();
+    else if (b?.dataset.plan) {
+      chooseBacklog(heads()[bd.at].name, b.dataset.plan === 'disk')
+        .catch(err => setStatus('Failed: ' + err.message));
+    }
+  });
   fields.addEventListener('keydown', e => {
     if (e.target.matches('textarea')) editorKeydown(e);
   });

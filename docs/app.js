@@ -753,9 +753,12 @@ function copiedReport(file) {
   return name && name !== file && reportWeeks(name) ? name : null;
 }
 
+/* "backlog (1).md", "backlog-pc-conflict.md" */
+const BACKLOG_COPY_RE = /^backlog(?![a-z0-9]).*\.md$/i;
+
 function notReportReason(file) {
   if (reportWeeks(file)) return null;
-  const copy = copiedReport(file);
+  const copy = copiedReport(file) ?? (BACKLOG_COPY_RE.test(file) ? BACKLOG_FILE : null);
   if (copy) return `not a Report: looks like a copy of ${copy}`;
   const m = file.match(REPORT_NAME_RE);
   if (!m) return 'not a Report: Reports are named like 2026-W41.md';
@@ -869,7 +872,7 @@ function nearestEarlier(files, period) {
 }
 
 async function createReport(period) {
-  await flushSave();
+  await flushAll();
   const files = await listFiles();
   const previous = nearestEarlier(files, period);
   const name = periodFile(period);
@@ -1585,10 +1588,11 @@ async function idbSet(key, value) {
   });
 }
 
+/* the Reports and what else could be meant as one */
 async function listFiles() {
   const names = [];
   for await (const entry of state.dir.values()) {
-    if (entry.kind === 'file' && entry.name.endsWith('.md')) names.push(entry.name);
+    if (entry.kind === 'file' && entry.name.endsWith('.md') && entry.name !== BACKLOG_FILE) names.push(entry.name);
   }
   return names.sort().reverse();
 }
@@ -1742,7 +1746,7 @@ async function loadList(preferred) {
 }
 
 async function openReport(name) {
-  await flushSave();
+  await flushAll();
   $('histview').classList.remove('open');
   await openFile(name);
 }
@@ -1755,14 +1759,18 @@ async function openFile(name) {
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
-  $('dirty').hidden = true;
+  showDirty();
   setStatus('');
   /* until its own snapshot is read, the last Report's must not answer */
   ev.snapshot = null;
   ev.ready = false;
   clearSteps();
   showNewEvidence(false);
+  bl.text = undefined;
   renderBoard();
+  if (isNewest()) {
+    await syncBacklog().catch(e => setStatus(`${BACKLOG_FILE} cannot be read: ${e.message}`));
+  }
   await loadEvidence(name);
   checkNewEvidence().catch(() => {});
   await refresh();
@@ -1845,15 +1853,24 @@ function markSaved(text, message) {
   /* typing during the write leaves a newer autosave pending */
   if ($('editor').value !== text) return;
   state.dirty = false;
-  $('dirty').hidden = true;
+  showDirty();
   setStatus(message);
 }
+
+const showDirty = () => { $('dirty').hidden = !state.dirty && !bl.edits.size; };
 
 /* before anything that changes state.current or state.dir; refuses while
    unsaved text cannot be written, so switching away never discards it */
 async function flushSave() {
   clearTimeout(state.saveTimer);
   if (state.dirty && !await save()) throw new Error('resolve the change on disk first');
+}
+
+/* the same for all the author wrote, before another Report or folder and
+   before anyone else reads the files */
+async function flushAll() {
+  await flushSave();
+  await flushBacklog();
 }
 
 /* ------------------------------------------------------- changes on disk */
@@ -1890,7 +1907,7 @@ function loadText(text, message) {
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
-  $('dirty').hidden = true;
+  showDirty();
   setStatus(message);
   renderBoard();
   checkNewEvidence().catch(() => {});
@@ -1996,15 +2013,140 @@ async function diskAllowsExport(verb) {
   return false;
 }
 
+const SAVE_MS = 600;
+
 function scheduleSave() {
   state.dirty = true;
-  $('dirty').hidden = false;
+  showDirty();
   setStatus('…');
   renderBoard();
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(
-    () => save().catch(e => setStatus('Save failed: ' + e.message)), 600);
+    () => save().catch(e => setStatus('Save failed: ' + e.message)), SAVE_MS);
 }
+
+/* ------------------------------------------------------- the Backlog's file */
+
+/* text: the file as last read or written, null without one, undefined while
+   it is not read: for an older Report, or when that failed; edits: Project ->
+   what was typed and is not in the file yet, {who, base: the text it was
+   typed over, mine, theirs: the text on disk while the author has to choose,
+   or null} */
+const bl = { text: undefined, edits: new Map(), timer: null };
+
+async function readBacklog() {
+  try {
+    return await readFile(BACKLOG_FILE);
+  } catch (e) {
+    if (e.name === 'NotFoundError') return null;
+    throw e;
+  }
+}
+
+async function writeBacklog(text) {
+  if (text === null) await state.dir.removeEntry(BACKLOG_FILE);
+  else await writeFile(BACKLOG_FILE, text);
+  bl.text = text;
+}
+
+/* reads the file again and writes what was typed into it, except where the
+   same Project's text changed there as well */
+const syncBacklog = () => inTurn(async () => {
+  clearTimeout(bl.timer);
+  bl.text = await readBacklog();
+  let next = bl.text ?? '';
+  const written = [];
+  for (const [project, edit] of bl.edits) {
+    const theirs = backlogText(next, edit.who);
+    edit.theirs = null;
+    if (theirs === edit.mine) bl.edits.delete(project);
+    else if (theirs === edit.base) {
+      next = withBacklogText(next, edit.who, edit.mine);
+      written.push([project, edit, edit.mine]);
+    } else edit.theirs = theirs;
+  }
+  if (!written.length) return;
+  await writeBacklog(next);
+  for (const [project, edit, mine] of written) {
+    if (edit.mine === mine) bl.edits.delete(project);
+    else edit.base = mine;
+  }
+});
+
+async function saveBacklog() {
+  const typed = bl.edits.size;
+  try {
+    await syncBacklog();
+  } finally {
+    showDirty();
+    renderBoard();
+  }
+  const paused = pausedBacklog();
+  if (paused) setStatus(`The Backlog of ${paused} changed on disk too: choose which text stays`);
+  else if (typed && !state.dirty) setStatus('Saved');
+}
+
+const pausedBacklog = () => [...bl.edits].find(([, edit]) => edit.theirs !== null)?.[0];
+
+function scheduleBacklog() {
+  showDirty();
+  setStatus('…');
+  clearTimeout(bl.timer);
+  bl.timer = setTimeout(() => saveBacklog().catch(e => setStatus('Save failed: ' + e.message)), SAVE_MS);
+}
+
+async function flushBacklog() {
+  if (bl.edits.size) await saveBacklog();
+  const paused = pausedBacklog();
+  if (paused) throw new Error(`choose which Backlog of ${paused} stays first`);
+}
+
+/* as for a Report, the choice is only for the text that was shown */
+async function chooseBacklog(project, useDisk) {
+  const edit = bl.edits.get(project);
+  const shown = edit.theirs;
+  if (backlogText(await readBacklog() ?? '', edit.who) === shown) {
+    if (useDisk) bl.edits.delete(project);
+    else edit.base = shown;
+  }
+  await saveBacklog();
+}
+
+/* what a change makes of the file. {edit, back: what takes it back, both from
+   text to text; was: {now, before}, the text to return to, to the byte, while
+   nobody else has changed the file since} */
+function changedBacklog({ edit, was }, text) {
+  if (was && text === was.now) return was.before;
+  const next = edit(text ?? '');
+  return text === null && !next ? null : next;
+}
+
+/* returns the change that takes this one back */
+const changeBacklog = change => inTurn(async () => {
+  bl.text = await readBacklog();
+  const before = bl.text;
+  const now = changedBacklog(change, before);
+  if (now !== before) await writeBacklog(now);
+  return { edit: change.back, back: change.edit, was: { now, before } };
+});
+
+const isNewest = () => reportsInOrder(state.files).at(-1)?.file === state.current;
+
+/* another Report can be the newest since the author was here last */
+async function checkBacklog() {
+  if (!state.current || !ev.ready) return;
+  const { dir } = state;
+  const files = await listFiles();
+  if (dir !== state.dir) return;
+  state.files = files;
+  if (isNewest()) await saveBacklog();
+  else renderBoard();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkBacklog().catch(() => {});
+});
+window.addEventListener('focus', () => checkBacklog().catch(() => {}));
 
 /* Project headings */
 
@@ -2366,6 +2508,7 @@ async function openImagePanel() {
 
 async function start(dir) {
   state.dir = dir;
+  bl.edits.clear();
   imageCache.clear();
   $('gate').style.display = 'none';
   await loadSettings();
@@ -2408,7 +2551,7 @@ async function offerBrowserReports() {
 
 async function pickFolder() {
   const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
-  await flushSave();
+  await flushAll();
   await idbSet('dir', dir);
   await start(dir);
 }
@@ -2458,7 +2601,7 @@ function openStorage() {
 
 async function runImport(entries) {
   try {
-    await flushSave();
+    await flushAll();
     const n = await importEntries(entries);
     if (!n) return;
     await loadSettings();
@@ -2494,7 +2637,7 @@ $('importzip').addEventListener('change', async e => {
 });
 $('st-export').addEventListener('click', async () => {
   try {
-    await flushSave();
+    await flushAll();
     const n = await exportZip();
     $('st-msg').textContent = `Exported ${n} file${n === 1 ? '' : 's'}.`;
   } catch (err) {
@@ -2790,13 +2933,13 @@ async function renameReport() {
   let name = prompt('New file name:', state.current);
   if (!name || name === state.current) return;
   if (!name.endsWith('.md')) name += '.md';
-  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name)) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name) || name === BACKLOG_FILE) {
     alert('Invalid file name');
     return;
   }
   try {
     /* a pending autosave would recreate the old file after removeEntry */
-    await flushSave();
+    await flushAll();
     if (await checkDisk() !== 'same') return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
@@ -2897,7 +3040,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || evidencePending) {
+  if (state.dirty || bl.edits.size || evidencePending) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -2963,7 +3106,7 @@ document.addEventListener('keydown', e => {
   if (mod && !e.shiftKey && key === 's') {
     e.preventDefault();
     clearTimeout(state.saveTimer);
-    save().catch(err => setStatus('Save failed: ' + err.message));
+    save().then(() => bl.edits.size && saveBacklog()).catch(err => setStatus('Save failed: ' + err.message));
   }
   if (mod && e.shiftKey && key === 'c' && state.current) {
     e.preventDefault();

@@ -494,7 +494,8 @@ body.fields #edrow #edwrap { display: none; }
 .bfgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-content: start; }
 #bfields h2 { grid-column: 1 / -1; margin: 0; font-size: 16px; font-weight: 600; }
 #bfields h2 small { font-size: 14px; font-weight: 400; color: var(--muted); }
-.bf { display: block; margin-top: 8px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.bf { margin-top: 8px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.bf label { display: block; }
 .bf.this-week, .bf.text { grid-column: 1 / -1; }
 .bf textarea { display: block; width: 100%; margin-top: 2px; padding: 7px 10px; min-height: 38px; resize: none; field-sizing: content;
   font: 15px/1.5 Barlow, system-ui, sans-serif; tab-size: 4; color: var(--text); background: var(--panel-2);
@@ -503,6 +504,13 @@ body.fields #edrow #edwrap { display: none; }
 .bf textarea:hover { border-color: var(--border-2); }
 .bf textarea:focus { border-color: var(--text); }
 @container (max-width: 480px) { .bf { grid-column: 1 / -1; } }
+#bbacklog .bfold { margin-top: 4px; padding-left: 0; }
+.bldisk { margin-top: 4px; padding: 6px 10px 8px; border-left: 3px solid var(--warn); background: var(--panel-2); }
+.bldisk p { margin: 0; color: var(--warn); }
+.bldisk pre { margin: 6px 0; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4; font: 15px/1.5 Barlow, system-ui, sans-serif;
+  color: var(--text-2); }
+.bldisk button { font: inherit; margin-right: 6px; padding: 2px 10px; border: 1px solid var(--border-2); background: var(--panel);
+  color: var(--text); cursor: pointer; }
 #pwrap { display: flex; flex-direction: column; background: var(--bg); padding: 0 22px 0 6px; }
 #btabs b { font-weight: 600; }
 #brecords { display: none; }
@@ -683,6 +691,7 @@ body:has(#empty:not([hidden])) main { display: none; }
       <tr><td><kbd>u</kbd> or <kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo, time and text alike; <kbd>Ctrl</kbd>+<kbd>Y</kbd> redoes</td></tr>
       <tr><td><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd></td><td>Move the chosen Project</td></tr>
       <tr><td><kbd>i</kbd></td><td>Write the chosen Project's text</td></tr>
+      <tr><td><kbd>b</kbd></td><td>Open the chosen Project's Backlog to write in it, or fold it</td></tr>
       <tr><td><kbd>Enter</kbd> on the main button</td><td>Place, confirm or copy: whatever comes next</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd></td><td>Copy email</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save now (it also saves as you type)</td></tr>
@@ -889,6 +898,7 @@ body:has(#empty:not([hidden])) main { display: none; }
 <script src="zip.js"></script>
 <script src="evidence.js"></script>
 <script src="prompt.js"></script>
+<script src="backlog.js"></script>
 <script src="board.js"></script>
 <script src="app.js"></script>
 </body>

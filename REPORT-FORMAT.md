@@ -102,6 +102,43 @@ never reaches an Email.
 2026-W32
 ```
 
+## Backlog
+
+`backlog.md` in the Reports folder holds the Backlog: the author's planned
+work that is not under Upcoming, by Project. The editor creates it with the
+first entry, and it can be edited by hand at any time.
+
+- Each `## ` heading outside fenced code starts a Project, which no Report
+  needs to have. The Markdown lines under it are its entries, one bullet
+  each. A bullet with others nested under it, such as `- Field test:`, is a
+  heading and no entry itself.
+- A heading belongs to the Report's Project of the same name, ignoring case,
+  or to the one a History alias of that name stands for. A Days suffix is
+  ignored, so a section of an old Report can be pasted as it is.
+- Two headings for one Project read as one list. The editor joins them under
+  the first the next time it changes that list.
+- Text before the first heading is kept and belongs to no Project.
+
+Only the newest Report shows the Backlog, and an edit there rewrites only the
+section of its Project. The file is never a Report and never reaches an Email.
+
+### Backlog file
+
+```text
+Ask the lab for a slot before the field test.
+
+## Alpha receiver - 2 days
+
+- Field test:
+    - Book the range
+    - Charge the batteries
+- Second prototype
+
+## Gamma docs
+
+- Installation guide
+```
+
 ## Examples
 
 ### Confirmed Report

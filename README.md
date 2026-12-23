@@ -196,6 +196,25 @@ Report. Decisions synced from another machine appear when you come back to
 the tab. Renaming a Report carries its snapshot, and the Storage `.zip`
 export and import include `.weekly-report/`.
 
+## Backlog
+
+Work planned for later waits in the Backlog, so Upcoming holds only what
+your readers should expect next. Under the Upcoming field of the chosen
+Project a folded line shows how many entries wait; open it (`b`) and write
+as in any other field. Lines with others nested under them are headings and
+do not count. Your readers never see it: the Email is drawn from the Report
+alone.
+
+It is kept in `backlog.md` in the Reports folder, a `## Project` heading with
+its bullets under it, for any Project you like (see
+[`REPORT-FORMAT.md`](REPORT-FORMAT.md#backlog)). Edit the file by hand
+whenever you want, or paste sections of an old Report into it to start: the
+editor reads it again before it writes and when you come back to the tab,
+and changes only the Project you write in. When the same Project's text
+changed in both places, you choose which one stays.
+
+The Backlog shows in the newest Report only; older ones leave it alone.
+
 ## Agent prompt
 
 Optional; the weekly loop works without it. **Agent prompt…** in the

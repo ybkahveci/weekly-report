@@ -225,6 +225,11 @@ export const block = (page, day, name) => page.locator(`.bcol[data-date="2026-12
 /* a field of the chosen Project's text: 'this week', 'status', 'upcoming' or,
    for text without clean sections, 'text' */
 export const field = (page, role) => page.locator(`#bfields textarea[data-role="${role}"]`);
+/* unfolds the chosen Project's Backlog, the field 'backlog' */
+export async function openBacklog(page) {
+  await page.locator('#bbacklog .bfold[aria-expanded="false"]').click();
+  await expect(field(page, 'backlog')).toBeVisible();
+}
 /* each Project's figure on the strip */
 export const strip = page => page.locator('#bstrip .bp')
   .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));
