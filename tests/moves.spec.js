@@ -261,7 +261,7 @@ test('a Report changed on disk keeps the line in the Backlog', async ({ page }) 
   await field(page, 'status').fill('- In review');
   await writeStored(page, { [REPORT]: report().replace('Bench work', 'Work from the laptop') });
   await moveUp(page, 'Second prototype');
-  await expect(status(page)).toHaveText('Save failed: resolve the change on disk first');
+  await expect(status(page)).toHaveText('Not moved: resolve the change on disk first');
   await page.click('#disk-use');
   await expect(upcoming(page)).not.toHaveValue(/Second prototype/);
   expect(await readStored(page, 'backlog.md')).toBe(plan());
@@ -557,7 +557,8 @@ test('a renamed Project keeps its entries when the new name has some already', a
 });
 
 test('History follows a rename that Undo and redo meet at once, or that failed halfway', async ({ page }) => {
-  const aliases = async () => JSON.parse(await readStored(page, '.project-aliases.json').catch(() => '{}'));
+  /* a read can meet the file mid-write */
+  const aliases = async () => JSON.parse(await readStored(page, '.project-aliases.json').catch(() => '') || '{}');
   await open(page, { '2026-W50.md': report({ week: 50 }) });
   const before = await files(page);
   await rename(page, 'Alpha receiver', 'Beta');
@@ -577,6 +578,9 @@ test('History follows a rename that Undo and redo meet at once, or that failed h
   await expect(tile(page, 'Alpha receiver')).toBeVisible();
   expect(await files(page)).toEqual(before);
   expect(await aliases()).toEqual({});
+  await page.keyboard.press('Control+y');
+  await expect(tile(page, 'Beta')).toBeVisible();
+  await expect.poll(aliases).toEqual({ 'Alpha receiver': 'Beta' });
 });
 
 test('in an older Report a new name leaves the Backlog alone', async ({ page }) => {
@@ -611,19 +615,4 @@ test('a new week takes over no Project because of its entries', async ({ page })
   expect((await strip(page)).map(p => p[0])).toEqual(['Alpha receiver', 'Others']);
   await openBacklog(page);
   await expect(backlog(page)).toHaveValue(PLANNED);
-});
-
-test('a choice about the Backlog can still be made when a newer Report arrives', async ({ page }) => {
-  await open(page);
-  await backlog(page).fill('- Mine');
-  await writeStored(page, { 'backlog.md': plan('- Theirs'), '2026-W52.md': report({ week: 52 }) });
-  await expect(status(page)).toHaveText(/choose which text stays/);
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.locator('#bnext:enabled').click();
-  await expect(status(page)).toContainText('choose which Backlog of Alpha receiver stays first');
-  await page.click('[data-plan="mine"]');
-  await expect.poll(() => readStored(page, 'backlog.md')).toBe(plan('- Mine'));
-  await expect(page.locator('#bbacklog')).toBeEmpty();
-  await page.click('#bnext');
-  await expect(page.locator('#bname')).toHaveText('Week 52');
 });

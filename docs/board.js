@@ -25,11 +25,12 @@
      last written in; open: the folds the author opened
    folded: as the author left the board, or null to fold it once every
      Project is confirmed
-   before: the text an edit is about to replace; acting: a step changes it */
+   before: the text an edit is about to replace; acting: a step changes it;
+   holding: a step is between its files, see holding() */
 const bd = {
   at: 0, week: 0, sel: null, free: [], amount: null, leave: null, kinds: null, alone: new Set(),
   side: 'records', pane: null, markdown: false, role: null, open: new Set(), folded: null,
-  before: null, acting: false,
+  before: null, acting: false, holding: false,
 };
 
 /* redraws a part only when it changed: the board is drawn on every edit, and
@@ -111,8 +112,16 @@ function canDecide() {
 /* one change of the decisions, with everything that follows from it.
    associations: what to remember for every Report, {field: {key: value}};
    the step has already written: capture, the lines added to that file or
-   taken out, {added, removed}; backlog, where this change takes it back */
-async function takeStep(label, change, associations = null, { capture = null, backlog } = {}) {
+   taken out, {added, removed}; backlog, where this change takes it back;
+   held: it is the step that others wait for */
+async function takeStep(label, change, associations = null, made = {}) {
+  const { capture = null, backlog, held = false } = made;
+  if (bd.holding && !held) {
+    const file = state.current;
+    moving = moving.then(() => sameReport(file) && takeStep(label, change, associations, made));
+    await moving;
+    return;
+  }
   if (!canDecide()) return;
   if (!ev.snapshot) ev.snapshot = NO_SNAPSHOT();
   steps.push({ ...momentNow(label), capture, backlog });
@@ -185,11 +194,18 @@ async function takeStepInBoth(label, edit, change) {
   if (change?.way === 'out') changedBacklog(change, await readBacklog());
   else if (change) backlog = await changeBacklog(change);
   if (!sameReport(file)) return;
+  let text;
+  try {
+    text = edit(ed.value);
+  } catch (e) {
+    if (backlog) await changeBacklog(backlog);
+    throw e;
+  }
   const step = { ...momentNow(label), backlog };
   steps.push(step);
   undone.length = 0;
   acting(() => {
-    setText(ed, edit(ed.value));
+    setText(ed, text);
     renderBoard();
   });
   say(label);
@@ -224,23 +240,39 @@ async function moveInTime(from, to) {
   const { capture } = moment;
   const file = state.current;
   let aliases, backlog;
+  const done = [];
   try {
-    if (capture?.added) await removeCapture(capture.added);
-    if (capture?.removed) await appendCapture(capture.removed);
+    if (moment.backlog) {
+      if (!backlogShown()) throw new Error('a newer Report has the Backlog now');
+      await settleReport();
+      await flushBacklog();
+    }
+    if (capture?.added) {
+      await removeCapture(capture.added);
+      done.unshift(() => appendCapture(capture.added));
+    }
+    if (capture?.removed) {
+      await appendCapture(capture.removed);
+      done.unshift(() => removeCapture(capture.removed));
+    }
     if (moment.aliases) {
       aliases = await changeAliases(moment.aliases);
-      ev.aliases = await readAliases();
+      done.unshift(() => changeAliases(aliases));
     }
-    /* last, as it cannot be taken back a second time when another fails */
-    if (moment.backlog) {
-      await flushBacklog();
-      if (moment.backlog.way === 'out') changedBacklog(moment.backlog, await readBacklog());
-      else backlog = await changeBacklog(moment.backlog);
+    if (moment.backlog?.way === 'out') changedBacklog(moment.backlog, await readBacklog());
+    else if (moment.backlog) {
+      backlog = await changeBacklog(moment.backlog);
+      done.unshift(() => changeBacklog(backlog));
     }
+    if (aliases) ev.aliases = await readAliases();
+    if (from.at(-1) !== moment) throw new Error('the text has changed meanwhile');
   } catch (e) {
+    /* undone in part would be neither the one nor the other */
+    for (const again of done) await again().catch(() => {});
+    if (aliases) ev.aliases = await readAliases().catch(() => ev.aliases);
     setStatus('Not undone: ' + e.message);
     /* no other step rests on what was typed in the Backlog */
-    if (moment.plan && !pausedBacklog()) from.pop();
+    if (e.stale) from.pop();
     return;
   }
   if (!sameReport(file)) return;
@@ -269,10 +301,48 @@ async function moveInTime(from, to) {
    for the first must not change the second */
 const sameReport = file => state.current === file && ev.ready;
 
+/* while a step is between two files, typing would be part of neither text: it
+   waits and goes where the caret is afterwards. The caret stays, as the next
+   key can be about its line */
+const typed = { field: null, text: '' };
+async function holding(run) {
+  bd.holding = true;
+  try {
+    await run();
+  } finally {
+    bd.holding = false;
+    const { field, text } = typed;
+    Object.assign(typed, { field: null, text: '' });
+    if (text && document.activeElement === field) replaceRange(field, field.selectionStart, field.selectionEnd, text);
+  }
+}
+function holdTyping(e) {
+  if (!bd.holding || !e.target.matches?.('textarea')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  typed.field = e.target;
+  typed.text += e.inputType === 'insertLineBreak' ? '\n' : e.data ?? '';
+}
+
+function holdCaret(e) {
+  if (!bd.holding || !e.target.matches?.('textarea')) return;
+  if (e.type === 'mousedown' || /^(Arrow|Home|End|Page|Tab)/.test(e.key)) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
 /* pressed twice, the second waits for the first */
 let moving = Promise.resolve();
-const undoStep = () => { moving = moving.then(() => moveInTime(steps, undone)); };
-const redoStep = () => { moving = moving.then(() => moveInTime(undone, steps)); };
+function travel(from, to) {
+  moving = moving.then(() => {
+    const { backlog, capture, aliases } = from.at(-1) ?? {};
+    const go = () => moveInTime(from, to);
+    return backlog || capture || aliases ? holding(go) : go();
+  }).catch(e => setStatus('Not undone: ' + e.message));
+}
+const undoStep = () => travel(steps, undone);
+const redoStep = () => travel(undone, steps);
 
 /* a step that changes the Backlog waits for those before it and for what is
    typed there; one that touches none of it happens at once. failed: what the
@@ -281,17 +351,19 @@ const redoStep = () => { moving = moving.then(() => moveInTime(undone, steps)); 
 function stepWithBacklog(failed, touches, act, after = () => {}) {
   const file = state.current;
   const failing = e => setStatus(`${failed}: ${e.message}`);
-  if (!touches && !bl.edits.size) {
+  if (!touches && !bl.edits.size && !bd.holding) {
     act(file).catch(failing);
     moving = moving.then(after).catch(failing);
     return;
   }
-  moving = moving.then(async () => {
+  moving = moving.then(() => holding(async () => {
+    if (touches) await settleReport();
     await flushBacklog();
     if (!sameReport(file)) return;
+    if (touches && !backlogShown()) throw new Error('a newer Report has the Backlog now');
     await act(file);
     await after();
-  }).catch(failing);
+  })).catch(failing);
 }
 
 const TOAST_MS = 6000;
@@ -696,15 +768,14 @@ const fieldText = (lines, f) => {
   return EMPTY_BULLET_RE.test(text) ? '' : text;
 };
 
-/* a choice between two texts stays open when a newer Report arrives: until
-   it is made no other Report can be opened */
-const backlogShown = () => ev.ready && bl.text !== undefined && (isNewest() || Boolean(pausedBacklog()));
+const backlogShown = () => ev.ready && bl.text !== undefined && isNewest();
 
 /* whose text in the Backlog is meant, by the Projects of this moment */
 function backlogOf(project) {
   const names = heads().map(h => h.name);
   const { aliases } = ev;
-  return { project, owns: name => backlogOwner(name, names, n => resolveAlias(n, aliases)) === project };
+  const key = normKey(project);
+  return { project, owns: name => normKey(backlogOwner(name, names, n => resolveAlias(n, aliases))) === key };
 }
 
 /* what the file holds of a text still being typed. A heading would start
@@ -721,12 +792,13 @@ function typeBacklog(value) {
   if (!backlogShown()) return;
   const { name } = heads()[bd.at];
   const who = backlogOf(name);
-  const edit = bl.edits.get(name) ?? { who, base: backlogText(bl.text ?? '', who), theirs: null };
+  const edit = bl.edits.get(normKey(name)) ?? { who, base: backlogText(bl.text ?? '', who), theirs: null };
   const was = edit.mine ?? edit.base;
   const mine = storedPlan(value);
   if (mine !== was) {
     notePlanTyping(who, was, mine);
-    bl.edits.set(name, { ...edit, mine });
+    /* the same object: a write that is under way tells by it that more was typed */
+    bl.edits.set(normKey(name), Object.assign(edit, { mine }));
     scheduleBacklog();
   }
   renderFields();
@@ -736,16 +808,19 @@ function typeBacklog(value) {
    only as long as the text is still what was typed */
 function notePlanTyping(who, was, mine) {
   const swap = (from, to) => file => {
-    if (backlogText(file, who) !== from) throw new Error(`the Backlog of ${who.project} has changed since`);
+    if (backlogText(file, who) !== from) {
+      throw Object.assign(new Error(`the Backlog of ${who.project} has changed since`), { stale: true });
+    }
     return withBacklogText(file, who, to);
   };
   const last = steps.at(-1);
   undone.length = 0;
-  if (last?.plan?.project !== who.project || Date.now() - last.typed > TYPING_MS) {
+  if (last?.plan?.project !== who.project || last.plan.now !== was || Date.now() - last.typed > TYPING_MS) {
     steps.push({ ...momentNow('typing'), plan: { project: who.project, was, file: bl.text } });
   }
   const step = steps.at(-1);
   step.typed = Date.now();
+  step.plan.now = mine;
   step.backlog = {
     edit: swap(mine, step.plan.was), back: swap(step.plan.was, mine),
     was: { now: withBacklogText(step.plan.file ?? '', who, mine), before: step.plan.file },
@@ -798,14 +873,16 @@ function intoBacklog(who, parts, words) {
 /* moves a line of the chosen Project. pick says which one when its turn has
    come: pressed twice, a key means the next line the second time */
 function moveLine(from, to, pick) {
-  const { name } = heads()[bd.at];
+  const { at } = bd;
+  const { name } = heads()[at];
   stepWithBacklog('Not moved', true, async () => {
-    const line = pick();
-    if (!line || !backlogShown()) return;
+    const line = pick(at);
+    if (!line) return;
     /* a finished line stays whole: it leaves its headings behind */
     const finished = to === 'this week';
     const parts = finished ? [line] : partsOf(line);
-    const index = projectIndex(name);
+    /* two Projects can have one name */
+    const index = heads()[at]?.name === name ? at : projectIndex(name);
     const who = backlogOf(name);
     const words = lineText(line.block[0]);
     const inUpcoming = edit => report => withField(report, index, 'upcoming', edit);
@@ -821,9 +898,10 @@ function moveLine(from, to, pick) {
   });
 }
 
-/* the line with the caret, once the moves before it are done */
-function lineAtCaret(role) {
-  const field = planField(role);
+/* the line with the caret, once the moves before it are done, while the
+   Project at this index is still shown */
+function lineAtCaret(role, at) {
+  const field = bd.at === at && planField(role);
   return field && planLine(field.value, field.value.slice(0, field.selectionStart).split('\n').length - 1);
 }
 
@@ -859,7 +937,7 @@ function storedText(value) {
 function withField(report, index, role, edit) {
   const { lines, sections } = splitSections(report);
   const f = projectFields(lines, sections[index]).fields.find(x => x.role === role);
-  if (!f) return report;
+  if (!f) throw new Error(`there is no ${settings.labels[role] ?? 'text'} to write in`);
   const value = edit(lines.slice(f.first, f.last).join('\n'));
   const text = value.trim() ? storedText(value).split('\n') : f.last > f.first ? ['- '] : [];
   const put = !f.missing ? text
@@ -904,7 +982,8 @@ function setFieldText(field, text) {
   while (end < old.length && end < next.length && old.at(-1 - end) === next.at(-1 - end)) end++;
   field.value = next;
   /* the caret stays in its line, or goes to where that was */
-  const at = old.length - caret <= end ? next.length - old.length + caret
+  const tail = old.length - caret;
+  const at = tail < end || (tail === end && next.length > old.length) ? next.length - tail
     : caret <= start ? caret : Math.max(start, next.length - end);
   field.setSelectionRange(at, at);
 }
@@ -938,28 +1017,45 @@ function renderFields() {
   for (const field of box.querySelectorAll('textarea')) renderLines(field);
 }
 
+/* the choice between two texts to show with a Project: its own, or that of
+   one that has left the Report meanwhile. No other Report opens until it is
+   made, so it stays when a newer one has the Backlog */
+function openChoice(name) {
+  const own = bl.edits.get(normKey(name));
+  if (own && own.theirs !== null) return own;
+  const paused = pausedBacklog();
+  if (!backlogShown()) return paused ?? null;
+  const names = heads().map(h => normKey(h.name));
+  return paused && !names.includes(normKey(paused.who.project)) ? paused : null;
+}
+
 /* the chosen Project's planned work, folded to one line. A text that waits
    for the author's choice shows in any case */
 function renderBacklog(name) {
   const box = $('bbacklog');
-  if (!backlogShown()) {
+  const shown = backlogShown();
+  const choice = openChoice(name);
+  if (!shown && !choice) {
     draw(box, '');
     return;
   }
-  const edit = bl.edits.get(name);
+  const edit = bl.edits.get(normKey(name));
   const text = edit?.mine ?? backlogText(bl.text ?? '', backlogOf(name));
-  const waits = (edit?.theirs ?? null) !== null;
+  const waits = shown && choice && choice === edit;
   const open = waits || bd.open.has('backlog');
   /* drawn apart, so the field stays when the choice appears below it */
   draw(box, '<div></div><div></div><div></div>');
-  const [line, write, choice] = box.children;
-  draw(line, `<button type="button" class="bfold" data-fold="backlog" aria-expanded="${open}" ` +
+  const [line, write, choose] = box.children;
+  draw(line, !shown ? '' : `<button type="button" class="bfold" data-fold="backlog" aria-expanded="${open}" ` +
     'title="Planned work for later, which your readers never see (b)">' +
     `<span>Backlog</span><span class="brm">${countEntries(text)}</span></button>`);
-  draw(write, open ? fieldHtml('backlog', 'Backlog') : '');
-  if (open) setFieldText(planField('backlog'), EMPTY_BULLET_RE.test(text) ? '' : text);
-  draw(choice, waits ? '<div class="bldisk"><p>Changed on disk too: saving paused. Copy across what you want to ' +
-    `keep, then choose a version.</p><pre>${esc(edit.theirs) || '(nothing)'}</pre>` +
+  draw(write, shown && open ? fieldHtml('backlog', 'Backlog') : '');
+  if (shown && open) setFieldText(planField('backlog'), EMPTY_BULLET_RE.test(text) ? '' : text);
+  const version = text => `<pre>${esc(text) || '(nothing)'}</pre>`;
+  draw(choose, choice ? '<div class="bldisk"><p>' + (waits
+    ? 'Changed on disk too: saving paused. Copy across what you want to keep, then choose a version.</p>'
+    : `The Backlog of ${esc(choice.who.project)} changed on disk too. My text:</p>${version(choice.mine)}<p>On disk:</p>`) +
+    version(choice.theirs) +
     '<button type="button" data-plan="disk">Use disk</button>' +
     '<button type="button" data-plan="mine">Save my text</button></div>' : '');
 }
@@ -1639,19 +1735,29 @@ function renameProject(i, name) {
     return;
   }
   const old = heads()[i].name;
-  const planned = backlogShown() && hasHeading(bl.text ?? '', backlogOf(old));
+  /* another Project with this name keeps the entries */
+  const planned = backlogShown() && (bl.text !== null || bl.edits.size > 0) &&
+    !heads().some((h, at) => at !== i && normKey(h.name) === normKey(old));
   let step;
   stepWithBacklog('Not renamed', planned, async file => {
     if (heads()[i]?.name !== old) return;
     let backlog;
     if (planned) {
       backlog = await changeBacklog(headingsRenamed(await readBacklog() ?? '', backlogOf(old), name));
-      if (!sameReport(file)) return;
+      if (!await stillThere(file, i, old, backlog)) return;
     }
     const kept = takeRename(i, name, backlog);
     step = steps.at(-1);
     await kept;
   }, () => step && followRename(step, old, name));
+}
+
+/* the Report can be loaded from disk while the Backlog is written; what was
+   written for a Project that is not there any more is taken back */
+async function stillThere(file, i, name, backlog) {
+  if (sameReport(file) && heads()[i]?.name === name) return true;
+  await changeBacklog(backlog);
+  return false;
 }
 
 function takeRename(i, name, backlog) {
@@ -1681,7 +1787,7 @@ function takeRename(i, name, backlog) {
     const { start } = sections[i];
     lines[start] = lines[start].replace(old, () => name);
     setText($('editor'), lines.join('\n'));
-  }, change, { backlog });
+  }, change, { backlog, held: true });
 }
 
 function addProjectNamed(name) {
@@ -1723,7 +1829,8 @@ function openAddMenu() {
 
 function moveProject(i, by) {
   const all = heads();
-  if (!all[i + by]) return;
+  /* the step before it can still change which Project is where */
+  if (bd.holding || !all[i + by]) return;
   takeStep(`${all[i].name} moved`, () => moveSection(i, by));
   Object.assign(bd, { at: i + by, sel: null });
   renderBoard();
@@ -1758,7 +1865,7 @@ function removeProject(i) {
     if (keeps) {
       const entries = plannedIn(splitSections($('editor').value), i);
       backlog = await changeBacklog(intoBacklog(backlogOf(name), entries));
-      if (!sameReport(file)) return;
+      if (!await stillThere(file, i, name, backlog)) return;
     }
     await takeRemoval(i, home, left, backlog);
   });
@@ -1775,7 +1882,7 @@ function takeRemoval(i, home, left, backlog) {
     setText($('editor'), lines.join('\n'));
     if (home && left) writeLeaveLines({}, d.leave);
     else if (home) d.leave = {};
-  }, null, { backlog });
+  }, null, { backlog, held: true });
   Object.assign(bd, { at: Math.max(0, i - 1), sel: null });
   renderBoard();
   return kept;
@@ -1892,6 +1999,7 @@ function stepWeek(by) {
 async function openWeekList() {
   const files = await listFiles();
   state.files = files;
+  renderBoard();
   const leave = await readLeave();
   const missing = missingWeeks(files, suggestedWeek(new Date()), leave.weeks);
   showMissingCount(files, leave.weeks);
@@ -2220,7 +2328,7 @@ function initBoard() {
       moveLine(field.dataset.role, b.dataset.to, () => line);
     }
     else if (b?.dataset.plan) {
-      chooseBacklog(heads()[bd.at].name, b.dataset.plan === 'disk')
+      chooseBacklog(openChoice(heads()[bd.at].name), b.dataset.plan === 'disk')
         .catch(err => setStatus('Failed: ' + err.message));
     }
   });
@@ -2231,7 +2339,7 @@ function initBoard() {
       e.preventDefault();
       const { role } = e.target.dataset;
       const to = waysFrom(role).find(way => WAYS[way].key === key);
-      if (to) moveLine(role, to, () => lineAtCaret(role));
+      if (to) moveLine(role, to, at => lineAtCaret(role, at));
       return;
     }
     editorKeydown(e);
@@ -2253,6 +2361,8 @@ function initBoard() {
   }
   $('bprev').addEventListener('click', () => stepWeek(-1));
   $('bnext').addEventListener('click', () => stepWeek(1));
+  document.addEventListener('beforeinput', holdTyping, true);
+  for (const type of ['keydown', 'mousedown']) document.addEventListener(type, holdCaret, true);
   $('editor').addEventListener('beforeinput', textWillChange);
   $('editor').addEventListener('input', noteTyping);
   $('editor').addEventListener('blur', () => {

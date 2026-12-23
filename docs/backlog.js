@@ -71,8 +71,6 @@ function withBacklogText(file, who, text) {
   return lines.join('\n').replace(/\r$/, '');
 }
 
-const hasHeading = (file, who) => splitSections(file).sections.some(s => who.owns(headingName(s)));
-
 /* what renames a Project's headings and what gives each its old name back,
    both from the file's text to its new one; file: the text it starts from */
 function headingsRenamed(file, who, name) {
@@ -90,9 +88,11 @@ function headingsRenamed(file, who, name) {
     edit: text => renamed(text, heading => (who.owns(heading) ? name : null)),
     back: text => {
       const names = [...before];
-      const next = renamed(text, heading => (same(heading) ? names.shift() : null));
-      if (names.length) throw new Error(`"## ${name}" is no longer in ${BACKLOG_FILE}`);
-      return next;
+      /* with one more or less, which is which is a guess */
+      if (splitSections(text).sections.filter(s => same(headingName(s))).length !== names.length) {
+        throw new Error(`the headings of ${name} in ${BACKLOG_FILE} have changed since`);
+      }
+      return renamed(text, heading => (same(heading) ? names.shift() : null));
     },
   };
 }

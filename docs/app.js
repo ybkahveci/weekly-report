@@ -1718,6 +1718,12 @@ async function importEntries(entries) {
 const $ = id => document.getElementById(id);
 const setStatus = t => { $('status').textContent = t; };
 
+/* what the page shows depends on which Report is the newest */
+async function readList() {
+  state.files = await listFiles();
+  renderBoard();
+}
+
 async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
@@ -1866,12 +1872,24 @@ async function flushSave() {
   if (state.dirty && !await save()) throw new Error('resolve the change on disk first');
 }
 
+/* a step that changes the Backlog as well starts from a Report the author
+   keeps: one given up for the version on disk would leave the Backlog behind */
+async function settleReport() {
+  await flushSave();
+  const disk = await checkDisk();
+  if (disk === 'reloaded') throw new Error('the Report was updated from disk, look at it first');
+  if (disk !== 'same') throw new Error('resolve the change on disk first');
+}
+
 /* the same for all the author wrote, before another Report or folder and
    before anyone else reads the files */
 async function flushAll() {
-  await moving;
-  await flushSave();
-  await flushBacklog();
+  /* one can be written in while the other is saved */
+  do {
+    await moving;
+    await flushSave();
+    await flushBacklog();
+  } while (state.dirty || bl.edits.size);
 }
 
 /* ------------------------------------------------------- changes on disk */
@@ -2029,8 +2047,8 @@ function scheduleSave() {
 /* ------------------------------------------------------- the Backlog's file */
 
 /* text: the file as last read or written, null without one, undefined while
-   it is not read: for an older Report, or when that failed; edits: Project ->
-   what was typed and is not in the file yet, {who, base: the text it was
+   it is not read: for an older Report, or when that failed; edits: normKey of
+   a Project -> what was typed and is not in the file yet, {who, base: the text it was
    typed over, mine, theirs: the text on disk while the author has to choose,
    or null} */
 const bl = { text: undefined, edits: new Map(), timer: null };
@@ -2057,19 +2075,19 @@ const syncBacklog = () => inTurn(async () => {
   bl.text = await readBacklog();
   let next = bl.text ?? '';
   const written = [];
-  for (const [project, edit] of bl.edits) {
+  for (const [key, edit] of bl.edits) {
     const theirs = backlogText(next, edit.who);
     edit.theirs = null;
-    if (theirs === edit.mine) bl.edits.delete(project);
+    if (theirs === edit.mine) bl.edits.delete(key);
     else if (theirs === edit.base) {
       next = withBacklogText(next, edit.who, edit.mine);
-      written.push([project, edit, edit.mine]);
+      written.push([key, edit, edit.mine]);
     } else edit.theirs = theirs;
   }
   if (!written.length) return;
   await writeBacklog(next);
-  for (const [project, edit, mine] of written) {
-    if (edit.mine === mine) bl.edits.delete(project);
+  for (const [key, edit, mine] of written) {
+    if (edit.mine === mine) bl.edits.delete(key);
     else edit.base = mine;
   }
 });
@@ -2082,12 +2100,12 @@ async function saveBacklog() {
     showDirty();
     renderBoard();
   }
-  const paused = pausedBacklog();
+  const paused = pausedBacklog()?.who.project;
   if (paused) setStatus(`The Backlog of ${paused} changed on disk too: choose which text stays`);
   else if (typed && !state.dirty) setStatus('Saved');
 }
 
-const pausedBacklog = () => [...bl.edits].find(([, edit]) => edit.theirs !== null)?.[0];
+const pausedBacklog = () => [...bl.edits.values()].find(edit => edit.theirs !== null);
 
 function scheduleBacklog() {
   showDirty();
@@ -2098,16 +2116,15 @@ function scheduleBacklog() {
 
 async function flushBacklog() {
   if (bl.edits.size) await saveBacklog();
-  const paused = pausedBacklog();
+  const paused = pausedBacklog()?.who.project;
   if (paused) throw new Error(`choose which Backlog of ${paused} stays first`);
 }
 
 /* as for a Report, the choice is only for the text that was shown */
-async function chooseBacklog(project, useDisk) {
-  const edit = bl.edits.get(project);
+async function chooseBacklog(edit, useDisk) {
   const shown = edit.theirs;
   if (backlogText(await readBacklog() ?? '', edit.who) === shown) {
-    if (useDisk) bl.edits.delete(project);
+    if (useDisk) bl.edits.delete(normKey(edit.who.project));
     else edit.base = shown;
   }
   await saveBacklog();
@@ -2349,6 +2366,7 @@ function addProject(ed) {
 }
 
 function editorKeydown(e) {
+  if (bd.holding) return;
   const ed = e.target;
   if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey &&
       !e.shiftKey && !e.isComposing && ed.selectionStart === ed.selectionEnd) {
@@ -2857,7 +2875,7 @@ function exportRefused(verb) {
 async function copyEmail() {
   if (!state.current || !await diskAllowsExport('copied')) return;
   /* a Report synced in since the list was read can overlap this one */
-  state.files = await listFiles();
+  await readList();
   if (exportRefused('copied')) return;
   /* execCommand needs the click's user activation, which outlives a short
      file read but not a render, so copy the cached render (kept fresh by
@@ -2903,7 +2921,7 @@ async function downloadEmail() {
   if (!state.current) return;
   try {
     if (!await diskAllowsExport('downloaded')) return;
-    state.files = await listFiles();
+    await readList();
     if (exportRefused('downloaded')) return;
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
