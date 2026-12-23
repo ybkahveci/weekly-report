@@ -8,7 +8,7 @@
 import { expect, test } from '@playwright/test';
 import {
   boardMenu, caretAfter, clickEml, clipboard, copyEmail, downloadEml, editor, inspectHtml, openWith, PNG,
-  preview, readStored, reload, setClipboard, SETTINGS, showText, strip,
+  preview, readStored, reload, setClipboard, SETTINGS, showText, strip, writeStored,
 } from './helpers.js';
 
 const REPORT = `---
@@ -66,10 +66,10 @@ function emailFacts(doc) {
   }
   const code = cells.find(c => c.startsWith('int main'));
   return {
-    week: cells.includes('WEEK50'),
-    total: cells.includes('TOTAL WORKING DAYS5'),
-    productivity: cells.includes('PRODUCTIVITYsteady'),
-    order: ['Alpha receiver', 'Beta tooling', 'Others'].map(n => text.indexOf(n)),
+    week: cells.includes('Week 507 to 13 December 2026'),
+    total: cells.includes('5 days'),
+    productivity: cells.includes('Productivity: steady'),
+    order: ['Alpha receiver', 'Beta tooling', 'Others'].map(n => text.lastIndexOf(n)),
     subtitle: text.includes('Bench prototype'),
     sections: ['Brought up the front end', 'Field trial', 'Weekly meeting']
       .every(s => text.includes(s)),
@@ -128,6 +128,84 @@ test('Download .eml carries the same Email with the image as a part', async ({ p
   expect(part.data).toBe(PNG.toString('base64'));
 });
 
+test('Status and Upcoming share a row, and an image there fits its box', async ({ page }) => {
+  await openWith(page, {
+    ...FILES,
+    '2026-W50.md': REPORT.replace('- Ongoing', '- Ongoing\n\n![](images/wide.png)')
+      .replace('images/plot.png', 'images/wide.png'),
+  });
+  const wide = await page.evaluate(() =>
+    Object.assign(document.createElement('canvas'), { width: 900, height: 90 }).toDataURL());
+  await writeStored(page, { 'images/wide.png': Buffer.from(wide.split(',')[1], 'base64') });
+  await page.evaluate(() => refresh());
+  const eml = await downloadEml(page);
+  const row = await inspectHtml(page, eml.html, doc => {
+    const box = label => [...doc.querySelectorAll('td[bgcolor]')]
+      .find(td => td.firstElementChild?.textContent === label);
+    return {
+      together: box('Status').parentElement === box('Upcoming').parentElement,
+      box: Number(box('Status').getAttribute('width')),
+      image: Number(box('Status').querySelector('img').getAttribute('width')),
+      work: Number(doc.querySelectorAll('img')[1].getAttribute('width')),
+    };
+  });
+  expect(row.together).toBe(true);
+  expect(row.image).toBeLessThan(row.box);
+  expect(row.work).toBe(600);
+});
+
+test('a Project without work shrinks to one paragraph and loses nothing', async ({ page }) => {
+  const idle = upcoming => REPORT.replace('## Others - 1 day', `## Gamma docs - 0 days
+This week:
+- No activities this week
+
+Status:
+- Ongoing
+
+Upcoming:
+- Order the [parts](https://example.com/parts)
+${upcoming}
+## Others - 1 day`);
+  const gamma = doc => {
+    const td = [...doc.querySelectorAll('td')].filter(c => c.textContent.includes('Order the parts')).at(-1);
+    return { text: td.textContent, items: td.querySelectorAll('li').length, link: td.querySelector('a')?.href };
+  };
+  await openWith(page, { ...FILES, '2026-W50.md': idle('- Test the **new** board.\n') });
+  expect(await inspectHtml(page, (await downloadEml(page)).html, gamma)).toEqual({
+    text: 'No activities this week. Status: Ongoing. Upcoming: Order the parts; Test the new board.',
+    items: 0, link: 'https://example.com/parts',
+  });
+
+  /* a sub-list would lose its levels in a paragraph */
+  await showText(page);
+  await editor(page).fill(idle('    - Connector\n'));
+  await expect(preview(page).getByText('Connector')).toBeAttached();
+  expect((await inspectHtml(page, (await downloadEml(page)).html, gamma)).items).toBe(2);
+});
+
+test('black text stays readable on every fill of every theme', async ({ page }) => {
+  await openWith(page, { ...FILES, '2026-W50.md': `${REPORT}\n## Gamma docs - 0 days\n` });
+  await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
+  const emails = await page.evaluate(async () => {
+    const out = {};
+    for (const theme of Object.keys(EMAIL_THEMES)) {
+      applySettings({ theme });
+      out[theme] = (await renderEmail(parseReport(document.getElementById('editor').value))).html;
+    }
+    return out;
+  });
+  for (const html of Object.values(emails)) {
+    const fills = [...new Set([...html.matchAll(/bgcolor="#([0-9a-f]{6})"/gi)].map(m => m[1]))];
+    expect(fills.length).toBeGreaterThan(4);
+    for (const fill of fills) {
+      const [r, g, b] = fill.match(/../g).map(h => parseInt(h, 16) / 255)
+        .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const contrast = (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) / 0.05;
+      expect(contrast, `#${fill}`).toBeGreaterThan(12);
+    }
+  }
+});
+
 test('preview warnings stay out of both outputs', async ({ page }) => {
   await openWith(page, {
     ...FILES,
@@ -152,6 +230,7 @@ test('a two-week Report expects two weeks of days', async ({ page }) => {
   await expect(page.locator('#btotal')).toHaveText('10 of 10 days');
   await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
   await expect(preview(page).getByText(/Total is/)).toHaveCount(0);
+  await expect(preview(page).getByText('30 November to 13 December 2026')).toBeVisible();
 });
 
 test('the board and the Email expect the same Days', async ({ page }) => {

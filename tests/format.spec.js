@@ -126,7 +126,7 @@ for (const suffix of [' - _ days', ' - ? days', ' - ~1 day', '', ' - ~ days']) {
     await openText(page, { '2026-W45.md':
       '---\nweek: 45\n---\n\n## Alpha receiver - 4 days\n\n## Beta tooling - 1 day\n- Work\n' });
     await showEmail(page);
-    await expect(preview(page).getByText('Alpha receiver')).toBeVisible();
+    await expect(preview(page).getByText('4 days')).toBeVisible();
     await editor(page).evaluate((ed, suffix) => {
       const at = ed.value.indexOf('## Beta tooling - 1 day');
       ed.focus();

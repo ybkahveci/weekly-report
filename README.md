@@ -255,7 +255,8 @@ package, as a release would.
 
 Chromium does not prove Outlook rendering: when Outlook-specific
 formatting changes, paste the test Email into Outlook and open its `.eml`
-by hand, without sending it.
+by hand, without sending it. Outlook on the web may drop text colors and
+sizes on paste, so the Email has to read well in plain black text too.
 
 ## Report format
 
@@ -277,17 +278,17 @@ Writing in the editor:
   and Outlook honors it. Pressing the same key again removes the marks.
 - Paste or drag an image into the editor to attach it; fenced code blocks
   get inline syntax highlighting.
-- Images are shown 600 px wide but embedded at up to 1200, so they stay sharp
-  on high-DPI screens; anything already under 1200 px goes in untouched. That
-  costs email size: the preview warns past ~95 KB, where Gmail starts
-  clipping. The file in `images/` is always the untouched original.
+- Images are shown up to 600 px wide, narrower inside Status and Upcoming,
+  but embedded at up to 1200, so they stay sharp on high-DPI screens;
+  anything already under 1200 px goes in untouched. That costs email size:
+  the preview warns past ~95 KB, where Gmail starts clipping. The file in
+  `images/` is always the untouched original.
 
 ## Settings
 
 Name, greeting, signature, subject template (`{week}`, `{year}`, `{name}`),
-To/Cc for the `.eml` download, section names, email color theme, section
-label style (tags, the default, or colored sections), density, and working
-days per week. Stored as `.weekly-report.json` next to the
+To/Cc for the `.eml` download, section names, email color theme, density,
+and working days per week. Stored as `.weekly-report.json` next to the
 reports, so they sync with the folder.
 
 ## History
