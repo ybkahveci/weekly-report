@@ -625,3 +625,18 @@ test('a new week takes over no Project because of its entries', async ({ page })
   await openBacklog(page);
   await expect(backlog(page)).toHaveValue(PLANNED);
 });
+
+test('a choice about the Backlog can still be made when a newer Report arrives', async ({ page }) => {
+  await open(page);
+  await backlog(page).fill('- Mine');
+  await writeStored(page, { 'backlog.md': plan('- Theirs'), '2026-W52.md': report({ week: 52 }) });
+  await expect(status(page)).toHaveText(/choose which text stays/);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('#bnext:enabled').click();
+  await expect(status(page)).toContainText('choose which Backlog of Alpha receiver stays first');
+  await page.click('[data-plan="mine"]');
+  await expect.poll(() => readStored(page, 'backlog.md')).toBe(plan('- Mine'));
+  await expect(page.locator('#bbacklog')).toBeEmpty();
+  await page.click('#bnext');
+  await expect(page.locator('#bname')).toHaveText('Week 52');
+});

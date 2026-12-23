@@ -685,7 +685,9 @@ const fieldText = (lines, f) => {
   return EMPTY_BULLET_RE.test(text) ? '' : text;
 };
 
-const backlogShown = () => ev.ready && bl.text !== undefined && isNewest();
+/* a choice between two texts stays open when a newer Report arrives: until
+   it is made no other Report can be opened */
+const backlogShown = () => ev.ready && bl.text !== undefined && (isNewest() || Boolean(pausedBacklog()));
 
 /* whose text in the Backlog is meant, by the Projects of this moment */
 function backlogOf(project) {
