@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAfter, editor, field, openWith, PNG, readStored, reload, writeStored,
+  caretAfter, editor, field, openWith, PNG, preview, readStored, reload, showEmail, writeStored,
 } from './helpers.js';
 
 const REPORT = `---\nweek: 51\n---\n\n## Alpha - 1 day\nThis week:\n- Bench work\n\nStatus:\n- Ongoing\n
@@ -108,4 +108,39 @@ test('a change on disk offers both versions in either view', async ({ page }) =>
     await expect(editor(page)).not.toHaveValue(text);
     await expect(editor(page)).toHaveValue(new RegExp(`From elsewhere, ${name}`));
   }
+});
+
+test('in a narrow window the Markdown is high enough to write in', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1000 });
+  await view(page, 'Markdown').click();
+  expect((await editor(page).boundingBox()).height).toBeGreaterThan(400);
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type(' done');
+  await expect(editor(page)).toHaveValue(/- Bench work done/);
+});
+
+test('a link followed in the preview opens beside the editor, which goes on', async ({ page, context }) => {
+  await context.route('https://example.com/**', route => route.fulfill({ contentType: 'text/html', body: 'The notes' }));
+  await view(page, 'Markdown').click();
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type(' [notes](https://example.com/notes)');
+  await showEmail(page);
+  const opened = context.waitForEvent('page');
+  await preview(page).locator('a', { hasText: 'notes' }).click();
+  await expect((await opened).locator('body')).toHaveText('The notes');
+
+  await view(page, 'Markdown').click();
+  await caretAfter(page, '- Parser');
+  await page.keyboard.type(' and lexer');
+  await expect(page.locator('#status')).toHaveText('Saved');
+  await expect(preview(page).locator('body')).toContainText('Parser and lexer');
+});
+
+test('a preview that cannot be drawn is not a failed save', async ({ page }) => {
+  await view(page, 'Markdown').click();
+  await page.evaluate(() => { marked.parse = () => { throw new Error('no such token'); }; });
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type(' done');
+  await expect(page.locator('#status')).toHaveText('Saved, but the Email cannot be shown: no such token');
+  expect(await readStored(page, '2026-W51.md')).toContain('- Bench work done');
 });

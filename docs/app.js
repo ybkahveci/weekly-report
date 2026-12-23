@@ -1836,8 +1836,9 @@ async function refresh() {
     : warnings.map(w => `<div style="${note}">${esc(w)}</div>`).join('');
   const bg = getComputedStyle(document.documentElement)
     .getPropertyValue('--preview-bg').trim();
+  /* a link followed in place would take the preview away from the next edit */
   const doc =
-    '<!doctype html><html><head><meta charset="utf-8"></head>' +
+    '<!doctype html><html><head><meta charset="utf-8"><base target="_blank"></head>' +
     `<body style="margin:0;padding:18px;background:${bg};` +
     `zoom:${previewZoom()};">` +
     '<div style="max-width:700px;margin:0 auto;">' + banner +
@@ -1884,7 +1885,7 @@ async function save() {
     markSaved(text, 'Saved');
     return true;
   });
-  if (saved) await refresh();
+  if (saved) await refresh().catch(e => setStatus('Saved, but the Email cannot be shown: ' + e.message));
   return saved;
 }
 
