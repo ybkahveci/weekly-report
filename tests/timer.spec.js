@@ -250,18 +250,20 @@ async function running(page, text = 'bench test') {
   await expect.poll(async () => (await timer(page))?.text).toBe(text);
   await time(page, '14:20:00');
 }
+/* whether the page asks before it is left */
+const warns = page => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
 const elsewhere = { from: '2026-12-16T14:19:00.000Z', project: 'Beta', text: 'range test' };
 
 test('a stop that fails lets it run on, and the next one makes one entry', async ({ page }) => {
   await running(page);
-  await failWrite(page, 'timer.json');
-  await go(page).click();
-  await expect(page.locator('#status')).toHaveText('Not written: disk full');
-  expect(await capture(page)).toBe(`${LINE}\n`);
-  await failWrite(page, 'capture.txt');
-  await go(page).click();
-  await expect.poll(() => capture(page)).toBe(`${LINE}\n`);
-  await expect.poll(async () => (await timer(page))?.text).toBe('bench test');
+  for (const file of ['timer.json', 'capture.txt']) {
+    await page.locator('#status').evaluate(el => { el.textContent = ''; });
+    await failWrite(page, file);
+    await go(page).click();
+    await expect(page.locator('#status')).toHaveText('Not written: disk full');
+    expect(await capture(page)).toBe(`${LINE}\n`);
+    expect((await timer(page)).text).toBe('bench test');
+  }
   await page.reload();
   await expect(clock(page)).toHaveText('0:20:00');
   await go(page).click();
@@ -270,17 +272,29 @@ test('a stop that fails lets it run on, and the next one makes one entry', async
 });
 
 test('one that could not be kept still becomes an entry, and leaving warns', async ({ page }) => {
-  const warns = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
   await failWrite(page, 'timer.json');
   await words(page).fill('bench test');
   await words(page).press('Enter');
   await expect(page.locator('#status')).toHaveText('Timer not kept: disk full');
-  expect(await warns()).toBe(true);
+  expect(await warns(page)).toBe(true);
   await time(page, '14:20:00');
   await go(page).click();
   await expect(entry(page, 'bench test')).toBeVisible();
   await expect.poll(() => timer(page)).toBe(null);
-  await expect.poll(warns).toBe(false);
+  await expect.poll(() => warns(page)).toBe(false);
+});
+
+test('leaving warns while a stopped timer is not an entry yet', async ({ page }) => {
+  await running(page);
+  expect(await warns(page)).toBe(false);
+  const release = await holdWrite(page, 'capture.txt');
+  await go(page).click();
+  await page.waitForFunction(() => window.letWrite);
+  expect(await timer(page)).toBe(null);
+  expect(await warns(page)).toBe(true);
+  await release();
+  await expect(entry(page, 'bench test')).toBeVisible();
+  await expect.poll(() => warns(page)).toBe(false);
 });
 
 test('Undo of a stop gives way to a timer started since, here or elsewhere', async ({ page }) => {
