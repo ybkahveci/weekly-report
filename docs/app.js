@@ -2937,7 +2937,7 @@ async function renameReport() {
   let name = prompt('New file name:', state.current);
   if (!name || name === state.current) return;
   if (!name.endsWith('.md')) name += '.md';
-  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name) || name === BACKLOG_FILE) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name) || name.toLowerCase() === BACKLOG_FILE) {
     alert('Invalid file name');
     return;
   }

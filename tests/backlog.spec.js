@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
   boardMenu, choose, clipboard, copyEmail, downloadEml, editor, field, listStored, openBacklog, openWeek, openWith,
-  preview, readStored, reload, removeStored, showText, writeStored,
+  preview, readStored, reload, removeStored, renameReport, showText, writeStored,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -334,4 +334,18 @@ test('a write the folder refuses keeps the typed text', async ({ page }) => {
   await comeBack(page);
   await expect.poll(() => stored(page)).not.toBe(EXAMPLE);
   await saved(page);
+});
+
+test('a Report cannot take the Backlog\'s name, in any case', async ({ page }) => {
+  await openWith(page, FILES);
+  /* some folders take both spellings for one file */
+  for (const name of ['backlog.md', 'Backlog']) {
+    const said = [];
+    const answer = d => { said.push(d.message()); d.accept(name); };
+    page.on('dialog', answer);
+    await renameReport(page);
+    await expect.poll(() => said.at(-1)).toBe('Invalid file name');
+    page.off('dialog', answer);
+  }
+  expect((await listStored(page)).filter(f => f.endsWith('.md'))).toEqual(['2026-W50.md', '2026-W51.md']);
 });
