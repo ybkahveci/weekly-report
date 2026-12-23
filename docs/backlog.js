@@ -146,7 +146,6 @@ function planItems(text) {
 const nestedUnder = (items, item) => items.filter(i => i.parent === item);
 const isEntry = (items, item) => !item.empty && nestedUnder(items, item).every(i => i.empty);
 
-/* headings and empty bullets are no entries */
 function countEntries(text) {
   const items = planItems(text);
   return items.filter(i => isEntry(items, i)).length;
@@ -178,7 +177,6 @@ function planLine(text, at) {
   return item && movable(text.split('\n'), item);
 }
 
-/* every entry of a text as it moves */
 function movableEntries(text) {
   const items = planItems(text);
   return items.filter(i => isEntry(items, i)).map(i => movable(text.split('\n'), i));
@@ -194,10 +192,11 @@ const partsOf = ({ headings, block, start }) => movableEntries(block.join('\n'))
 function takeLine(text, line) {
   const lines = text.split('\n');
   const items = planItems(text);
+  const written = expandTabs(line.block.join('\n'));
   const same = items.filter(i => {
     if (i.empty) return false;
     const { headings, block } = movable(lines, i);
-    return block.join('\n') === line.block.join('\n') && headings.length === line.headings.length &&
+    return expandTabs(block.join('\n')) === written && headings.length === line.headings.length &&
       headings.every((h, k) => headingKey(h) === headingKey(line.headings[k]));
   });
   let gone = same.find(i => i.start === line.start) ?? same.at(-1);
@@ -225,7 +224,8 @@ function putLine(text, { headings, block }) {
     [group, missing] = [next, missing.slice(1)];
   }
   const beside = nestedUnder(items, group);
-  const indent = beside[0]?.indent ?? (group ? group.indent + INDENT.length : 0);
+  /* the first can be indented further than the rest, the last cannot */
+  const indent = beside.at(-1)?.indent ?? (group ? group.indent + INDENT.length : 0);
   const end = group ? group.end : lines.findLastIndex(l => l.trim()) + 1;
   /* empty bullets at the end were waiting for it */
   const start = beside[beside.findLastIndex(i => !i.empty) + 1]?.start ?? end;

@@ -133,6 +133,23 @@ test('a line without a bullet becomes one, so it does not join the line above', 
   await expect(backlog(page)).toHaveValue('- Second prototype');
 });
 
+test('a moved line stands beside the others, however they are indented', async ({ page }) => {
+  await open(page, { 'backlog.md': plan('    - Pack the masts\n- Second prototype') });
+  await putOff(page, 'Write the driver');
+  await expect(backlog(page)).toHaveValue('    - Pack the masts\n- Second prototype\n- Write the driver\n    - with DMA');
+});
+
+test('Undo finds a line again that was written with tabs', async ({ page }) => {
+  await open(page, { [REPORT]: report({ upcoming: '- Paint it\n\tin red\n' }), 'backlog.md': plan('  - Pack the masts') });
+  await putOff(page, 'Paint it');
+  await expect(backlog(page)).toHaveValue('  - Pack the masts\n  - Paint it\n      in red');
+  const [, file] = await files(page);
+  await writeStored(page, { 'backlog.md': `${file}- By hand\n` });
+  await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).toHaveValue('- Paint it\n\tin red');
+  expect((await files(page))[1]).toBe(`${plan('  - Pack the masts')}- By hand\n`);
+});
+
 test('keys move the line with the caret, one line for every press', async ({ page }) => {
   await open(page);
   const before = await files(page);
