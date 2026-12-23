@@ -68,6 +68,8 @@ test('export refuses a copy and still sends its Report', async ({ page }) => {
 
   await openFile(page, '2026-W41.md');
   await expect(editor(page)).toHaveValue(ALPHA);
+  /* the text is the same, the Email is not: only a Report's has its dates */
+  await expect(preview(page).locator('body')).not.toContainText('looks like a copy');
   await copyEmail(page);
   await expect(status(page)).toHaveText(/^Copied/);
 });

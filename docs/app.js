@@ -2569,6 +2569,7 @@ async function openImagePanel() {
                    'missing image.')) return;
       await images.removeEntry(n);
       await openImagePanel();
+      await refresh();
     };
     card.onclick = () => insertImageRef(n);
     card.append(im, cap, del);
@@ -2931,11 +2932,16 @@ function exportRefused(verb) {
   return true;
 }
 
+/* an image is a file of its own, which can change while the text stays */
+const imagesAsRendered = async () =>
+  (await renderEmail(parseReport(state.renderedText ?? ''))).html === state.lastEmail;
+
 async function copyEmail() {
   if (!state.current || !await diskAllowsExport('copied')) return;
   /* a Report synced in since the list was read can overlap this one */
   await readList();
   if (exportRefused('copied')) return;
+  const fresh = await imagesAsRendered();
   /* execCommand needs the click's user activation, which outlives a short
      file read but not a render, so copy the cached render (kept fresh by
      refresh()) with no other awaits before it */
@@ -2945,7 +2951,7 @@ async function copyEmail() {
     setStatus('Nothing rendered yet');
     return;
   }
-  if (plain !== state.renderedText) {
+  if (plain !== state.renderedText || !fresh) {
     setStatus('Rendering…');
     clearTimeout(state.saveTimer);
     (state.dirty ? save() : refresh()).then(
@@ -2983,7 +2989,7 @@ async function downloadEmail() {
     await readList();
     if (exportRefused('downloaded')) return;
     await flushSave();
-    if ($('editor').value !== state.renderedText) await refresh();
+    if ($('editor').value !== state.renderedText || !await imagesAsRendered()) await refresh();
     /* the text can change while the save and render are awaited, so the
        render about to go out is checked again */
     if ($('editor').value !== state.renderedText) {

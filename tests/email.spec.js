@@ -374,3 +374,32 @@ test('frontmatter that is not closed hides no Project', async ({ page }) => {
   await page.click('#toolbar [data-act="tidy"]');
   await expect(editor(page)).toHaveValue(/^---\nweek: 50\n\n## First - ~1 day\n\n- Adjust bias\n/);
 });
+
+test('an image that changed or is gone is not sent as it was', async ({ page }) => {
+  await openWith(page, { '2026-W50.md': REPORT, 'images/plot.png': PNG });
+  await expect(preview(page).locator('img')).toHaveCount(1);
+  const other = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 7, height: 7 });
+    canvas.getContext('2d').fillRect(0, 0, 7, 7);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await writeStored(page, { 'images/plot.png': Buffer.from(other, 'base64') });
+  await copyEmail(page);
+  await expect(status(page)).toHaveText('Updated: click Copy email again');
+  await copyEmail(page);
+  await expect(status(page)).toHaveText(/^Copied/);
+  expect((await clipboard(page)).html).toContain(other);
+
+  await showText(page);
+  await page.click('#image');
+  page.once('dialog', d => d.accept());
+  await page.click('.imgdel');
+  await expect(page.locator('#imggrid')).toContainText('no images yet');
+  await page.click('#img-close');
+  await expect(preview(page).locator('body')).toContainText('[missing image: images/plot.png]');
+  await setClipboard(page, 'nothing copied yet');
+  await copyEmail(page);
+  await expect.poll(async () => (await clipboard(page)).html).toContain('missing image');
+  expect((await clipboard(page)).html).not.toContain(other);
+  expect((await downloadEml(page)).images).toHaveLength(0);
+});
