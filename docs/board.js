@@ -225,16 +225,17 @@ async function moveInTime(from, to) {
   const file = state.current;
   let aliases, backlog;
   try {
-    if (moment.backlog) {
-      await flushBacklog();
-      if (moment.backlog.way === 'out') changedBacklog(moment.backlog, await readBacklog());
-      else backlog = await changeBacklog(moment.backlog);
-    }
     if (capture?.added) await removeCapture(capture.added);
     if (capture?.removed) await appendCapture(capture.removed);
     if (moment.aliases) {
       aliases = await changeAliases(moment.aliases);
       ev.aliases = await readAliases();
+    }
+    /* last, as it cannot be taken back a second time when another fails */
+    if (moment.backlog) {
+      await flushBacklog();
+      if (moment.backlog.way === 'out') changedBacklog(moment.backlog, await readBacklog());
+      else backlog = await changeBacklog(moment.backlog);
     }
   } catch (e) {
     setStatus('Not undone: ' + e.message);
@@ -275,17 +276,22 @@ const redoStep = () => { moving = moving.then(() => moveInTime(undone, steps)); 
 
 /* a step that changes the Backlog waits for those before it and for what is
    typed there; one that touches none of it happens at once. failed: what the
-   status says when it cannot be done */
-function stepWithBacklog(failed, touches, act) {
+   status says when it cannot be done; after: what the next step, or Undo of
+   this one, has to wait for as well */
+function stepWithBacklog(failed, touches, act, after = () => {}) {
   const file = state.current;
   const failing = e => setStatus(`${failed}: ${e.message}`);
-  if (!touches && !bl.edits.size) act(file).catch(failing);
-  else {
-    moving = moving.then(async () => {
-      await flushBacklog();
-      if (sameReport(file)) await act(file);
-    }).catch(failing);
+  if (!touches && !bl.edits.size) {
+    act(file).catch(failing);
+    moving = moving.then(after).catch(failing);
+    return;
   }
+  moving = moving.then(async () => {
+    await flushBacklog();
+    if (!sameReport(file)) return;
+    await act(file);
+    await after();
+  }).catch(failing);
 }
 
 const TOAST_MS = 6000;
@@ -1589,10 +1595,9 @@ const takenName = (name, i = -1) =>
 
 /* earlier Reports keep the old name; in History the two stay one Project.
    Part of the step before it, so Undo waits for it and takes it back */
-function followRename(step, old, name) {
+async function followRename(step, old, name) {
   const others = state.files.filter(f => reportWeeks(f) && f !== state.current);
-  moving = moving.then(async () => {
-    if (!steps.includes(step)) return;
+  try {
     const texts = await Promise.all(others.map(f => readFile(f).catch(() => '')));
     const known = Object.entries(ev.aliases).filter(([from]) => from !== normKey(name));
     const used = known.some(([, to]) => normKey(to) === normKey(old)) ||
@@ -1603,7 +1608,9 @@ function followRename(step, old, name) {
     if (!Object.keys(change).length) return;
     step.aliases = await changeAliases(change);
     ev.aliases = await readAliases();
-  }).catch(e => setStatus('History keeps the old name apart: ' + e.message));
+  } catch (e) {
+    setStatus('History keeps the old name apart: ' + e.message);
+  }
 }
 
 /* the name changes wherever the old one stood for the Project: this Report's
@@ -1618,6 +1625,7 @@ function renameProject(i, name) {
   }
   const old = heads()[i].name;
   const planned = backlogShown() && hasHeading(bl.text ?? '', backlogOf(old));
+  let step;
   stepWithBacklog('Not renamed', planned, async file => {
     if (heads()[i]?.name !== old) return;
     let backlog;
@@ -1626,9 +1634,9 @@ function renameProject(i, name) {
       if (!sameReport(file)) return;
     }
     const kept = takeRename(i, name, backlog);
-    followRename(steps.at(-1), old, name);
+    step = steps.at(-1);
     await kept;
-  });
+  }, () => step && followRename(step, old, name));
 }
 
 function takeRename(i, name, backlog) {

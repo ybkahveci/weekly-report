@@ -592,6 +592,29 @@ test('a renamed Project keeps its entries when the new name has some already', a
   await expect(backlog(page)).toHaveValue(`- Of old\n- By hand\n${PLANNED}`);
 });
 
+test('History follows a rename that Undo and redo meet at once, or that failed halfway', async ({ page }) => {
+  const aliases = async () => JSON.parse(await readStored(page, '.project-aliases.json').catch(() => '{}'));
+  await open(page, { '2026-W50.md': report({ week: 50 }) });
+  const before = await files(page);
+  await rename(page, 'Alpha receiver', 'Beta');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+y');
+  await expect(tile(page, 'Beta')).toBeVisible();
+  await expect.poll(aliases).toEqual({ 'Alpha receiver': 'Beta' });
+
+  for (const name of ['.project-aliases.json', 'backlog.md']) {
+    await refuse(page, name);
+    await page.keyboard.press('Control+z');
+    await expect(status(page)).toHaveText('Not undone: the disk is full');
+    await expect(tile(page, 'Beta')).toBeVisible();
+  }
+  await refuse(page, null);
+  await page.keyboard.press('Control+z');
+  await expect(tile(page, 'Alpha receiver')).toBeVisible();
+  expect(await files(page)).toEqual(before);
+  expect(await aliases()).toEqual({});
+});
+
 test('in an older Report a new name leaves the Backlog alone', async ({ page }) => {
   await open(page, { '2026-W50.md': report({ week: 50 }) });
   await openWeek(page, 50);
