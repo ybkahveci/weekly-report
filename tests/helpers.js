@@ -345,13 +345,20 @@ export async function setClipboard(page, text) {
 
 export const copyEmail = page => page.keyboard.press('Control+Shift+c');
 
-/* what Copy email actually put on the clipboard */
+/* what Copy email actually put on the clipboard. A copy made while it is read
+   ends the read with an error, so it is read again */
 export async function clipboard(page) {
   return page.evaluate(async () => {
-    const [item] = await navigator.clipboard.read({ unsanitized: ['text/html'] });
-    const get = async type => (item.types.includes(type)
-      ? (await item.getType(type)).text() : null);
-    return { html: await get('text/html'), plain: await get('text/plain') };
+    for (;;) {
+      const [item] = await navigator.clipboard.read({ unsanitized: ['text/html'] });
+      const get = async type => (item.types.includes(type)
+        ? (await item.getType(type)).text() : null);
+      try {
+        return { html: await get('text/html'), plain: await get('text/plain') };
+      } catch (e) {
+        if (e.name !== 'InvalidStateError') throw e;
+      }
+    }
   });
 }
 

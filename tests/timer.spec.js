@@ -334,7 +334,9 @@ test('Undo right after a stop waits for it', async ({ page }) => {
   await go(page).click();
   await page.keyboard.press('Control+z');
   await release();
-  await expect.poll(async () => (await timer(page))?.text).toBe('antenna test');
+  /* the timer runs before the stop as well as after the Undo */
+  await expect.poll(() => warns(page)).toBe(false);
+  expect((await timer(page)).text).toBe('antenna test');
   await expect(page.locator('#timer')).toHaveClass(/run/);
   await expect(entry(page, 'antenna test')).toHaveCount(0);
   expect(await capture(page)).toBe(`${LINE}\n`);
