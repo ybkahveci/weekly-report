@@ -20,7 +20,8 @@ const RELEASE = 'dev';
 
 /* ---------------------------------------------------------------- email CSS */
 
-const MAX_IMG_WIDTH = 600;  /* full-width layout: 640 minus content padding */
+const EMAIL_WIDTH = 640;
+const MAX_IMG_WIDTH = 600;
 /* Images are embedded at twice the width they are displayed at, so they stay
    sharp on high-DPI screens instead of being upscaled from 600 real pixels. */
 const EMBED_SCALE = 2;
@@ -29,10 +30,7 @@ const FONT = 'Calibri,Arial,Helvetica,sans-serif';
 const MONO = "Consolas,'Courier New',monospace";
 const BORDER = '#d9d9d9';
 const RULE = '#e3e6ea';
-const MUTED = '#7a8699';
-const SECTION_LABEL =
-  `font-family:${FONT};font-size:11px;font-weight:bold;letter-spacing:1px;` +
-  `color:${MUTED};`;
+const MUTED = '#566275';
 const CODE_INLINE_STYLE =
   `font-family:${MONO};font-size:13px;background-color:#f5f5f5;padding:0 3px;`;
 /* A sub-list sits inside its parent <li>, so the 10px tail a top-level list
@@ -46,15 +44,21 @@ const LIST_MARKERS = {
 };
 const APP_URL = 'https://ybkahveci.github.io/weekly-report/';
 
-/* tag: background of the section-label tags, a light step of the accent */
+/* Outlook on the web can drop text colors and sizes on paste but keeps cell
+   fills and borders, so every fill is light enough for black text */
 const EMAIL_THEMES = {
-  navy: { label: 'Navy', accent: '#1f3864', soft: '#f2f4f8', link: '#1f6fb2', tag: '#e3eaf5' },
-  teal: { label: 'Teal', accent: '#0b5563', soft: '#edf5f6', link: '#0b7285', tag: '#dcedef' },
-  graphite: { label: 'Graphite', accent: '#2f3a48', soft: '#f3f4f6', link: '#2d6cdf', tag: '#e4e7eb' },
+  navy: { label: 'Navy', accent: '#1f3864', soft: '#f2f4f8', link: '#1f6fb2', fill: '#dbe4f2' },
+  teal: { label: 'Teal', accent: '#0b5563', soft: '#edf5f6', link: '#0b7285', fill: '#d3e8eb' },
+  graphite: { label: 'Graphite', accent: '#2f3a48', soft: '#f3f4f6', link: '#2d6cdf', fill: '#dfe3e8' },
 };
-/* per-section colors for the "colors" label style; each is above 5:1 on white */
-const ROLE_COLORS = { 'this week': '#1d7a3e', status: '#1f5fbf', upcoming: '#9a5b00' };
-const LABEL_STYLES = ['chips', 'colors'];
+/* a Project without work, whatever the theme */
+const QUIET = { accent: MUTED, fill: '#e4e8ec', rule: '#b8c1cb' };
+const PANELS = {
+  status: { ink: '#1b4f86', fill: '#e8f1f8' },
+  upcoming: { ink: '#7a4700', fill: '#fbf1de' },
+};
+const PANEL_GAP = 12;
+const PANEL_PAD = 14;
 
 /* rebuilt whenever settings change: Outlook needs every style inline, so
    theme and density cannot live in a stylesheet */
@@ -62,14 +66,13 @@ let ES = null;
 
 function buildEmailStyle() {
   const compact = settings.density === 'compact';
-  const t = EMAIL_THEMES[settings.theme] || EMAIL_THEMES.navy;
+  const t = EMAIL_THEMES[settings.theme] || EMAIL_THEMES.teal;
   ES = {
     ...t,
     td: `font-family:${FONT};font-size:${compact ? 14 : 15}px;` +
         `line-height:${compact ? 1.35 : 1.45};color:#1a1a1a;`,
-    headPad: compact ? '6px 12px' : '9px 12px',
-    bodyPad: compact ? '8px 12px 12px 15px' : '12px 12px 18px 15px',
-    cellPad: compact ? '7px 18px 7px 12px' : '10px 22px 10px 14px',
+    projectGap: compact ? 18 : 26,
+    panelPad: `${compact ? 7 : 10}px ${PANEL_PAD}px ${compact ? 3 : 6}px ${PANEL_PAD}px`,
     tags: {
       P: `margin:0 0 ${compact ? 6 : 8}px 0;`,
       UL: `margin:2px 0 ${compact ? 8 : 10}px 0;padding:0 0 0 24px;`,
@@ -171,7 +174,7 @@ function pendingReason(p) {
 /* ----------------------------------------------------------------- settings */
 
 const SETTINGS_FILE = '.weekly-report.json';
-/* section roles: "this week" is italicized and fills the history timeline,
+/* section roles: "this week" leads each Project and fills the history timeline,
    status and upcoming carry over into the next week's scaffold */
 const ROLES = ['this week', 'status', 'upcoming'];
 const DEFAULT_SETTINGS = {
@@ -182,9 +185,8 @@ const DEFAULT_SETTINGS = {
   to: '',
   cc: '',
   labels: { 'this week': 'This week', status: 'Status', upcoming: 'Upcoming' },
-  theme: 'navy',
+  theme: 'teal',
   density: 'comfortable',
-  labelStyle: 'chips',
   weekDays: 5,
 };
 let settings = structuredClone(DEFAULT_SETTINGS);
@@ -203,7 +205,6 @@ function applySettings(raw = {}) {
     settings.labels[role] =
       String(settings.labels[role]).trim() || DEFAULT_SETTINGS.labels[role];
   }
-  if (!LABEL_STYLES.includes(settings.labelStyle)) settings.labelStyle = DEFAULT_SETTINGS.labelStyle;
   const wd = Number(settings.weekDays);
   settings.weekDays = Number.isFinite(wd) && wd >= 0 ? wd : DEFAULT_SETTINGS.weekDays;
   /* the English names keep matching so older reports keep their sections */
@@ -430,7 +431,7 @@ function embedImageCached(src, file) {
   return imageCache.get(key);
 }
 
-async function processImages(container, warnings) {
+async function processImages(container, warnings, maxWidth) {
   for (const img of [...container.querySelectorAll('img')]) {
     const src = img.getAttribute('src') || '';
     const alt = img.getAttribute('alt') || '';
@@ -449,7 +450,7 @@ async function processImages(container, warnings) {
         continue;
       }
       img.setAttribute('src', uri);
-      if (width) img.setAttribute('width', width);
+      if (width) img.setAttribute('width', Math.min(width, maxWidth));
     }
     img.setAttribute('alt', alt);
     img.setAttribute('style',
@@ -457,24 +458,15 @@ async function processImages(container, warnings) {
   }
 }
 
-async function mdFragment(text, warnings) {
+async function mdFragment(text, warnings, maxWidth) {
   /* template content is inert: images are not fetched from the web server
      before processImages swaps in data URIs */
   const tpl = document.createElement('template');
   tpl.innerHTML = marked.parse(text, { breaks: true, gfm: true });
   injectStyles(tpl.content);
   highlightAndHarden(tpl.content);
-  await processImages(tpl.content, warnings);
+  await processImages(tpl.content, warnings, maxWidth);
   return tpl.innerHTML;
-}
-
-function italicize(frag) {
-  /* Both CSS and legacy <i>: Word drops font-style on paste. */
-  return frag
-    .replaceAll('<p style="', '<p style="font-style:italic;')
-    .replaceAll('<li style="', '<li style="font-style:italic;')
-    .replace(/(<(?:p|li) style="[^"]*">)/g, '$1<i>')
-    .replace(/<\/(p|li)>/g, '</i></$1>');
 }
 
 /* a spacer row: the Word engine does not honor margins on tables */
@@ -483,40 +475,135 @@ function spacer(px) {
     `<td height="${px}" style="font-size:1px;line-height:${px}px;">&nbsp;</td></tr></table>`;
 }
 
-/* a table cell, since Word drops padding and background on inline spans */
-function sectionTag(role) {
-  return '<table cellpadding="0" cellspacing="0" border="0"><tr>' +
-    `<td bgcolor="${ES.tag}" style="${SECTION_LABEL}background-color:${ES.tag};` +
-    `padding:2px 8px;color:${ES.accent};"><b><font color="${ES.accent}">` +
-    `${esc(settings.labels[role].toUpperCase())}</font></b></td></tr></table>` + spacer(4);
+/* <font> and <b> beside the CSS: Word drops CSS colors on paste */
+function ink(html, color, bold = false) {
+  const colored = `<font color="${color}">${html}</font>`;
+  return bold ? `<b>${colored}</b>` : colored;
 }
 
-function coloredSection(role, frag) {
-  const c = ROLE_COLORS[role];
-  return '<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
-    `<td style="${ES.td}border-left:3px solid ${c};padding:0 0 0 10px;">` +
-    `<p style="${SECTION_LABEL}color:${c};margin:0 0 3px 0;"><b><font color="${c}">` +
-    `${esc(settings.labels[role].toUpperCase())}</font></b></p>${frag}</td></tr></table>`;
+const sized = (px, html) => `<span style="font-size:${px}px;">${html}</span>`;
+
+function cell(html, { fill = '', css = '', attrs = '' } = {}) {
+  const [bg, bgCss] = fill ? [` bgcolor="${fill}"`, `background-color:${fill};`] : ['', ''];
+  return `<td${bg} ${attrs} style="${ES.td}${bgCss}${css}">${html}</td>`;
 }
 
-async function renderBody(bodyMd, warnings) {
-  if (!bodyMd.trim()) return '';
-  const parts = [];
-  let first = true;
-  for (const [role, content] of splitBody(bodyMd)) {
-    let frag = content.trim() ? await mdFragment(content, warnings) : '';
-    if (role === 'this week') frag = italicize(frag);
-    if (role === null) {
-      parts.push(frag);
-    } else {
-      if (!first) parts.push(spacer(10));
-      parts.push(settings.labelStyle === 'colors'
-        ? coloredSection(role, frag) : sectionTag(role) + frag);
-    }
-    first = false;
+function table(rows, width = EMAIL_WIDTH) {
+  return `<table width="${width}" cellpadding="0" cellspacing="0" border="0"` +
+    ` style="border-collapse:collapse;">${rows}</table>`;
+}
+
+/* [role, HTML] per section that has text; a repeated label joins its first */
+async function renderSections(bodyMd, warnings) {
+  const texts = new Map();
+  for (const [role, md] of splitBody(bodyMd)) {
+    if (md.trim()) texts.set(role, texts.has(role) ? `${texts.get(role)}\n\n${md}` : md);
   }
-  return parts.join('');
+  const panelImg = panelWidth([...texts.keys()]) - 2 * PANEL_PAD;
+  const sections = [];
+  for (const [role, md] of texts) {
+    sections.push([role,
+      await mdFragment(md, warnings, PANELS[role] ? panelImg : MAX_IMG_WIDTH)]);
+  }
+  return sections;
 }
+
+const panelWidth = roles => roles.filter(r => PANELS[r]).length > 1
+  ? (EMAIL_WIDTH - PANEL_GAP) / 2 : EMAIL_WIDTH;
+
+const NO_WORK_RE = /^no activit(?:y|ies)(?: this week)?$/i;
+
+/* a Project without work as one paragraph, or null when it has work or when
+   one paragraph would lose an image or a sub-list */
+function quietText(project, sections) {
+  if (project.state !== 'confirmed' || project.days !== 0) return null;
+  const parts = [];
+  for (const [role, frag] of sections) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = frag;
+    if (role === null ||
+        tpl.content.querySelector('img,table,blockquote,h1,h2,h3,h4,li li,li p')) return null;
+    const items = [...tpl.content.querySelectorAll('li,p')]
+      .map(el => el.innerHTML.trim().replace(/\.$/, '')).filter(Boolean);
+    if (role === 'this week') {
+      if (items.length !== 1 || !NO_WORK_RE.test(items[0])) return null;
+      parts.push(`${items[0]}.`);
+    } else if (items.length) {
+      parts.push(`<b>${esc(settings.labels[role])}:</b> ${items.join('; ')}.`);
+    }
+  }
+  return parts.join(' ');
+}
+
+function projectHead(project, quiet) {
+  const { accent, fill, rule = accent } = quiet ? QUIET : ES;
+  const top = `border-top:3px solid ${rule};`;
+  /* export refuses anything but Confirmed Days, so only the preview ever
+     shows the marked states */
+  const confirmed = project.state === 'confirmed';
+  const days = confirmed ? formatDays(project.days)
+    : project.state === 'malformed' ? 'days missing'
+      : `${daysSuffix(project.state, project.days)}: review`;
+  const subtitle = project.subtitle
+    ? `<br>${sized(13, ink(esc(project.subtitle), MUTED))}` : '';
+  return table('<tr>' +
+    cell(sized(20, ink(esc(project.name), quiet ? MUTED : '#1a1a1a', true)) + subtitle,
+      { css: `${top}padding:6px 0 4px 0;`, attrs: 'valign="middle"' }) +
+    cell(sized(16, ink(days, accent, true)), {
+      fill, attrs: 'width="90" align="center" valign="middle"',
+      css: `${confirmed ? top : 'border:2px dashed #c98500;'}padding:5px 8px;white-space:nowrap;`,
+    }) + '</tr>');
+}
+
+/* the work first and unlabeled, then Status and Upcoming side by side */
+function projectBody(sections) {
+  const work = sections.filter(([role]) => !PANELS[role]).map(([, frag]) => frag).join('');
+  const panels = sections.filter(([role]) => PANELS[role]);
+  const width = panelWidth(panels.map(([role]) => role));
+  const cells = panels.map(([role, frag]) => cell(
+    `<p style="margin:0 0 4px 0;">${ink(esc(settings.labels[role]), PANELS[role].ink, true)}</p>${frag}`,
+    { fill: PANELS[role].fill, css: `padding:${ES.panelPad};`, attrs: `width="${width}" valign="top"` }));
+  return (work ? table(`<tr>${cell(work)}</tr>`) : '') +
+    (cells.length ? table(`<tr>${cells.join(`<td width="${PANEL_GAP}">&nbsp;</td>`)}</tr>`) : '');
+}
+
+const BANNER_COLUMNS = 5;
+
+/* the week at a glance: its dates, the total and each Project's Days */
+function emailBanner(report, total, pending) {
+  const { fill, accent } = ES;
+  const width = EMAIL_WIDTH - 16;
+  const period = state.current && reportWeeks(state.current);
+  const dates = period ? `<br>${sized(14, ink(emailDates(period), MUTED))}` : '';
+  const head = table('<tr>' +
+    cell(sized(26, ink(esc(`Week ${report.meta.week || ''}`), accent, true)) + dates,
+      { css: 'padding:4px 12px;' }) +
+    cell(sized(26, ink(formatDays(total) + (pending.length ? ' so far' : ''), accent, true)),
+      { css: 'padding:4px 12px;white-space:nowrap;', attrs: 'align="right" valign="top"' }) +
+    '</tr>', width);
+
+  const count = report.projects.length;
+  const columns = Math.ceil(count / Math.max(1, Math.ceil(count / BANNER_COLUMNS)));
+  const rows = [];
+  for (let i = 0; i < count; i += columns) {
+    const tiles = Array.from({ length: columns }, (_, k) => report.projects[i + k]);
+    rows.push('<tr>' + tiles.map(p => cell(p
+      ? `${sized(24, ink(bannerDays(p), accent, true))}<br>${sized(13, ink(esc(p.name), MUTED))}`
+      : '&nbsp;', {
+      css: 'line-height:1.25;padding:4px 8px 12px 12px;',
+      attrs: `width="${Math.floor(width / columns)}" valign="top"`,
+    })).join('') + '</tr>');
+  }
+
+  const productivity = report.meta.productivity
+    ? `<tr>${cell(`<b>Productivity:</b> ${esc(report.meta.productivity)}`,
+      { fill: ES.soft, css: 'padding:9px 20px;' })}</tr>` : '';
+  return table(`<tr>${cell(head + spacer(12) + table(rows.join(''), width),
+    { fill, css: 'padding:12px 8px 6px 8px;' })}</tr>${productivity}`);
+}
+
+const bannerDays = p => p.state === 'malformed' ? '?'
+  : daysSuffix(p.state, p.days).replace(/ days?$/, '');
 
 function formatDays(days) {
   const n = fmtNum(days);
@@ -550,69 +637,20 @@ async function renderEmail(report) {
       'the frontmatter for a short week)');
   }
 
-  const summary = [
-    ['Week', report.meta.week || ''],
-    ['Total working days', fmtNum(total) + (pending.length ? ' so far' : '')],
-  ];
-  if (report.meta.productivity) summary.push(['Productivity', report.meta.productivity]);
-  const cells = summary.map(([label, value], i) => {
-    const divider = i < summary.length - 1 ? `border-right:1px solid ${RULE};` : '';
-    return `<td bgcolor="${ES.soft}" style="${ES.td}background-color:${ES.soft};` +
-      `padding:${ES.cellPad};${divider}">` +
-      `<div style="${SECTION_LABEL}">` +
-      `<b><font color="${MUTED}">${esc(label.toUpperCase())}</font></b></div>` +
-      `<div style="font-size:16px;font-weight:bold;color:${ES.accent};` +
-      `margin:2px 0 0 0;"><b><font color="${ES.accent}">${esc(value)}</font></b>` +
-      '</div></td>';
-  });
-  const header =
-    '<table width="640" cellpadding="0" cellspacing="0" border="0"' +
-    ` style="margin:0 0 16px 0;border:1px solid ${RULE};">` +
-    `<tr>${cells.join('')}</tr></table>`;
-
-  const rows = [
-    `<tr><td bgcolor="${ES.accent}" style="${ES.td}color:#ffffff;` +
-    'font-weight:bold;font-size:12px;letter-spacing:1px;' +
-    'padding:8px 12px;"><b><font color="#ffffff">PROJECTS</font></b></td></tr>',
-  ];
+  const parts = [];
   for (const p of report.projects) {
-    const subtitle = p.subtitle
-      ? '<div style="font-size:12px;font-weight:normal;font-style:italic;' +
-        `color:${MUTED};margin:2px 0 0 0;">` +
-        `<i><font color="${MUTED}">${esc(p.subtitle)}</font></i></div>`
-      : '';
-    /* export refuses anything but Confirmed Days, so only the preview ever
-       shows the marked states */
-    const daysTxt = p.state === 'confirmed' ? formatDays(p.days)
-      : p.state === 'malformed' ? 'days missing' : `${daysSuffix(p.state, p.days)}: review`;
-    const chipBorder = p.state === 'confirmed' ? `1px solid ${RULE}` : '1px dashed #c98500';
-    const chip =
-      '<table cellpadding="0" cellspacing="0" border="0" align="right"><tr>' +
-      '<td bgcolor="#ffffff" style="background-color:#ffffff;' +
-      `border:${chipBorder};border-radius:10px;padding:2px 10px;` +
-      `font-family:${FONT};font-size:12px;color:${MUTED};white-space:nowrap;">` +
-      `<font color="${MUTED}">${daysTxt}</font></td></tr></table>`;
-    rows.push(
-      `<tr><td bgcolor="${ES.soft}" style="background-color:${ES.soft};` +
-      `border-left:3px solid ${ES.accent};padding:0;">` +
-      '<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' +
-      `<td style="${ES.td}font-size:16px;font-weight:bold;color:${ES.accent};` +
-      `padding:${ES.headPad};">` +
-      `<b><font color="${ES.accent}">${esc(p.name)}</font></b>${subtitle}</td>` +
-      `<td align="right" valign="middle" style="${ES.td}padding:${ES.headPad};">` +
-      `${chip}</td></tr></table></td></tr>`);
-    rows.push(
-      `<tr><td style="${ES.td}padding:${ES.bodyPad};">` +
-      `${await renderBody(p.bodyMd, warnings)}</td></tr>`);
+    const sections = await renderSections(p.bodyMd, warnings);
+    const quiet = quietText(p, sections);
+    parts.push(spacer(ES.projectGap), projectHead(p, quiet !== null), spacer(8),
+      quiet === null ? projectBody(sections)
+        : quiet && table(`<tr>${cell(ink(quiet, MUTED))}</tr>`));
   }
 
   const html =
     '<meta charset="utf-8">' +
     `<div style="${ES.td}">` +
     textParagraphs(settings.greeting, 0, 14) +
-    header +
-    '<table width="640" cellpadding="0" cellspacing="0" border="0"' +
-    ' style="border-collapse:collapse;">' + rows.join('') + '</table>' +
+    emailBanner(report, total, pending) + parts.join('') +
     textParagraphs(settings.signature, 16, 0) + footer() + '</div>';
   return { html, warnings };
 }
@@ -2462,7 +2500,7 @@ $('st-export').addEventListener('click', async () => {
 const SET_FIELDS = {
   'set-name': 'name', 'set-greeting': 'greeting', 'set-signature': 'signature',
   'set-subject': 'subject', 'set-to': 'to', 'set-cc': 'cc',
-  'set-density': 'density', 'set-labelstyle': 'labelStyle', 'set-weekdays': 'weekDays',
+  'set-density': 'density', 'set-weekdays': 'weekDays',
 };
 const SET_LABELS = {
   'set-l-this': 'this week', 'set-l-status': 'status', 'set-l-upcoming': 'upcoming',
@@ -2956,6 +2994,14 @@ function periodDates({ year, first, last }) {
     `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   const sunday = new Date(isoMonday(year, last).getTime() + 6 * DAY_MS);
   return `${fmt(isoMonday(year, first))} to ${fmt(sunday)}`;
+}
+
+/* the same for the Email's readers: "5 to 18 October 2026" */
+function emailDates({ year, first, last }) {
+  const sunday = new Date(isoMonday(year, last).getTime() + 6 * DAY_MS);
+  return new Intl.DateTimeFormat('en-GB',
+    { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .formatRange(isoMonday(year, first), sunday).replace(/\s*\u2013\s*/, ' to ');
 }
 
 /* Monday to Wednesday the report is usually for the week just ended;
