@@ -3062,7 +3062,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || bl.edits.size || evidencePending) {
+  if (state.dirty || bl.edits.size || bd.holding || evidencePending) {
     e.preventDefault();
     e.returnValue = '';
   }

@@ -184,6 +184,24 @@ test('leaving the page asks while the Backlog is not saved', async ({ page }) =>
   await expect(page.locator('#dirty')).toBeVisible();
 });
 
+test('leaving the page asks while a move is under way', async ({ page }) => {
+  await open(page);
+  await page.evaluate(name => {
+    const original = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = async function () {
+      if (this.name === name) {
+        window.reading = true;
+        await new Promise(done => setTimeout(done, 300));
+      }
+      return original.apply(this);
+    };
+  }, REPORT);
+  await putOff(page, 'Book the range');
+  await page.waitForFunction(() => window.reading);
+  expect(await page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true);
+  expect((await files(page))[1]).toContain('Book the range');
+});
+
 test('another folder and a new week wait for what is typed in the Backlog', async ({ page }) => {
   await open(page);
   await backlog(page).fill('- Mine');

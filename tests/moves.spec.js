@@ -564,8 +564,9 @@ test('History follows a rename that Undo and redo meet at once, or that failed h
   await rename(page, 'Alpha receiver', 'Beta');
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+y');
+  await files(page);
   await expect(tile(page, 'Beta')).toBeVisible();
-  await expect.poll(aliases).toEqual({ 'Alpha receiver': 'Beta' });
+  expect(await aliases()).toEqual({ 'Alpha receiver': 'Beta' });
 
   for (const name of ['.project-aliases.json', 'backlog.md']) {
     await refuse(page, name);
