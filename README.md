@@ -164,7 +164,9 @@ ask.
   without a hint is never credited to anything: it asks for its Project.
 - Commits and sessions follow their repo or working directory. Where you
   said it belongs is kept for every Report; a record or a day moved
-  elsewhere is an exception in this Report only.
+  elsewhere is an exception in this Report only. **Not for the Report**
+  leaves the repo or directory out of this Report, with what is recorded
+  there later; the next Report asks again.
 - A record's menu marks it as the same work as another of that day, so
   the two count once, or leaves it out of this Report.
 - **Records read …** under the board tells when the Capture file changed

@@ -179,13 +179,16 @@ function matchProject(word, projects, { canonical = n => n, remembered = {} } = 
   return prefix.length === 1 ? { project: prefix[0], how: 'prefix' } : { candidates: prefix };
 }
 
-/* hours: date -> working minutes the author gave a short day, time off (0)
-   or a worked weekend day; time: date -> Project -> minutes the author gave
+/* out: the repos and working directories that are not for this Report, with
+   what is recorded there later; hours: date -> working minutes the author
+   gave a short day, time off (0) or a worked weekend day; time: date -> Project -> minutes the author gave
    it that day; leave: date -> kind of leave -> minutes; settled: Project ->
    the Days it had when the author confirmed the week as the board showed it */
 const NO_DECISIONS = () => ({
-  assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
+  assign: {}, ignore: [], out: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
 });
+
+const inPlaceLeftOut = (record, decisions) => record.kind !== 'capture' && decisions.out.includes(record.repo);
 
 /* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
 function placeRecords(records, projects, decisions, associations, canonical) {
@@ -198,6 +201,7 @@ function placeRecords(records, projects, decisions, associations, canonical) {
         ? { record, project: chosen, reason: 'your assignment' }
         : { record, candidates: [], note: `assigned to ${chosen}, which is not a Project here` };
     }
+    if (inPlaceLeftOut(record, decisions)) return { record, ignored: true };
     if (record.kind === 'capture') {
       /* a missing hint is not evidence for whichever Project was active */
       if (!record.hint) return { record, candidates: [] };

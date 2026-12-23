@@ -449,11 +449,23 @@ function answerPlaces(project) {
   renderBoard();
 }
 
+/* a repo's answer holds for what is recorded there later as well, unless its
+   other records are at home in a Project: then it is about these alone */
 function leaveOutPlaces() {
-  const asked = askedPlaces(openPlaces(placedEvidence()));
+  const placed = placedEvidence();
+  const asked = askedPlaces(openPlaces(placed));
   if (!asked.length) return;
-  const ids = asked.flatMap(p => p.records.map(r => r.id));
-  takeStep(`${plural(ids.length, 'record')} left out of this Report`, d => { d.ignore.push(...ids); });
+  const { assign } = ev.snapshot.decisions;
+  const atHome = place => placed.some(p => p.project && placeOf(p.record) === place && !assign[p.record.id]);
+  const places = asked.filter(p => p.records[0].kind !== 'capture' && !atHome(p.place)).map(p => p.place);
+  const ids = asked.filter(p => !places.includes(p.place)).flatMap(p => p.records.map(r => r.id));
+  const what = asked.length > 1 ? `${asked.length} places` : places[0] ?? plural(ids.length, 'record');
+  takeStep(`${what} left out of this Report`, d => {
+    d.ignore.push(...ids);
+    d.out = [...new Set([...d.out, ...places])];
+    /* an exception made earlier would hold against the answer */
+    for (const { records } of asked) for (const r of records) delete d.assign[r.id];
+  });
   askNext();
   renderBoard();
 }
@@ -1449,6 +1461,20 @@ function leftOutHtml() {
     (open ? `<div class="bin">${out.map(r => recordHtml(r, true, true)).join('')}</div>` : '');
 }
 
+/* one record of a place left out: the others read so far stay out, and the
+   place is asked about again */
+function countAgain(record) {
+  const others = placedEvidence().filter(p => p.ignored && p.record.kind !== 'capture' && p.record.repo === record.repo)
+    .map(p => p.record.id);
+  takeStep('Counted again', d => {
+    if (inPlaceLeftOut(record, d)) {
+      d.out = d.out.filter(place => place !== record.repo);
+      d.ignore = [...new Set([...d.ignore, ...others])];
+    }
+    d.ignore = d.ignore.filter(id => id !== record.id);
+  });
+}
+
 /* each kind of right side has its own width, in percent */
 const SIDES = { records: 34, email: 56, words: 54 };
 const SIDE_LIMITS = [24, 76];
@@ -2429,7 +2455,7 @@ function initBoard() {
     } else if ('put' in b.dataset) putIn(record);
     else if ('more' in b.dataset) openRecordMenu(b, record);
     else if ('restore' in b.dataset) {
-      takeStep('Counted again', d => { d.ignore = d.ignore.filter(id => id !== record.id); });
+      countAgain(record);
     }
   });
   bd.markdown = localStorage.getItem('boardmarkdown') === '1';

@@ -3582,7 +3582,8 @@ async function checkNewEvidence() {
   const sources = await readEvidenceSources();
   if (ev.snapshot !== snap) return;
   const next = readEvidence({ ...sources, dates: periodDays(name), previous: snap });
-  showNewEvidence(next.added.length > 0);
+  const added = new Set(next.added);
+  showNewEvidence(next.records.some(r => added.has(r.id) && !inPlaceLeftOut(r, snap.decisions)));
 }
 
 /* a Report's decisions follow it; an orphan snapshot left at the new name
@@ -3631,6 +3632,7 @@ function prunedDecisions(decisions, records, dates) {
   return {
     assign: keep(decisions.assign, ids),
     ignore: decisions.ignore.filter(id => ids.has(id)),
+    out: decisions.out,
     same: decisions.same.filter(pair => pair.every(id => ids.has(id))),
     links: keep(decisions.links, ids),
     hours: keep(decisions.hours, new Set(dates)),
