@@ -493,11 +493,17 @@ function table(rows, width = EMAIL_WIDTH) {
     ` style="border-collapse:collapse;">${rows}</table>`;
 }
 
+/* planned work can all wait in the Backlog, so an Upcoming with only empty
+   bullets is no slip and nothing to send */
+const nothingPlanned = (role, md) => role === 'upcoming' && md.split('\n').every(isEmptyItem);
+
 /* [role, HTML] per section that has text; a repeated label joins its first */
 async function renderSections(bodyMd, warnings) {
   const texts = new Map();
   for (const [role, md] of splitBody(bodyMd)) {
-    if (md.trim()) texts.set(role, texts.has(role) ? `${texts.get(role)}\n\n${md}` : md);
+    if (md.trim() && !nothingPlanned(role, md)) {
+      texts.set(role, texts.has(role) ? `${texts.get(role)}\n\n${md}` : md);
+    }
   }
   const panelImg = panelWidth([...texts.keys()]) - 2 * PANEL_PAD;
   const sections = [];
@@ -1055,7 +1061,8 @@ function lintReport(report) {
         out.push(`${p.name}: ${formatDays(p.days)}, but nothing is listed under "${tw}"`);
       }
     }
-    if (p.bodyMd.split('\n').some(ln => /^\s*(?:[-*+]|\d+[.)])\s*$/.test(ln))) {
+    if (segs.some(([role, md]) => !nothingPlanned(role, md) &&
+        md.split('\n').some(ln => ln.trim() && isEmptyItem(ln)))) {
       out.push(`${p.name}: empty bullet`);
     }
     const repeats = new Set();

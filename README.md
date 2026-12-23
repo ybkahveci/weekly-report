@@ -353,7 +353,7 @@ the whole Report one layout: blank lines around headings and labels, `-`
 bullets, four-space nesting, label names as in Settings; Ctrl+Z undoes it.
 The Email preview lists writing checks above the Email: repeated words,
 empty bullets, and Projects whose Days disagree with their *This week*
-items.
+items. An Upcoming without text is left out of the Email.
 
 When the open Report changes on disk (folder sync from another machine,
 or lines an agent added from the Agent prompt), the editor notices when
