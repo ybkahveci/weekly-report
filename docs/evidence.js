@@ -26,15 +26,33 @@ function durationMinutes(word) {
   return Number(m[3]) * 60 + Number(m[4]);
 }
 
+/* a time of day in minutes and back; the end of the day is 24:00 */
+const CLOCK_RE = /^(\d{1,2}):([0-5]\d)$/;
+const DAY_END = 24 * 60;
+function clockMinutes(word) {
+  const m = word.match(CLOCK_RE);
+  const minutes = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+  return minutes <= DAY_END ? minutes : NaN;
+}
+const clockText = minutes =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/* the hours of one piece of work, "14:00-15:30", as {start, end} */
+function clockRange(word) {
+  const [start, end, ...more] = word.split('-').map(clockMinutes);
+  return !more.length && start < end ? { start, end } : null;
+}
+
 function realDate(s) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/* "YYYY-MM-DD outcome [@hint] [duration]" per line; a line without a real
-   date is returned for correction, never dropped or moved to today. Equal
-   lines are separate work until the author says otherwise. */
+/* "YYYY-MM-DD outcome [@hint] [HH:MM-HH:MM or duration]" per line; a line
+   without a real date is returned for correction, never dropped or moved to
+   today. Beside the hours a duration is part of the text. Equal lines are
+   separate work until the author says otherwise. */
 function parseCapture(text) {
   const entries = [];
   const bad = [];
@@ -48,19 +66,22 @@ function parseCapture(text) {
       return;
     }
     let hint = null;
-    let minutes = null;
+    const at = words.findIndex(clockRange);
+    const hours = at < 0 ? null : clockRange(words[at]);
+    let minutes = hours && hours.end - hours.start;
     const outcome = [];
-    for (const w of words) {
+    words.forEach((w, n) => {
+      if (n === at) return;
       if (hint === null && /^@\S/.test(w)) hint = w.slice(1);
       else if (minutes === null && durationMinutes(w) !== null) minutes = durationMinutes(w);
       else outcome.push(w);
-    }
+    });
     const key = `${date} ${words.join(' ')}`;
     const nth = (seen.get(key) ?? 0) + 1;
     seen.set(key, nth);
     entries.push({
       id: `capture${nth > 1 ? nth : ''}:${key}`, kind: 'capture', origin: 'capture',
-      date, text: outcome.join(' '), hint, minutes,
+      date, text: outcome.join(' '), hint, minutes, ...hours,
     });
   });
   return { entries, bad };
@@ -69,12 +90,15 @@ function parseCapture(text) {
 /* an entry as its line in the Capture file, whatever its spacing there */
 const captureLine = record => record.id.slice(record.id.indexOf(':') + 1);
 
+/* times: the minutes of the day a record is known by; a helper of an earlier
+   release tells none */
 function summaryRecords(machine, summary) {
   const out = [];
+  const known = times => (times?.length ? { times: times.map(clockMinutes) } : {});
   for (const c of summary.commits || []) {
     out.push({
       id: `commit:${c.repo}:${c.hash}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
-      date: c.date, repo: c.repo, hash: c.hash, text: c.subject,
+      date: c.date, repo: c.repo, hash: c.hash, text: c.subject, ...known(c.time && [c.time]),
     });
   }
   for (const s of summary.sessions || []) {
@@ -83,7 +107,7 @@ function summaryRecords(machine, summary) {
       out.push({
         id: `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`,
         kind: 'session', origin: `${machine}:sessions:${s.tool}`,
-        date, repo: s.repo, tool: s.tool, text: s.first,
+        date, repo: s.repo, tool: s.tool, text: s.first, ...known(s.times?.[date]),
       });
     }
   }
@@ -239,15 +263,53 @@ function workDay(date) {
   };
 }
 
+const RUN_GAP = 90;
+const RUN_STEP = 15;
+/* a commit ends the work it is about */
+const COMMIT_LEAD = 20;
+
+/* one Project's day by the clock: the stretches in which its records without
+   a duration follow one another, [{start, end, marks: [{at, record}], entry}].
+   entry: the Capture entry with its hours in the same stretch, which then
+   accounts for all of it */
+function workRuns(records) {
+  const entries = records.filter(r => r.start != null);
+  const marks = records.filter(r => r.minutes == null)
+    .flatMap(record => (record.times ?? []).map(at => ({ at, record }))).sort((a, b) => a.at - b.at);
+  const runs = [];
+  for (const mark of marks) {
+    if (runs.length && mark.at - runs.at(-1).at(-1).at <= RUN_GAP) runs.at(-1).push(mark);
+    else runs.push([mark]);
+  }
+  return runs.map(all => {
+    const lead = all[0].record.kind === 'commit' ? COMMIT_LEAD : 0;
+    const last = all.at(-1).at + (all.at(-1).record.kind === 'commit' ? 0 : RUN_STEP);
+    const start = Math.max(0, Math.min(DAY_END - 2 * RUN_STEP, Math.floor((all[0].at - lead) / RUN_STEP) * RUN_STEP));
+    const end = Math.min(DAY_END, Math.max(start + 2 * RUN_STEP, Math.ceil(last / RUN_STEP) * RUN_STEP));
+    return { start, end, marks: all, entry: entries.find(e => e.start < end && e.end > start) ?? null };
+  });
+}
+
 /* records the author marked as the same work count once: the group's
    longest recorded duration, or untimed work when none has one. Under two
-   Projects they are two pieces of work, or one of them would be nowhere. */
+   Projects they are two pieces of work, or one of them would be nowhere.
+   What was committed or written during an entry's hours is that entry's work,
+   unless the author said what it belongs with. */
 function workGroups(placed, sameWork) {
   const parent = new Map(placed.map(p => [p.record.id, p.record.id]));
   const project = new Map(placed.map(p => [p.record.id, p.project ?? null]));
   const root = id => (parent.get(id) === id ? id : root(parent.get(id)));
   for (const [a, b] of sameWork) {
     if (parent.has(a) && parent.has(b) && project.get(a) === project.get(b)) parent.set(root(a), root(b));
+  }
+  const paired = new Set(sameWork.flat());
+  const days = Map.groupBy(placed.filter(p => p.project), p => `${p.record.date} ${p.project}`);
+  for (const day of days.values()) {
+    const runs = workRuns(day.map(p => p.record));
+    const open = new Set(runs.filter(r => !r.entry).flatMap(r => r.marks.map(m => m.record.id)));
+    for (const { entry, marks } of runs.filter(r => r.entry)) {
+      for (const { record: { id } } of marks) if (!paired.has(id) && !open.has(id)) parent.set(id, entry.id);
+    }
   }
   const groups = new Map();
   for (const p of placed) {
