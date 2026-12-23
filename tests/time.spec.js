@@ -33,31 +33,25 @@ test.beforeEach(async ({ page }) => {
   expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '≈4h'], ['Beta', '≈4h']]);
 });
 
-async function drag(page, day, name, dy) {
-  const b = block(page, day, name);
-  await b.hover();
-  const grip = await b.locator('.bgrip').boundingBox();
-  await page.mouse.move(grip.x + 40, grip.y + grip.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(grip.x + 40, grip.y + grip.height / 2 + dy, { steps: 8 });
-  await page.mouse.up();
+async function press(page, day, name, key, times) {
+  await block(page, day, name).click();
+  for (let i = 0; i < times; i++) await page.keyboard.press(key);
 }
 
-test('dragging an edge moves time to the neighbour and the Days follow', async ({ page }) => {
-  await drag(page, '14', 'Alpha', 60);   /* two pixels a quarter hour and more: 2h */
+test('time given to one block comes from its neighbour and the Days follow', async ({ page }) => {
+  await press(page, '14', 'Alpha', '+', 8);
   expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '6h'], ['Beta', '2h']]);
   await expect(block(page, '14', 'Alpha')).toHaveClass(/sure/);
   expect((await strip(page)).slice(0, 2)).toEqual([['Alpha', '1.75'], ['Beta', '0.25']]);
   await expect(page.locator('#bstrip .bp').first()).toContainText('14h');
   await expect.poll(() => time(page)).toEqual({ '2026-12-14': { Alpha: 360, Beta: 120 } });
 
-  /* one drag is one step */
-  await page.keyboard.press('Control+z');
-  expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '≈4h'], ['Beta', '≈4h']]);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Control+z');
+  await expect.poll(() => blocks(page, '2026-12-14')).toEqual([['Alpha', '≈4h'], ['Beta', '≈4h']]);
   await expect.poll(() => time(page)).toEqual({});
 });
 
-test('buttons and keys do what the drag does', async ({ page }) => {
+test('buttons and keys do the same', async ({ page }) => {
   await block(page, '14', 'Alpha').click();
   await line(page).locator('button', { hasText: '+ 15m' }).click();
   expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '4h15m'], ['Beta', '3h45m']]);
@@ -67,17 +61,15 @@ test('buttons and keys do what the drag does', async ({ page }) => {
   await page.keyboard.press('-');
   expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '3h45m'], ['Beta', '4h15m']]);
   /* alone on its day, a block leaves empty time behind and takes it back */
-  await block(page, '15', 'Alpha').click();
-  for (let i = 0; i < 4; i++) await page.keyboard.press('-');
+  await press(page, '15', 'Alpha', '-', 4);
   expect(await blocks(page, '2026-12-15')).toEqual([['Alpha', '7h']]);
   await expect(page.locator('.bcol[data-date="2026-12-15"] .bfree')).toHaveText(/^1h empty/);
 });
 
 test('set time stays when a Refresh brings new records, which share the rest', async ({ page }) => {
-  await drag(page, '14', 'Alpha', -60);
+  await press(page, '14', 'Alpha', '-', 8);
   expect(await blocks(page, '2026-12-14')).toEqual([['Alpha', '2h'], ['Beta', '6h']]);
-  await block(page, '15', 'Alpha').click();
-  for (let i = 0; i < 12; i++) await page.keyboard.press('-');
+  await press(page, '15', 'Alpha', '-', 12);
   await writeStored(page, {
     '.weekly-report/evidence/pc1.json': summary([...COMMITS,
       commit('gamma', '14', 'c1c1c1c'), commit('gamma', '15', 'c2c2c2c')]),

@@ -153,7 +153,12 @@ for (const [width, height] of [[390, 844], [768, 1024]]) {
     });
     expect(await outside()).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    for (const part of ['#bname', '#bfold', '#bmain', '#bmore', '#bpadd', '#bread', '.bfree', '#btabs button',
+    /* one day at a time, and each can be reached */
+    await expect(page.locator('.bcol:visible')).toHaveCount(1);
+    await page.locator('#bdays button', { hasText: 'Wed 16' }).click();
+    await expect(page.locator('.bcol:visible')).toHaveAttribute('data-date', '2026-12-16');
+    expect(await outside()).toEqual([]);
+    for (const part of ['#bname', '#bfold', '#bmain', '#bmore', '#bpadd', '#bread', '.bcol.here .bfree', '#timer-go', '#btabs button',
       '#bviews button', '#bfields textarea', '#brecords .brec [data-more]', '#bstrip .bpmore']) {
       await page.locator(part).first().click({ trial: true });
     }

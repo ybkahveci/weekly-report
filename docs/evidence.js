@@ -267,15 +267,23 @@ const RUN_GAP = 90;
 const RUN_STEP = 15;
 /* a commit ends the work it is about */
 const COMMIT_LEAD = 20;
+/* the author's hours are round: a commit or session this near is within them */
+const ENTRY_SLACK = 20;
+
+/* the Capture entry whose hours have all that is known of an untimed record */
+function entryAround(record, entries) {
+  const [first, ...more] = (record.times ?? []).map(at =>
+    entries.find(e => at >= e.start - ENTRY_SLACK && at <= e.end + ENTRY_SLACK));
+  return first && more.every(Boolean) ? first : null;
+}
 
 /* one Project's day by the clock: the stretches in which its records without
-   a duration follow one another, [{start, end, marks: [{at, record}], entry}].
-   entry: the Capture entry with its hours in the same stretch, which then
-   accounts for all of it */
+   a duration follow one another, outside the hours of its Capture entries:
+   [{start, end, marks: [{at, record}]}] */
 function workRuns(records) {
   const entries = records.filter(r => r.start != null);
-  const marks = records.filter(r => r.minutes == null)
-    .flatMap(record => (record.times ?? []).map(at => ({ at, record }))).sort((a, b) => a.at - b.at);
+  const marks = records.filter(r => r.minutes == null).flatMap(record => (record.times ?? [])
+    .filter(at => !entryAround({ times: [at] }, entries)).map(at => ({ at, record }))).sort((a, b) => a.at - b.at);
   const runs = [];
   for (const mark of marks) {
     if (runs.length && mark.at - runs.at(-1).at(-1).at <= RUN_GAP) runs.at(-1).push(mark);
@@ -286,7 +294,7 @@ function workRuns(records) {
     const last = all.at(-1).at + (all.at(-1).record.kind === 'commit' ? 0 : RUN_STEP);
     const start = Math.max(0, Math.min(DAY_END - 2 * RUN_STEP, Math.floor((all[0].at - lead) / RUN_STEP) * RUN_STEP));
     const end = Math.min(DAY_END, Math.max(start + 2 * RUN_STEP, Math.ceil(last / RUN_STEP) * RUN_STEP));
-    return { start, end, marks: all, entry: entries.find(e => e.start < end && e.end > start) ?? null };
+    return { start, end, marks: all };
   });
 }
 
@@ -305,10 +313,10 @@ function workGroups(placed, sameWork) {
   const paired = new Set(sameWork.flat());
   const days = Map.groupBy(placed.filter(p => p.project), p => `${p.record.date} ${p.project}`);
   for (const day of days.values()) {
-    const runs = workRuns(day.map(p => p.record));
-    const open = new Set(runs.filter(r => !r.entry).flatMap(r => r.marks.map(m => m.record.id)));
-    for (const { entry, marks } of runs.filter(r => r.entry)) {
-      for (const { record: { id } } of marks) if (!paired.has(id) && !open.has(id)) parent.set(id, entry.id);
+    const entries = day.map(p => p.record).filter(r => r.start != null);
+    for (const { record } of day.filter(p => p.record.minutes == null && !paired.has(p.record.id))) {
+      const entry = entryAround(record, entries);
+      if (entry) parent.set(record.id, entry.id);
     }
   }
   const groups = new Map();

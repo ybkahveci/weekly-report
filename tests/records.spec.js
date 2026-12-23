@@ -112,19 +112,19 @@ test('an entry and a session are the same work only when said so', async ({ page
   await expect(records(page)).toHaveText(['bench test of the receiver', 'Debug the bench test']);
   await expect(page.locator('#brecords')).not.toContainText('counted once');
   /* the session is untimed, so it fills the day beside the three hours */
-  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('≈8h');
+  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText(['3h', '≈5h']);
 
   await recordMenu(page, 'Debug the bench test', 'bench test of the receiver');
   await expect(record(page, 'Debug the bench test')).toContainText('counted once');
   await expect(record(page, 'bench test of the receiver')).toContainText('counted once');
-  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('3h');
+  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText(['3h']);
   await expect.poll(async () => (await decisions(page))?.same).toHaveLength(1);
   const [captureId, sessionId] = (await decisions(page)).same[0].sort();
   expect(captureId).toMatch(/^capture:/);
   expect(sessionId).toMatch(/^session:/);
 
   await recordMenu(page, 'Debug the bench test', 'Count it on its own');
-  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText('≈8h');
+  await expect(block(page, '18', 'Alpha receiver').locator('.bkt')).toHaveText(['3h', '≈5h']);
 });
 
 test('one of two records of the same work can go to another Project', async ({ page }) => {
@@ -267,13 +267,13 @@ test('two identical Capture lines are two pieces of work', async ({ page }) => {
   });
   await choose(page, 'Beta');
   await expect(record(page, 'supplier call')).toHaveCount(2);
-  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('2h');
+  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h', '1h']);
   await record(page, 'supplier call').first().hover();
   await record(page, 'supplier call').first().locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: 'Leave it out' }).click();
-  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('1h');
+  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h']);
   await refreshBoard(page);
-  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText('1h');
+  await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h']);
 });
 
 test('a session keeps its Project when its first day leaves the helper\'s window', async ({ page }) => {

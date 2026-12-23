@@ -1661,7 +1661,7 @@ async function saveSettings(raw) {
 /* .git and other dot entries stay out of exports */
 const KEEP_DOTFILES = new Set([ALIAS_FILE, SETTINGS_FILE, HIDDEN_DIR]);
 const IMPORTABLE =
-  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif)|\.weekly-report\/(?:associations\.json|(?:snapshots|evidence)\/[^/.][^/]*\.json))$/i;
+  /^(?:[^/]+\.md|leave\.txt|capture\.txt|\.project-aliases\.json|\.weekly-report\.json|images\/[^/]+\.(?:png|jpe?g|gif)|\.weekly-report\/(?:associations\.json|timer\.json|(?:snapshots|evidence)\/[^/.][^/]*\.json))$/i;
 
 async function collectFiles(dir, prefix = '') {
   const out = [];
@@ -1700,7 +1700,10 @@ async function importEntries(entries) {
   if (top && entries.every(e => e.path.startsWith(`${top}/`))) {
     for (const e of entries) e.path = e.path.slice(top.length + 1);
   }
-  const ok = entries.filter(e => IMPORTABLE.test(e.path));
+  const ok = [];
+  for (const e of entries.filter(e => IMPORTABLE.test(e.path))) {
+    if (e.path !== timerPath() || await bringsTimer(e.data)) ok.push(e);
+  }
   if (!ok.length) throw new Error('nothing to import: expected .md reports and images/');
   let clashes = 0;
   for (const e of ok) {
@@ -1884,6 +1887,9 @@ async function settleReport() {
 /* the same for all the author wrote, before another Report or folder and
    before anyone else reads the files */
 async function flushAll() {
+  if (!$('note').hidden && !await keepNote()) throw new Error('the entry in the form is not written');
+  if (timerUnkept()) await keepTimer();
+  if (timerUnkept()) throw new Error('the timer is not kept');
   /* one can be written in while the other is saved */
   do {
     await moving;
@@ -2531,6 +2537,7 @@ async function openImagePanel() {
 async function start(dir) {
   state.dir = dir;
   bl.edits.clear();
+  forgetTimer();
   imageCache.clear();
   $('gate').style.display = 'none';
   await loadSettings();
@@ -3062,7 +3069,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || bl.edits.size || bd.holding || evidencePending) {
+  if (state.dirty || bl.edits.size || bd.holding || evidencePending || timerUnkept() || (hr.draft?.was && edited(hr.draft))) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -3524,27 +3531,62 @@ function parseSnapshot(text) {
   }
 }
 
-/* adds lines to the Capture file and returns the entries they are; the
-   capture command may be adding its own, so only the end is written */
-const appendCapture = lines => inTurn(async () => {
-  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: true });
-  const file = await handle.getFile();
-  const last = file.size ? await file.slice(-1).text() : '\n';
-  const w = await handle.createWritable({ keepExistingData: true });
-  await w.write({ type: 'write', position: file.size, data: `${last === '\n' ? '' : '\n'}${lines.join('\n')}\n` });
-  await w.close();
-  return parseCapture(await (await handle.getFile()).text()).entries.slice(-lines.length);
-});
-
-/* takes lines out again; if one is gone, the file stays as it is */
-const removeCapture = lines => inTurn(async () => {
-  const kept = (await (await fileAt(CAPTURE_FILE)).text()).split('\n');
-  for (const line of lines) {
-    const at = kept.findLastIndex(l => l.trim().split(/\s+/).join(' ') === line);
-    if (at < 0) throw new Error(`"${line}" is no longer in ${CAPTURE_FILE}`);
-    kept.splice(at, 1);
+/* changes lines of the Capture file, [[line, next, at]]: without a line the
+   next one is added, at the line it had or at the end, without a next one the
+   line is taken out. Returns {done, entries}: the same changes with each line
+   as it was in the file and where, which taken back restore it, and the entry
+   each next is, or null. If a line is gone, the file stays as it is; if the
+   capture command added one meanwhile, it is read again */
+const CAPTURE_TRIES = 5;
+const plainLine = line => line.trim().split(/\s+/).join(' ');
+function changedLines(text, pairs) {
+  const lines = text.split('\n');
+  const done = pairs.map(([line, next, was]) => {
+    const ends = lines.at(-1) === '' ? lines.length - 1 : lines.length;
+    if (line === null) {
+      const at = Math.min(was ?? ends, ends);
+      lines.splice(at, 0, next);
+      /* the last line of all ends as the capture command would end it */
+      if (was === undefined && at === lines.length - 1) lines.push('');
+      return [null, next, at];
+    }
+    const is = l => l !== undefined && plainLine(l) === plainLine(line);
+    const at = is(lines[was]) ? was : lines.findLastIndex(is);
+    if (at < 0) throw new Error(`"${plainLine(line)}" is no longer in ${CAPTURE_FILE}`);
+    const [old] = lines.splice(at, 1);
+    if (next === null) return [old, null, at];
+    const ended = old.endsWith('\r') && !next.endsWith('\r') ? `${next}\r` : next;
+    lines.splice(at, 0, ended);
+    return [old, ended, at];
+  });
+  return { text: lines.join('\n'), done };
+}
+const changeCapture = pairs => inTurn(async () => {
+  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: pairs.every(([line]) => line === null) });
+  for (let left = CAPTURE_TRIES; ; left--) {
+    const file = await handle.getFile();
+    const { text, done } = changedLines(await file.text(), pairs);
+    const w = await handle.createWritable();
+    try {
+      await w.write(text);
+      const now = await handle.getFile();
+      if (now.size !== file.size || now.lastModified !== file.lastModified) {
+        if (!left) throw new Error(`${CAPTURE_FILE} keeps changing`);
+        await w.abort();
+        continue;
+      }
+      await w.close();
+    } catch (e) {
+      await w.abort().catch(() => {});
+      throw e;
+    }
+    /* of equal lines the last is the new one: they are told apart by number */
+    const { entries } = parseCapture(text);
+    return { done, entries: pairs.map(([, next]) => {
+      const at = next === null ? -1 : entries.findLastIndex(e => captureLine(e) === plainLine(next));
+      return at < 0 ? null : entries.splice(at, 1)[0];
+    }) };
   }
-  await writePath(CAPTURE_FILE, kept.join('\n'));
 });
 
 async function loadEvidence(name) {
@@ -3562,6 +3604,7 @@ async function loadEvidence(name) {
     unreadable: saved !== null && saved.trim() !== 'null' && !snapshot,
   });
   renderBoard();
+  readTimer().catch(() => {});
 }
 
 const showNewEvidence = on => { $('evnew').hidden = !on; };

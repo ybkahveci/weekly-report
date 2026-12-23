@@ -185,9 +185,10 @@ test('a note adds its time to a Project whose time was set', async ({ page }) =>
   await page.keyboard.type('2h design review');
   await project(page, 'Alpha receiver').click();
   await expect(free(page, '15')).toHaveText(/^1h empty/);
-  expect(await blocks(page, '2026-12-15')).toEqual([['Alpha receiver', '7h']]);
+  expect(await blocks(page, '2026-12-15')).toEqual([['Alpha receiver', '2h'], ['Alpha receiver', '5h']]);
+  await expect(project(page, 'Alpha receiver')).toContainText('7h');
 
-  await block(page, '15', 'Alpha receiver').click();
+  await block(page, '15', 'Alpha receiver').last().click();
   await recordMenu(page, 'design review', 'Remove');
   await expect(free(page, '15')).toHaveText(/^3h empty/);
   expect(await blocks(page, '2026-12-15')).toEqual([['Alpha receiver', '5h']]);

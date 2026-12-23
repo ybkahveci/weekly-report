@@ -24,7 +24,7 @@ const CACHE = `${PREFIX}-${RELEASE}`;
 const V = `?v=${RELEASE}`;
 const SHELL = [
   './', 'index.html', `app.js${V}`, `zip.js${V}`, `evidence.js${V}`, `prompt.js${V}`, `backlog.js${V}`,
-  `board.js${V}`,
+  `board.js${V}`, `hours.js${V}`, `timer.js${V}`,
   `weekly-evidence.py${V}`, 'manifest.webmanifest',
   'vendor/marked-14.min.js', 'vendor/highlight-11.min.js',
   ...['barlow-400', 'barlow-600', 'barlow-condensed-600']
@@ -40,6 +40,7 @@ async function fill(c) {
     [`app.js${V}`, `const RELEASE = '${RELEASE}';`],
     [`zip.js${V}`, `/* release ${RELEASE} */`], [`evidence.js${V}`, `/* release ${RELEASE} */`],
     [`backlog.js${V}`, `/* release ${RELEASE} */`], [`board.js${V}`, `/* release ${RELEASE} */`],
+    [`hours.js${V}`, `/* release ${RELEASE} */`], [`timer.js${V}`, `/* release ${RELEASE} */`],
     [`prompt.js${V}`, `"release":"${RELEASE}"`],
     [`weekly-evidence.py${V}`, `RELEASE = "${RELEASE}"`]];
   for (const [u, mark] of own) {
