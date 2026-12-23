@@ -95,27 +95,30 @@ const captureLine = record => record.id.slice(record.id.indexOf(':') + 1);
 const HASH_LENGTH = 7;
 
 /* times: the minutes of the day a record is known by; a helper of an earlier
-   release tells none */
+   release tells none. Sessions of one day with the same first words are one
+   record with the times of all, as nothing else tells them apart */
 function summaryRecords(machine, summary) {
   const out = [];
-  const known = times => (times?.length ? { times: times.map(clockMinutes) } : {});
   for (const c of summary.commits || []) {
     out.push({
       id: `commit:${c.repo}:${c.hash.slice(0, HASH_LENGTH)}`, kind: 'commit', origin: `${machine}:repo:${c.repo}`,
-      date: c.date, repo: c.repo, hash: c.hash, text: c.subject, ...known(c.time && [c.time]),
+      date: c.date, repo: c.repo, hash: c.hash, text: c.subject, ...(c.time ? { times: [clockMinutes(c.time)] } : {}),
     });
   }
+  const sessions = new Map();
   for (const s of summary.sessions || []) {
     for (const date of s.dates) {
       /* without the session's first date, which moves with the helper's window */
-      out.push({
-        id: `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`,
-        kind: 'session', origin: `${machine}:sessions:${s.tool}`,
-        date, repo: s.repo, tool: s.tool, text: s.first, ...known(s.times?.[date]),
+      const id = `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`;
+      const { times = [] } = sessions.get(id) ?? {};
+      const all = [...new Set([...times, ...(s.times?.[date] ?? []).map(clockMinutes)])].sort((a, b) => a - b);
+      sessions.set(id, {
+        id, kind: 'session', origin: `${machine}:sessions:${s.tool}`,
+        date, repo: s.repo, tool: s.tool, text: s.first, ...(all.length ? { times: all } : {}),
       });
     }
   }
-  return out;
+  return [...out, ...sessions.values()];
 }
 
 const originMachine = origin => origin.slice(0, origin.indexOf(':'));

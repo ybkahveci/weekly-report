@@ -545,6 +545,18 @@ test('what a Project did apart from its entry counts beside it', async ({ page }
   await expect(hours(page, '19').locator('.bk.run.asks')).toHaveText(/debug/);
 });
 
+test('sessions with the same first words are one record with the hours of all', async ({ page }) => {
+  const session = (...times) => ({ tool: 'claude', repo: 'beta', dates: ['2026-12-16'], first: '/implement', times: { '2026-12-16': times } });
+  await writeStored(page, {
+    'capture.txt': '2026-12-16 09:00-10:00 @beta bench test\n',
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', { sessions: [session('09:15'), session('15:15', '15:30')] }),
+  });
+  await refreshBoard(page);
+  expect((await strip(page))[1]).toEqual(['Beta', '1']);
+  await expect(hours(page, '16').locator('.bk.run')).toHaveCount(1);
+  expect(await span(hours(page, '16').locator('.bk.run'))).toMatch(/^15:15-/);
+});
+
 test('of two estimates at one hour only the one asked for is kept', async ({ page }) => {
   await records(page, [commit('alpha', '14', '10:20', 'one'), commit('beta', '14', '10:20', 'two')], []);
   await hours(page, '14').locator('.bk.run', { hasText: 'two' }).hover();
