@@ -1204,7 +1204,7 @@ async function readAliases() {
 /* sets which Project earlier names stand for, {earlier name: name, or
    undefined for none}, and returns the same for what they stood for */
 const changeAliases = change => inTurn(async () => {
-  const raw = await readJson(ALIAS_FILE, {});
+  const raw = await readJsonToChange(ALIAS_FILE, {});
   const before = {};
   for (const [from, to] of Object.entries(change)) {
     const same = Object.keys(raw).filter(k => normKey(k) === normKey(from));
@@ -1314,9 +1314,14 @@ function renderTimeline(project, hist) {
     opt.value = opt.textContent = o.name;
     sel.appendChild(opt);
   }
+  $('merge-msg').textContent = '';
   $('mergebtn').onclick = async () => {
-    await changeAliases({ [project.name]: sel.value });
-    await showHistory();
+    try {
+      await changeAliases({ [project.name]: sel.value });
+      await showHistory();
+    } catch (e) {
+      $('merge-msg').textContent = `Merge failed: ${e.message}`;
+    }
   };
   const tl = $('histtl');
   tl.innerHTML = '';
@@ -1609,27 +1614,35 @@ async function writeFile(name, content) {
   await w.write(content);
   await w.close();
 }
-async function fileExists(name) {
-  try {
-    await state.dir.getFileHandle(name);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function readJson(name, fallback) {
-  try {
-    return JSON.parse(await readFile(name));
-  } catch {
-    return fallback;
-  }
-}
 async function fileAt(path) {
   const parts = path.split('/').filter(Boolean);
   let dir = state.dir;
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
   return (await dir.getFileHandle(parts[parts.length - 1])).getFile();
 }
+/* A file that cannot be read is not one that is missing: sync can still bring
+   it, and what takes the one for the other writes over it. */
+const fileExists = path => fileAt(path).then(() => true, e => e.name !== 'NotFoundError');
+/* null for a missing file */
+async function readIfThere(path) {
+  try {
+    return await (await fileAt(path)).text();
+  } catch (e) {
+    if (e.name === 'NotFoundError') return null;
+    throw new Error(`${path} cannot be read: try again once it is synced`, { cause: e });
+  }
+}
+/* for a file that is written again with what was read */
+async function readJsonToChange(path, fallback) {
+  const text = await readIfThere(path);
+  if (text === null) return fallback;
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${path} is not complete: wait for the sync, or correct it`, { cause: e });
+  }
+}
+const readJson = (path, fallback) => readJsonToChange(path, fallback).catch(() => fallback);
 async function removePath(path) {
   const parts = path.split('/').filter(Boolean);
   let dir = state.dir;
@@ -1653,6 +1666,7 @@ async function loadSettings() {
 }
 
 async function saveSettings(raw) {
+  await readJsonToChange(SETTINGS_FILE, {});
   applySettings(raw);
   await writeFile(SETTINGS_FILE, JSON.stringify(changedSettings(), null, 2) + '\n');
 }
@@ -1707,7 +1721,7 @@ async function importEntries(entries) {
   if (!ok.length) throw new Error('nothing to import: expected .md reports and images/');
   let clashes = 0;
   for (const e of ok) {
-    if (await fileAt(e.path).then(() => true, () => false)) clashes++;
+    if (await fileExists(e.path)) clashes++;
   }
   if (clashes && !confirm(`${clashes} of ${ok.length} files already exist and will ` +
                           'be overwritten. Continue?')) return 0;
@@ -1778,7 +1792,7 @@ async function openFile(name) {
   bl.text = undefined;
   renderBoard();
   if (isNewest()) {
-    await syncBacklog().catch(e => setStatus(`${BACKLOG_FILE} cannot be read: ${e.message}`));
+    await syncBacklog().catch(e => setStatus(e.message));
   }
   await loadEvidence(name);
   checkNewEvidence().catch(() => {});
@@ -2059,14 +2073,7 @@ function scheduleSave() {
    or null} */
 const bl = { text: undefined, edits: new Map(), timer: null };
 
-async function readBacklog() {
-  try {
-    return await readFile(BACKLOG_FILE);
-  } catch (e) {
-    if (e.name === 'NotFoundError') return null;
-    throw e;
-  }
-}
+const readBacklog = () => readIfThere(BACKLOG_FILE);
 
 async function writeBacklog(text) {
   if (text === null) await state.dir.removeEntry(BACKLOG_FILE);
@@ -2568,7 +2575,7 @@ async function offerBrowserReports() {
       'Nothing is overwritten or deleted.')) return;
   const kept = [];
   for (const { path, file } of entries) {
-    if (await fileAt(path).then(() => true, () => false)) kept.push(path);
+    if (await fileExists(path)) kept.push(path);
     else await writePath(path, file);
   }
   await loadSettings();
@@ -3197,8 +3204,8 @@ const leaveKey = (year, week) => `${year}-W${String(week).padStart(2, '0')}`;
 
 /* blank and # lines are skipped; any other line that is not a real ISO week
    is reported, never guessed at */
-async function readLeave() {
-  const text = await readFile(LEAVE_FILE).catch(() => '');
+const readLeave = () => readFile(LEAVE_FILE).catch(() => '').then(parseLeave);
+function parseLeave(text) {
   const weeks = new Set();
   const bad = [];
   for (const raw of text.split('\n')) {
@@ -3366,7 +3373,7 @@ for (const id of ['wk-year', 'wk-first']) {
 $('wk-cancel').addEventListener('click', () => $('weekview').classList.remove('open'));
 /* marks a week as a Leave week, or takes the mark back */
 async function toggleLeave(key) {
-  const { text, weeks } = await readLeave();
+  const { text, weeks } = parseLeave(await readIfThere(LEAVE_FILE) ?? '');
   await writeFile(LEAVE_FILE, weeks.has(key)
     ? text.split('\n').filter(line => line.trim() !== key).join('\n')
     : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}\n`);
@@ -3484,14 +3491,6 @@ function periodDays(file) {
     (_, i) => new Date(monday + i * DAY_MS).toISOString().slice(0, 10));
 }
 
-async function readJsonAt(path, fallback) {
-  try {
-    return JSON.parse(await (await fileAt(path)).text());
-  } catch {
-    return fallback;
-  }
-}
-
 async function readEvidenceSources() {
   let capture = null;
   try {
@@ -3518,7 +3517,8 @@ async function readEvidenceSources() {
   return { capture, summaries };
 }
 
-const readSnapshot = name => fileAt(snapshotPath(name)).then(f => f.text(), () => null);
+/* null without one; one that cannot be read is empty, as when half synced */
+const readSnapshot = name => readIfThere(snapshotPath(name)).catch(() => '');
 
 function parseSnapshot(text) {
   try {
@@ -3593,7 +3593,7 @@ async function loadEvidence(name) {
   /* what was decided in the last Report can still be on its way to the folder */
   while (evidencePending) await evidenceWrites;
   const saved = reportWeeks(name) ? await readSnapshot(name) : null;
-  const associations = { repos: {}, hints: {}, ...await readJsonAt(ASSOCIATIONS_FILE, {}) };
+  const associations = { repos: {}, hints: {}, ...await readJson(ASSOCIATIONS_FILE, {}) };
   const aliases = await readAliases();
   /* a slow read must not put one Report's snapshot under the next */
   if (state.current !== name) return;
@@ -3633,7 +3633,7 @@ async function checkNewEvidence() {
    by a deleted Report must not */
 async function moveSnapshot(from, to) {
   await evidenceWrites;
-  const text = await readSnapshot(from);
+  const text = await readIfThere(snapshotPath(from));
   if (text === null) {
     await removePath(snapshotPath(to)).catch(() => {});
     return;
@@ -3688,9 +3688,9 @@ function prunedDecisions(decisions, records, dates) {
 async function refreshEvidence({ quiet = false } = {}) {
   const name = state.current;
   if (!name || !reportWeeks(name)) return;
-  /* the rest of a half synced file can be there by now; if not, the author
-     asked to start anew */
+  /* the rest of a half synced file can be there by now */
   if (ev.unreadable) await loadEvidence(name);
+  if (ev.unreadable && !confirm('The decisions about this Report cannot be read. Start anew without them?')) return;
   const sources = await readEvidenceSources();
   const dates = periodDays(name);
   const read = readEvidence({ ...sources, dates, previous: ev.snapshot });
@@ -3792,7 +3792,7 @@ function mergeAssociations(base, change) {
 /* each field merges into what is on disk: another Report or machine may have
    remembered something since this one opened */
 const saveAssociations = change => inTurn(async () => {
-  const next = mergeAssociations(await readJsonAt(ASSOCIATIONS_FILE, {}), change);
+  const next = mergeAssociations(await readJsonToChange(ASSOCIATIONS_FILE, {}), change);
   await writePath(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
   return next;
 });

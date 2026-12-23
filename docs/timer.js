@@ -22,7 +22,7 @@ const liveEl = document.createElement('div');
 
 const asTimer = read => (Number.isNaN(Date.parse(read?.from)) ? null
   : { from: read.from, project: String(read.project ?? ''), text: String(read.text ?? '') });
-const timerOnDisk = () => inTurn(() => readJsonAt(timerPath(), null)).then(asTimer);
+const timerOnDisk = () => inTurn(() => readJson(timerPath(), null)).then(asTimer);
 const sameTimer = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sameStart = (a, b) => (a?.from ?? null) === (b?.from ?? null);
 const timerUnkept = () => !sameTimer(tm.running, tm.saved);

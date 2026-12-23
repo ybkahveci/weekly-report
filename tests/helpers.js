@@ -79,6 +79,17 @@ export async function holdWrite(page, file) {
   };
 }
 
+/* the editor's next read of a file fails, as while sync has it; after: the
+   reads before it that do not */
+export const failRead = (page, file, after = 0) => page.evaluate(([file, after]) => {
+  const original = FileSystemFileHandle.prototype.getFile;
+  FileSystemFileHandle.prototype.getFile = async function () {
+    if (this.name !== file || after-- > 0) return original.call(this);
+    FileSystemFileHandle.prototype.getFile = original;
+    throw new DOMException('offline file', 'NotReadableError');
+  };
+}, [file, after]);
+
 export async function removeStored(page, path) {
   await page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();
