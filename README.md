@@ -243,11 +243,14 @@ offline and calls no AI itself. It carries:
 It holds no locations: the agent takes the Reports folder and the sources
 from this machine's setting file and the helper's `sources`, and a source
 turned off there is closed to it too. It never asks for calendar, mail or
-chat.
+chat. For the newest Report the agent may read `backlog.md`, which the
+instructions call your private list: they hold none of its entries.
 
 The agent only adds bullets to the Report, for you to keep or remove in
-the editor. It leaves existing lines, headings and Days alone, and replies
-with what it would delete or rewrite, the records under no Project and
+the editor. It leaves existing lines, headings and Days alone, copies nothing
+from the Backlog, and leaves out of Upcoming what waits there already. It
+replies with what it would delete or rewrite, the records under no Project,
+the Backlog entries that look finished with the record that suggests it, and
 what is left for you to do.
 
 ## Deploy

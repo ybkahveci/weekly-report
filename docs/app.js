@@ -3829,8 +3829,9 @@ function sameWorkAs(r) {
 async function openPrompt() {
   if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
   if (!reportWeeks(state.current ?? '')) throw new Error('open a Report first');
-  /* the agent works on the file, so it must hold the Projects named here */
-  await flushSave();
+  /* the agent works on the files, so they must hold the Projects named here
+     and what is planned */
+  await flushAll();
   const name = state.current;
   const period = reportWeeks(name);
   const weeks = period.last > period.first ? 'weeks' : 'week';
@@ -3840,6 +3841,7 @@ async function openPrompt() {
     period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
     projects: parseReport($('editor').value).projects.map(p => p.name),
     labels: ROLES.map(role => settings.labels[role]),
+    backlog: isNewest(),
     evidence: snap?.refreshed && {
       asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
       links: snap.decisions.links, sameAs: sameWorkAs,

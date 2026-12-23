@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, clipboard, leaveOut, openBoardWith, openWith, record, recordMenu, remembered, summaryJson,
+  boardMenu, clipboard, field, leaveOut, openBacklog, openBoardWith, openWeek, openWith, readStored, record,
+  recordMenu, remembered, summaryJson,
 } from './helpers.js';
 
 /* npm test stages the editor at HEAD, the release this prompt names */
@@ -106,4 +107,34 @@ test('decisions made before any record was read are no Evidence', async ({ page 
   const text = await prompt(page);
   expect(text).toContain('No Evidence has been read for this Report yet');
   expect(text).not.toContain('As the author left it');
+});
+
+test('the prompt names the Backlog as the author\'s private list, without its entries', async ({ page }) => {
+  await openWith(page, { ...FILES, 'backlog.md': '## Alpha\n- Secret antenna\n' });
+  await openBacklog(page);
+  await field(page, 'backlog').fill('- Secret antenna\n- Secret mast');
+  const text = (await prompt(page)).replace(/\s+/g, ' ');
+  for (const part of [
+    '`backlog.md` in the Reports folder is the Backlog, the author\'s private list of work planned for later. It may be missing.',
+    'Copy nothing from the Backlog into the Report, and never change that file.',
+    'A line you would add under Next that the Backlog already has, in whatever words, stays out of the Report too.',
+    'Backlog entries that look finished, each with the record that suggests it.',
+    '6. A reminder to review the Report in the editor.',
+  ]) expect(text).toContain(part);
+  expect(text).not.toContain('Secret');
+  /* the agent reads the file, so it holds what was typed */
+  expect(await readStored(page, 'backlog.md')).toBe('## Alpha\n- Secret antenna\n- Secret mast\n');
+});
+
+test('in an older Report the prompt does not mention the Backlog', async ({ page }) => {
+  await openWith(page, { ...FILES, '2026-W50.md': REPORT.replace('51', '50'), 'backlog.md': '## Alpha\n- Secret antenna\n' });
+  await openWeek(page, 50);
+  const text = await prompt(page);
+  expect(text).toContain('- Report: 2026-W50.md');
+  expect(text).not.toMatch(/backlog/i);
+  expect(text).toContain('5. A reminder to review the Report in the editor.');
+  /* the rest of the format is all there */
+  const headings = md => md.match(/^#{2,3} .*$/gm);
+  expect(headings(text.slice(text.indexOf('<report-format'))))
+    .toEqual(headings(FORMAT.replace(/^## Backlog\n[\s\S]*?(?=^## Examples)/m, '')));
 });
