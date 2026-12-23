@@ -134,3 +134,24 @@ test('decisions that cannot be read are not taken for none', async ({ page }) =>
   await expect(page.locator('#brecords')).toContainText('Left out');
   expect(await readStored(page, SNAPSHOT)).toBe(kept);
 });
+
+test('a folder whose Report cannot be read shows nothing of the last one', async ({ page }) => {
+  await openWith(page, FILES);
+  await writeStored(page, { '2026-W51.md': report(51, 'Gamma') }, 'other-folder');
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('other-folder');
+  });
+  await failRead(page, '2026-W51.md');
+  await boardMenu(page, 'Storage');
+  await page.click('#st-folder');
+  await expect(page.locator('#st-msg')).not.toHaveText('');
+  await page.click('#st-close');
+  await expect(page.locator('#bname')).toHaveText('No Report open');
+  await expect(page.locator('#bstrip')).toBeEmpty();
+  await expect(page.locator('#editor')).toHaveValue('');
+
+  await page.click('#bname');
+  await page.locator('#bweeks .bwopen', { hasText: 'Week 51' }).click();
+  await expect(page.locator('#editor')).toHaveValue(report(51, 'Gamma'));
+  expect(await readStored(page, '2026-W51.md')).toBe(report(51));
+});

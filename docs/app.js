@@ -1760,7 +1760,6 @@ async function loadList(preferred) {
     await openReport(preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0]);
   } else {
     closeReport();
-    renderBoard();
     $('empty-new').focus();
     setStatus('');
   }
@@ -1771,12 +1770,14 @@ function closeReport() {
   /* one that is still being rendered must not come back */
   state.renderGen++;
   Object.assign(state, { current: null, base: null, dirty: false, lastEmail: null, renderedText: null });
+  Object.assign(ev, { snapshot: null, unsaved: null, ready: false });
   clearDisk();
   /* typing with no file open would be silently lost */
   $('editor').readOnly = true;
   $('editor').value = '';
   renderHighlight();
   $('preview').srcdoc = '';
+  renderBoard();
 }
 
 async function openReport(name) {
