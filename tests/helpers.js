@@ -90,6 +90,26 @@ export const failRead = (page, file, after = 0) => page.evaluate(([file, after])
   };
 }, [file, after]);
 
+/* the editor's next read of a file has what is there now, and waits with it for
+   the function returned */
+export async function holdRead(page, file) {
+  await page.evaluate(file => {
+    const original = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = async function () {
+      const read = await original.call(this);
+      if (this.name !== file) return read;
+      FileSystemFileHandle.prototype.getFile = original;
+      const text = await read.text();
+      await new Promise(resolve => { window.letRead = resolve; });
+      return new File([text], file, { lastModified: read.lastModified });
+    };
+  }, file);
+  return async () => {
+    await page.waitForFunction(() => window.letRead);
+    await page.evaluate(() => window.letRead());
+  };
+}
+
 export async function removeStored(page, path) {
   await page.evaluate(async ([path, folder]) => {
     const root = await navigator.storage.getDirectory();

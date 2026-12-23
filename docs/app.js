@@ -1745,37 +1745,46 @@ async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
   showMissingCount(files, (await readLeave()).weeks);
-  /* typing with no file open would be silently lost */
-  $('editor').readOnly = !files.length;
   $('empty').hidden = files.length > 0;
   const due = suggestedWeek(new Date());
   $('empty-new').textContent = `Start week ${due.week}: ${
     shortDates({ year: due.year, first: due.week, last: due.week })}`;
   if (files.length) {
-    state.current = preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0];
-    await openFile(state.current);
+    await openReport(preferred && files.includes(preferred) ? preferred : files.find(reportWeeks) ?? files[0]);
   } else {
-    state.current = null;
-    state.base = null;
-    clearDisk();
-    state.lastEmail = state.renderedText = null;
-    $('editor').value = '';
-    renderHighlight();
-    $('preview').srcdoc = '';
+    closeReport();
     renderBoard();
     $('empty-new').focus();
     setStatus('');
   }
 }
 
-async function openReport(name) {
-  await flushAll();
-  $('histview').classList.remove('open');
-  await openFile(name);
+function closeReport() {
+  clearTimeout(state.saveTimer);
+  /* one that is still being rendered must not come back */
+  state.renderGen++;
+  Object.assign(state, { current: null, base: null, dirty: false, lastEmail: null, renderedText: null });
+  clearDisk();
+  /* typing with no file open would be silently lost */
+  $('editor').readOnly = true;
+  $('editor').value = '';
+  renderHighlight();
+  $('preview').srcdoc = '';
 }
 
-async function openFile(name) {
-  const text = await readReport(name);
+async function openReport(name) {
+  let text;
+  /* the author can write on while the next one is read */
+  do {
+    await flushAll();
+    text = await readReport(name);
+  } while (unkept());
+  $('histview').classList.remove('open');
+  await openFile(name, text);
+}
+
+async function openFile(name, text) {
+  $('editor').readOnly = false;
   state.current = name;
   state.base = text;
   clearDisk();
@@ -1893,10 +1902,16 @@ async function flushSave() {
    keeps: one given up for the version on disk would leave the Backlog behind */
 async function settleReport() {
   await flushSave();
-  const disk = await checkDisk();
+  await diskTurn(sameOnDisk);
+}
+async function sameOnDisk() {
+  const disk = await compareWithDisk();
   if (disk === 'reloaded') throw new Error('the Report was updated from disk, look at it first');
   if (disk !== 'same') throw new Error('resolve the change on disk first');
 }
+
+/* what the author wrote that is in no file yet */
+const unkept = () => state.dirty || bl.edits.size > 0 || !!ev.unsaved || bd.holding;
 
 /* the same for all the author wrote, before another Report or folder and
    before anyone else reads the files */
@@ -1910,7 +1925,7 @@ async function flushAll() {
     await flushSave();
     await flushBacklog();
     await flushEvidence();
-  } while (state.dirty || bl.edits.size || ev.unsaved);
+  } while (unkept());
 }
 
 /* ------------------------------------------------------- changes on disk */
@@ -1958,11 +1973,14 @@ function loadText(text, message) {
    'conflict' and 'missing' stop it. The editor is read after the file, so
    typing during the read counts. */
 async function compareWithDisk() {
-  if (!state.current) return 'same';
-  let text;
-  try {
-    text = await readReport(state.current);
-  } catch {
+  let name, text;
+  /* another Report can open while this one is read */
+  do {
+    name = state.current;
+    if (!name) return 'same';
+    text = await readReport(name).catch(() => null);
+  } while (name !== state.current);
+  if (text === null) {
     showDisk('missing');
     setStatus('Cannot read the Report on disk');
     return 'missing';
@@ -2543,6 +2561,8 @@ async function openImagePanel() {
 /* storage gate */
 
 async function start(dir) {
+  /* its text belongs to the last folder */
+  closeReport();
   state.dir = dir;
   bl.edits.clear();
   forgetTimer();
@@ -2967,42 +2987,87 @@ $('editor').addEventListener('scroll', () => {
 });
 $('editor').addEventListener('keydown', editorKeydown);
 
+/* The Report with its decisions, or neither: what it was goes last, once the
+   whole of it is under the new name. Returns the week its text now tells, or
+   null when that was right. */
+async function moveReport(from, to) {
+  await sameOnDisk();
+  const weeks = reportWeeks(to);
+  const week = weeks && weekFieldProblem(to, parseReport(state.base).meta.week) ? periodLabel(weeks) : null;
+  const renamed = text => (week ? withWeekField(text, week) : text);
+  const decisions = await readIfThere(snapshotPath(from));
+  try {
+    await writeFile(to, renamed(state.base));
+    if (decisions !== null) await writePath(snapshotPath(to), decisions);
+    /* a deleted Report can have left its own there */
+    else await removePath(snapshotPath(to)).catch(() => {});
+    /* a sync can bring either while they are copied */
+    await sameOnDisk();
+    if (await readIfThere(snapshotPath(from)) !== decisions) throw new Error('its decisions changed on disk, try again');
+    await state.dir.removeEntry(from);
+  } catch (e) {
+    await state.dir.removeEntry(to).catch(() => {});
+    await removePath(snapshotPath(to)).catch(() => {});
+    throw e;
+  }
+  state.current = to;
+  state.files = state.files.map(f => (f === from ? to : f)).sort().reverse();
+  state.base = renamed(state.base);
+  /* the board stays where the author is in it, but for days it may not have now */
+  Object.assign(bd, { file: to, week: 0, day: null, sel: null, free: [] });
+  if (week) acting(() => setText($('editor'), renamed($('editor').value)));
+  if ($('editor').value === state.base) {
+    clearTimeout(state.saveTimer);
+    markSaved(state.base, '');
+  }
+  if (decisions !== null) await removePath(snapshotPath(from));
+  await loadEvidence(to);
+  return week;
+}
+
 async function renameReport() {
-  if (!state.current) return;
-  let name = prompt('New file name:', state.current);
-  if (!name || name === state.current) return;
+  const from = state.current;
+  if (!from) return;
+  let name = prompt('New file name:', from);
+  if (!name || name === from) return;
   if (!name.endsWith('.md')) name += '.md';
   if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name) || name.toLowerCase() === BACKLOG_FILE) {
     alert('Invalid file name');
     return;
   }
   try {
-    /* a pending autosave would recreate the old file after removeEntry */
     await flushAll();
-    if (await checkDisk() !== 'same') return;
+    if (await checkDisk() !== 'same' || state.current !== from) return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
       return;
     }
     const weeks = reportWeeks(name);
     const clash = weeks &&
-      coverageClash((await listFiles()).filter(f => f !== state.current), weeks);
+      coverageClash((await listFiles()).filter(f => f !== from), weeks);
     if (clash) {
       alert(`Not renamed: ${clash}`);
       return;
     }
-    const was = reportWeeks(state.current);
+    const was = reportWeeks(from);
     if (was && !weeks && !confirm(`${name} is not a Report, so ` +
         `week${was.last > was.first ? 's' : ''} ${periodLabel(was)} will no longer ` +
         'be covered. Rename anyway?')) return;
-    let text = $('editor').value;
-    const fixWeek = weeks && weekFieldProblem(name, parseReport(text).meta.week);
-    if (fixWeek) text = withWeekField(text, periodLabel(weeks));
-    await writeFile(name, text);
-    await state.dir.removeEntry(state.current);
-    await moveSnapshot(state.current, name);
-    await loadList(name);
-    setStatus(fixWeek ? `Renamed; week: set to ${periodLabel(weeks)}` : 'Renamed');
+    /* what else the author does waits, so it is done to the renamed Report */
+    const renaming = moving.then(() => holding(async () => {
+      if (state.current !== from) throw new Error(`${from} is no longer open`);
+      await flushSave();
+      await flushEvidence();
+      return diskTurn(() => moveReport(from, name));
+    }));
+    moving = renaming.catch(() => {});
+    const week = await renaming;
+    if (state.current === name) {
+      await checkBacklog();
+      await refresh();
+    }
+    showMissingCount(state.files, (await readLeave()).weeks);
+    setStatus(week ? `Renamed; week: set to ${week}` : 'Renamed');
   } catch (e) { setStatus('Rename failed: ' + e.message); }
 }
 
@@ -3079,7 +3144,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || bl.edits.size || bd.holding || evidencePending || ev.unsaved || ev.owed || timerUnkept() ||
+  if (unkept() || evidencePending || ev.owed || timerUnkept() ||
       (hr.draft?.was && edited(hr.draft))) {
     e.preventDefault();
     e.returnValue = '';
@@ -3642,19 +3707,6 @@ async function checkNewEvidence() {
   const next = readEvidence({ ...sources, dates: periodDays(name), previous: snap });
   const added = new Set(next.added);
   showNewEvidence(next.records.some(r => added.has(r.id) && !inPlaceLeftOut(r, snap.decisions)));
-}
-
-/* a Report's decisions follow it; an orphan snapshot left at the new name
-   by a deleted Report must not */
-async function moveSnapshot(from, to) {
-  await evidenceWrites;
-  const text = await readIfThere(snapshotPath(from));
-  if (text === null) {
-    await removePath(snapshotPath(to)).catch(() => {});
-    return;
-  }
-  await writePath(snapshotPath(to), text);
-  await removePath(snapshotPath(from));
 }
 
 /* decisions come faster than writes finish; two writes of one file in

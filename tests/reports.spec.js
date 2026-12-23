@@ -8,8 +8,9 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, clipboard, copyEmail, editor, expectOpen, insertAfter, listStored, newWeek, openFile, openWith, preview,
-  readStored, removeStored, renameReport, setClipboard, showEmail, writeStored,
+  boardMenu, clipboard, copyEmail, editor, expectOpen, failWrite, holdRead, holdWrite, insertAfter, leaveOut, listStored,
+  newWeek, openBoardWith, openFile, openText, openWith, preview, readStored, removeStored, renameReport, setClipboard,
+  showEmail, writeStored,
 } from './helpers.js';
 
 const ALPHA = `---
@@ -210,4 +211,92 @@ test('Rename away from a Report name asks first', async ({ page }) => {
   await expect(status(page)).toHaveText('Renamed');
   expect(await listStored(page)).toEqual(['draft.md']);
   expect(await readStored(page, 'draft.md')).toBe(report(41));
+});
+
+test('another Report opened during a Rename stays, and is open afterwards', async ({ page }) => {
+  await openWith(page, { '2026-W40.md': report(40), '2026-W41.md': report(41) });
+  renameTo(page, '2026-W42.md');
+  const resume = await holdWrite(page, '2026-W42.md');
+  await renameReport(page);
+  await page.waitForFunction(() => window.letWrite);
+  await page.click('#bprev');
+  await resume();
+  await expectOpen(page, '2026-W40.md');
+  await expect(editor(page)).toHaveValue(report(40));
+  expect(await listStored(page)).toEqual(['2026-W40.md', '2026-W42.md']);
+  expect(await readStored(page, '2026-W40.md')).toBe(report(40));
+  expect(await readStored(page, '2026-W42.md')).toBe(report(42));
+});
+
+test('what is typed during a Rename goes along', async ({ page }) => {
+  await openText(page, { '2026-W41.md': report(41) });
+  renameTo(page, '2026-W42.md');
+  const resume = await holdWrite(page, '2026-W42.md');
+  await renameReport(page);
+  await page.waitForFunction(() => window.letWrite);
+  await insertAfter(page, 'Alpha receiver - 3 days', ' and a half');
+  await resume();
+  const typed = report(42).replace('3 days', '3 days and a half');
+  await expect(editor(page)).toHaveValue(typed);
+  await expect.poll(() => readStored(page, '2026-W42.md')).toBe(typed);
+  expect(await listStored(page)).toEqual(['2026-W42.md']);
+});
+
+test('a Rename stops for a change synced meanwhile', async ({ page }) => {
+  await openWith(page, { '2026-W41.md': report(41) });
+  renameTo(page, '2026-W42.md');
+  const resume = await holdWrite(page, '2026-W42.md');
+  await renameReport(page);
+  await page.waitForFunction(() => window.letWrite);
+  await writeStored(page, { '2026-W41.md': `${report(41)}- Synced\n` });
+  await resume();
+  await expect(status(page)).toHaveText('Rename failed: the Report was updated from disk, look at it first');
+  expect(await listStored(page)).toEqual(['2026-W41.md']);
+  await expect(editor(page)).toHaveValue(/- Synced/);
+});
+
+test('a Rename that cannot take the decisions along leaves all as it was', async ({ page }) => {
+  await openBoardWith(page, {
+    '2026-W41.md': report(41), 'capture.txt': '2026-10-06 @alphar 2h bench\n2026-10-07 @alphar 1h trial\n',
+  });
+  await leaveOut(page, 'bench');
+  const snapshot = week => readStored(page, `.weekly-report/snapshots/2026-W${week}.json`).then(JSON.parse);
+  await expect.poll(async () => (await snapshot(41)).decisions.ignore).toHaveLength(1);
+  renameTo(page, '2026-W42.md');
+  await failWrite(page, '2026-W42.json');
+  await renameReport(page);
+  await expect(status(page)).toHaveText('Rename failed: disk full');
+  expect(await listStored(page)).toContain('2026-W41.md');
+  expect(await listStored(page)).not.toContain('2026-W42.md');
+  await expectOpen(page, '2026-W41.md');
+  expect((await snapshot(41)).decisions.ignore).toHaveLength(1);
+
+  await renameReport(page);
+  await expect(status(page)).toHaveText(/^Renamed/);
+  expect((await snapshot(42)).decisions.ignore).toHaveLength(1);
+  await expect(snapshot(41)).rejects.toThrow();
+});
+
+test('what is typed while another Report is read is saved', async ({ page }) => {
+  await openText(page, { '2026-W40.md': report(40), '2026-W41.md': report(41) });
+  const resume = await holdRead(page, '2026-W40.md');
+  await page.click('#bprev');
+  await page.waitForFunction(() => window.letRead);
+  await insertAfter(page, 'Alpha receiver - 3 days', ' and a half');
+  await resume();
+  await expectOpen(page, '2026-W40.md');
+  await expect(editor(page)).toHaveValue(report(40));
+  expect(await readStored(page, '2026-W41.md')).toContain('3 days and a half');
+});
+
+test('a look at the last Report that ends late leaves the next one alone', async ({ page }) => {
+  await openWith(page, { '2026-W40.md': report(40), '2026-W41.md': report(41) });
+  const resume = await holdRead(page, '2026-W41.md');
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await page.click('#bprev');
+  await expectOpen(page, '2026-W40.md');
+  await resume();
+  await page.evaluate(() => diskQueue);
+  await expect(editor(page)).toHaveValue(report(40));
+  await expect(status(page)).toHaveText('');
 });

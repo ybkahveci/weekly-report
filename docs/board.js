@@ -319,7 +319,7 @@ const sameProject = (a, b) => a.name === b.name || (a.at === b.at && a.of === b.
 async function holding(run) {
   bd.holding = true;
   try {
-    await run();
+    return await run();
   } finally {
     bd.holding = false;
     const { field, text, project, click } = typed;
