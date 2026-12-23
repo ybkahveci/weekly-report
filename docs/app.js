@@ -3701,20 +3701,27 @@ async function loadEvidence(name) {
 
 const showNewEvidence = on => { $('evnew').hidden = !on; };
 
-/* takes over decisions another machine synced, and says when a Refresh
-   would add records; the helper rewrites its summary every hour, so a newer
-   file alone says nothing. Reads nothing in: only Refresh does. */
-async function checkNewEvidence() {
+/* takes over decisions another machine synced; false when another Report
+   opened meanwhile, or this one's were read again */
+async function takeSynced() {
   const name = state.current;
-  if (!name || !reportWeeks(name)) return;
   await evidenceWrites;
   /* what could not be written, or not yet */
   if (ev.owed) await saveAssociations({}).catch(() => {});
   if (ev.unsaved) await saveEvidence(name, ev.snapshot).catch(e => setStatus('Save failed: ' + e.message));
   const { saved } = ev;
   const onDisk = await readSnapshot(name);
-  if (state.current !== name || ev.saved !== saved) return;
+  if (state.current !== name || ev.saved !== saved) return false;
   if (onDisk !== null && onDisk !== saved && !ev.unsaved) await loadEvidence(name);
+  return state.current === name;
+}
+
+/* says when a Refresh would add records; the helper rewrites its summary
+   every hour, so a newer file alone says nothing. Reads nothing in: only
+   Refresh does. */
+async function checkNewEvidence() {
+  const name = state.current;
+  if (!name || !reportWeeks(name) || !await takeSynced()) return;
   const snap = ev.snapshot;
   if (!snap) return;
   const sources = await readEvidenceSources();
@@ -3998,32 +4005,52 @@ function freshnessLines(snap, dates) {
   return lines;
 }
 
-/* the record the author marked as the same work, if any */
-function sameWorkAs(r) {
-  const pair = ev.snapshot.decisions.same.find(ids => ids.includes(r.id));
-  return pair && ev.snapshot.records.find(o => o.id !== r.id && pair.includes(o.id));
+/* a record the author marked as the same work, if any; among: those it may be */
+function sameWorkAs(r, among = ev.snapshot.records) {
+  const same = new Set(ev.snapshot.decisions.same.filter(ids => ids.includes(r.id)).flat());
+  return among.find(o => o.id !== r.id && same.has(o.id));
+}
+
+/* what the agent may know of the records, null before the first Refresh: then
+   it reads the Capture file, which tells it nothing of what is left out */
+function promptEvidenceOf(name) {
+  if (!ev.ready) throw new Error('the Report is still being read, try again');
+  if (ev.unreadable) {
+    throw new Error('the decisions about this Report cannot be read yet: wait for the sync, or Refresh to start anew');
+  }
+  const snap = ev.snapshot;
+  if (!snap?.refreshed) {
+    if (snap?.decisions.ignore.length) throw new Error('Refresh the records first, as some are left out');
+    return null;
+  }
+  /* a Report renamed to another week still has the records of the last one */
+  const days = new Set(periodDays(name));
+  const placed = placedEvidence().filter(p => !p.ignored && days.has(p.record.date));
+  const records = placed.map(p => p.record);
+  return {
+    asOf: timeLabel(snap.refreshed), placed, links: snap.decisions.links, sameAs: r => sameWorkAs(r, records),
+  };
 }
 
 async function openPrompt() {
   if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
   if (!reportWeeks(state.current ?? '')) throw new Error('open a Report first');
   /* the agent works on the files, so they must hold the Projects named here
-     and what is planned */
+     and what is planned; they can have been synced since the author looked */
   await flushAll();
+  await settleReport();
+  await checkBacklog();
+  await takeSynced();
   const name = state.current;
   const period = reportWeeks(name);
   const weeks = period.last > period.first ? 'weeks' : 'week';
-  const snap = ev.snapshot;
   $('prompt-text').value = agentPrompt({
     file: name,
     period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
     projects: parseReport($('editor').value).projects.map(p => p.name),
     labels: ROLES.map(role => settings.labels[role]),
     backlog: isNewest(),
-    evidence: snap?.refreshed && {
-      asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
-      links: snap.decisions.links, sameAs: sameWorkAs,
-    },
+    evidence: promptEvidenceOf(name),
   });
   $('promptview').classList.add('open');
   $('prompt-copy').focus();

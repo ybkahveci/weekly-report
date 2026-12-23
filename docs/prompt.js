@@ -40,7 +40,7 @@ function promptEvidence(projects, evidence) {
 \`capture.txt\` in the Reports folder that are dated in the Reporting period,
 and from what the author tells you. Do not collect evidence yourself.`;
   }
-  const placed = evidence.placed.filter(p => !p.ignored);
+  const { placed } = evidence;
   const groups = [...new Set(projects)].map(name => [name, placed.filter(p => p.project === name)]);
   groups.push(['Unassigned', placed.filter(p => !p.project)]);
   const shown = groups.filter(([, records]) => records.length).map(([name, records]) =>
@@ -61,8 +61,8 @@ function promptFormat(backlog) {
 }
 
 /* backlog: whether the agent may read it, as only the newest Report has it;
-   evidence: {asOf, placed (placeRecords), links, sameAs(record)}, or null
-   before the Report's first Refresh */
+   evidence: {asOf, placed (placeRecords, without what is left out), links,
+   sameAs(record)}, or null before the Report's first Refresh */
 function agentPrompt({ file, period, projects, labels, backlog, evidence }) {
   const [work, status, upcoming] = labels;
   return `# Suggest wording for one weekly Report
