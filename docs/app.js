@@ -2944,9 +2944,9 @@ async function copyEmail() {
   await readList();
   if (exportRefused('copied')) return;
   const fresh = await imagesAsRendered();
-  /* execCommand needs the click's user activation, which outlives a short
-     file read but not a render, so copy the cached render (kept fresh by
-     refresh()) with no other awaits before it */
+  /* execCommand needs the click's user activation, which outlives short file
+     reads and a render of cached images but not one of new ones, so copy the
+     last render (kept fresh by refresh()) with no other awaits before it */
   const plain = $('editor').value;
   const html = state.lastEmail;
   if (!html) {
