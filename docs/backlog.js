@@ -197,4 +197,6 @@ function putLine(text, { headings, block }) {
 /* a line without a bullet would read as part of the one above it */
 const bulletFirst = ([first, ...rest]) =>
   [BULLET_RE.test(first) || FENCE_RE.test(first) ? first : `- ${first}`, ...rest];
+/* what was finished joins the week's bullets, whatever its own was */
+const workBullet = ({ block: [first, ...rest] }) => [FENCE_RE.test(first) ? first : `- ${lineText(first)}`, ...rest];
 const bulleted = ({ headings, block }) => ({ headings: headings.map(bulletFirst), block: bulletFirst(block) });

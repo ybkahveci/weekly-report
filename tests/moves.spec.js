@@ -10,7 +10,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAt, choose, editor, field, listStored, openBacklog, openWeek, openWith, readStored, strip, writeStored,
+  caretAt, choose, editor, field, listStored, openBacklog, openWeek, openWith, readStored, record, refreshBoard, remembered,
+  strip, summaryJson, writeStored,
 } from './helpers.js';
 
 const report = ({ week = 51, upcoming = '- Field test:\n    - Book the range\n- Write the driver\n    - with DMA\n' } = {}) =>
@@ -29,6 +30,10 @@ const beside = (page, role, does, text) =>
   page.locator(`.bfa:has(textarea[data-role="${role}"]) button[aria-label^="${does}"][aria-label$=": ${text}"]`);
 const putOff = (page, text) => beside(page, 'upcoming', 'Put it off', text).click();
 const moveUp = (page, text) => beside(page, 'backlog', 'Move it up', text).click();
+const finish = (page, role, text) => beside(page, role, 'Finished', text).click();
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T09:30:00Z'));
+});
 /* both files, once nothing waits to be written */
 async function files(page) {
   await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
@@ -306,6 +311,97 @@ test('a Project shown as one field has no Upcoming to move to, nor has an older 
   await page.keyboard.press('Alt+Enter');
   await expect(upcoming(page)).toHaveValue(/Book the range/);
   expect((await files(page))[1]).toBe(plan());
+});
+
+test('a finished line becomes a This week bullet, without the headings it was under', async ({ page }) => {
+  await open(page);
+  const before = await files(page);
+  await finish(page, 'upcoming', 'Book the range');
+  await expect(field(page, 'this week')).toHaveValue('- Bench work\n- Book the range');
+  await expect(upcoming(page)).toHaveValue('- Write the driver\n    - with DMA');
+  await finish(page, 'upcoming', 'Write the driver');
+  await expect(field(page, 'this week')).toHaveValue('- Bench work\n- Book the range\n- Write the driver\n    - with DMA');
+  await expect(upcoming(page)).toHaveValue('');
+  expect((await files(page))[1]).toBe(before[1]);
+
+  await finish(page, 'backlog', 'Pack the masts');
+  await expect(field(page, 'this week')).toHaveValue(/ {4}- with DMA\n- Pack the masts$/);
+  await expect(backlog(page)).toHaveValue('- Field test:\n    - Charge the batteries\n- Second prototype');
+  await finish(page, 'backlog', 'Field test:');
+  await expect(field(page, 'this week')).toHaveValue(/- Pack the masts\n- Field test:\n {4}- Charge the batteries$/);
+  await expect(backlog(page)).toHaveValue('- Second prototype');
+  const after = await files(page);
+  expect(after).toEqual([
+    report({ upcoming: '- \n' }).replace('- Bench work', '- Bench work\n- Book the range\n- Write the driver\n' +
+      '    - with DMA\n- Pack the masts\n- Field test:\n    - Charge the batteries'),
+    plan('- Second prototype')]);
+
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).toHaveValue(/Book the range/);
+  expect(await files(page)).toEqual(before);
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Control+y');
+  await expect(backlog(page)).toHaveValue('- Second prototype');
+  expect(await files(page)).toEqual(after);
+});
+
+test('a finished line takes the place of an empty bullet', async ({ page }) => {
+  await open(page, {
+    [REPORT]: report().replace('- Bench work', '- '),
+    'backlog.md': plan('* Second prototype\n  * Order the parts\n1. Paint it\nCall the supplier'),
+  });
+  await finish(page, 'backlog', 'Second prototype');
+  await expect(field(page, 'this week')).toHaveValue('- Second prototype\n  * Order the parts');
+  /* whatever its bullet was, it is one of the list now */
+  await finish(page, 'backlog', 'Paint it');
+  await finish(page, 'backlog', 'Call the supplier');
+  await expect(field(page, 'this week')).toHaveValue(
+    '- Second prototype\n  * Order the parts\n- Paint it\n- Call the supplier');
+  await expect(backlog(page)).toHaveValue('- ');
+  expect((await files(page))[1]).toBe('## Alpha receiver\n\n## Others\n\n- Order shelves\n');
+});
+
+test('in Others a finished line joins the list, by key too', async ({ page }) => {
+  await open(page);
+  await choose(page, 'Others');
+  await caretAt(backlog(page), 'Order');
+  await page.keyboard.press('Control+Enter');
+  await expect(field(page, 'text')).toHaveValue('- Weekly meeting\n- Order shelves');
+  await expect(backlog(page)).toHaveValue('- ');
+  expect(await files(page)).toEqual([
+    `${report()}- Order shelves\n`, `## Alpha receiver\n\n${PLANNED}\n\n## Others\n`]);
+  await page.keyboard.press('Control+z');
+  await expect(field(page, 'text')).toHaveValue('- Weekly meeting');
+  expect(await files(page)).toEqual([report(), plan()]);
+
+  await choose(page, 'Alpha receiver');
+  await caretAt(upcoming(page), 'Book');
+  await page.keyboard.press('Control+Enter');
+  await expect(field(page, 'this week')).toHaveValue('- Bench work\n- Book the range');
+  await expect(upcoming(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('?');
+  await expect(page.locator('#helpview tr', { hasText: 'Ctrl+Enter' })).toContainText('This week');
+});
+
+test('finishing marks no record and changes no Days', async ({ page }) => {
+  const decisions = async () =>
+    JSON.parse(await readStored(page, '.weekly-report/snapshots/2026-W51.json').catch(() => 'null'))?.decisions;
+  await open(page, {
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      commits: [{ repo: 'alpha', date: '2026-12-15', hash: 'a1a1a1a', subject: 'Second prototype' }],
+    }),
+    '.weekly-report/associations.json': remembered({ alpha: 'Alpha receiver' }),
+  });
+  await refreshBoard(page);
+  await expect(record(page, 'Second prototype')).toBeVisible();
+  const days = await strip(page);
+  const decided = await decisions();
+  await finish(page, 'backlog', 'Second prototype');
+  await expect(field(page, 'this week')).toHaveValue('- Bench work\n- Second prototype');
+  await expect(record(page, 'Second prototype')).not.toContainText('in the text');
+  expect(await strip(page)).toEqual(days);
+  await files(page);
+  expect(await decisions()).toEqual(decided);
 });
 
 test('the buttons stand beside their lines, also where a line wraps', async ({ page }) => {

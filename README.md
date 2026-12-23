@@ -208,7 +208,9 @@ alone.
 The arrow beside a line puts it off from Upcoming into the Backlog or moves
 it up again; `Alt+Enter` does it for the line with the caret. A line takes
 along what is nested under it and goes under the same heading on the other
-side.
+side. The check mark (`Ctrl+Enter`) is for a line that is finished: it becomes
+a This week bullet for you to reword, and marks no record. A line you give up
+you delete like any text.
 
 It is kept in `backlog.md` in the Reports folder, a `## Project` heading with
 its bullets under it, for any Project you like (see

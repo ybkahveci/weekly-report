@@ -174,15 +174,16 @@ async function keepStep(associations) {
 /* one step in the Report's text and the Backlog, without a decision, so no
    Days change with it. It is written where the lines go before they are
    taken from where they were: broken off, it leaves them in both files and
-   never in neither. edit: from the Report's text to its new one */
+   never in neither. edit: from the Report's text to its new one; change:
+   the Backlog's, or null */
 async function takeStepInBoth(label, edit, change) {
   const file = state.current;
   const ed = $('editor');
   /* what cannot be done throws here, before anything is written */
   edit(ed.value);
   let backlog;
-  if (change.way === 'out') changedBacklog(change, await readBacklog());
-  else backlog = await changeBacklog(change);
+  if (change?.way === 'out') changedBacklog(change, await readBacklog());
+  else if (change) backlog = await changeBacklog(change);
   if (!sameReport(file)) return;
   const step = { ...momentNow(label), backlog };
   steps.push(step);
@@ -192,7 +193,7 @@ async function takeStepInBoth(label, edit, change) {
     renderBoard();
   });
   say(label);
-  if (await keepStep() && change.way === 'out') await leaveBacklog(step, change);
+  if (await keepStep() && change?.way === 'out') await leaveBacklog(step, change);
 }
 
 /* the second half of a step that moves lines out of the Backlog, once the
@@ -498,20 +499,21 @@ function workLines(lines, section) {
   return { first, last, labelled: at >= 0 || !labels.length };
 }
 
-/* one more This week bullet, where the list ends or in place of an empty one */
-function addBullet(index, text) {
-  const { lines, sections } = splitSections($('editor').value);
+/* a Report with one more This week bullet, and what is nested under it, where
+   the list ends or in place of an empty one */
+function withBullet(report, index, bullet) {
+  const { lines, sections } = splitSections(report);
   const { first, last, labelled } = workLines(lines, sections[index]);
   const mine = lines.slice(first, last);
-  if (mine.some(l => l.replace(/^\s*[-*+]\s+/, '').trim().toLowerCase() === text.toLowerCase())) return;
-  const blank = mine.findIndex(l => /^\s*[-*+]\s*$/.test(l));
-  if (blank >= 0) lines[first + blank] = `- ${text}`;
-  else if (labelled) {
-    const end = first + mine.findLastIndex(l => l.trim()) + 1;
-    lines.splice(end, 0, `- ${text}`);
-  } else lines.splice(first, 0, `${settings.labels['this week']}:`, `- ${text}`, '');
-  setText($('editor'), lines.join('\n'));
+  const words = line => line.replace(/^\s*[-*+]\s+/, '').trim().toLowerCase();
+  if (bullet.length === 1 && mine.some(l => words(l) === words(bullet[0]))) return report;
+  const blank = mine.findIndex(l => EMPTY_BULLET_RE.test(l));
+  if (blank >= 0) lines.splice(first + blank, 1, ...bullet);
+  else if (labelled) lines.splice(first + mine.findLastIndex(l => l.trim()) + 1, 0, ...bullet);
+  else lines.splice(first, 0, `${settings.labels['this week']}:`, ...bullet, '');
+  return lines.join('\n');
 }
+const addBullet = (index, text) => setText($('editor'), withBullet($('editor').value, index, [`- ${text}`]));
 
 function removeBullet(index, text) {
   const { lines, sections } = splitSections($('editor').value);
@@ -726,13 +728,17 @@ function notePlanTyping(who, was, mine) {
 const WAYS = {
   backlog: { sign: '↓', does: 'Put it off into the Backlog', key: 'Alt+Enter', label: 'Put off into the Backlog' },
   upcoming: { sign: '↑', does: 'Move it up into Upcoming', key: 'Alt+Enter', label: 'Moved up into Upcoming' },
+  'this week': { sign: '✓', does: 'Finished: move it into This week', key: 'Ctrl+Enter', label: 'Moved into This week' },
 };
+const wayKey = e => (e.key !== 'Enter' || e.isComposing ? null
+  : e.altKey ? 'Alt+Enter' : e.ctrlKey || e.metaKey ? 'Ctrl+Enter' : null);
 
 /* from the field with this role. Text without clean sections has no Upcoming */
 function waysFrom(role) {
   if (!backlogShown()) return [];
-  if (role === 'upcoming') return ['backlog'];
-  return role === 'backlog' && planField('upcoming') ? ['upcoming'] : [];
+  if (role === 'upcoming') return ['backlog', 'this week'];
+  if (role !== 'backlog') return [];
+  return planField('upcoming') ? ['upcoming', 'this week'] : ['this week'];
 }
 const planField = role => $('bfields').querySelector(`textarea[data-role="${role}"]`);
 
@@ -744,7 +750,9 @@ function moveLine(from, to, pick) {
     await flushBacklog();
     const line = pick();
     if (!line || !sameReport(file) || !backlogShown()) return;
-    const parts = partsOf(line);
+    /* a finished line stays whole: it leaves its headings behind */
+    const finished = to === 'this week';
+    const parts = finished ? [line] : partsOf(line);
     const index = projectIndex(name);
     const who = backlogOf(name);
     const moved = parts.map(bulleted);
@@ -756,13 +764,13 @@ function moveLine(from, to, pick) {
     }, text);
     const inBacklog = edit => file => withBacklogText(file, who, edit(backlogText(file, who)));
     const inUpcoming = edit => report => withField(report, index, 'upcoming', edit);
-    await (to === 'upcoming'
-      ? takeStepInBoth(WAYS[to].label, inUpcoming(put(moved)), {
-        way: 'out', edit: inBacklog(take(parts, BACKLOG_FILE)), back: inBacklog(put(parts)),
-      })
-      : takeStepInBoth(WAYS[to].label, inUpcoming(take(parts, settings.labels.upcoming)), {
-        way: 'in', edit: inBacklog(put(moved)), back: inBacklog(take(moved, BACKLOG_FILE)),
-      }));
+    const leaves = from === 'upcoming' ? inUpcoming(take(parts, settings.labels.upcoming)) : report => report;
+    const arrives = finished ? report => withBullet(report, index, workBullet(line))
+      : to === 'upcoming' ? inUpcoming(put(moved)) : report => report;
+    await takeStepInBoth(WAYS[to].label, report => arrives(leaves(report)),
+      from === 'backlog' ? { way: 'out', edit: inBacklog(take(parts, BACKLOG_FILE)), back: inBacklog(put(parts)) }
+        : to === 'backlog' ? { way: 'in', edit: inBacklog(put(moved)), back: inBacklog(take(moved, BACKLOG_FILE)) }
+          : null);
   }).catch(e => setStatus('Not moved: ' + e.message));
 }
 
@@ -2097,10 +2105,11 @@ function initBoard() {
   });
   fields.addEventListener('keydown', e => {
     if (!e.target.matches('textarea')) return;
-    if (e.key === 'Enter' && e.altKey && !e.isComposing) {
+    const key = wayKey(e);
+    if (key) {
       e.preventDefault();
       const { role } = e.target.dataset;
-      const to = waysFrom(role).find(way => WAYS[way].key === 'Alt+Enter');
+      const to = waysFrom(role).find(way => WAYS[way].key === key);
       if (to) moveLine(role, to, () => lineAtCaret(role));
       return;
     }
