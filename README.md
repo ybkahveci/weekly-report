@@ -205,6 +205,11 @@ as in any other field. Lines with others nested under them are headings and
 do not count. Your readers never see it: the Email is drawn from the Report
 alone.
 
+The arrow beside a line puts it off from Upcoming into the Backlog or moves
+it up again; `Alt+Enter` does it for the line with the caret. A line takes
+along what is nested under it and goes under the same heading on the other
+side.
+
 It is kept in `backlog.md` in the Reports folder, a `## Project` heading with
 its bullets under it, for any Project you like (see
 [`REPORT-FORMAT.md`](REPORT-FORMAT.md#backlog)). Edit the file by hand

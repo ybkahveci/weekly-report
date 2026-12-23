@@ -259,6 +259,13 @@ export async function caretAfter(page, text) {
   }, text);
 }
 
+/* places the caret after the first occurrence of text, in a field */
+export const caretAt = (area, text) => area.evaluate((el, text) => {
+  const at = el.value.indexOf(text) + text.length;
+  el.focus();
+  el.setSelectionRange(at, at);
+}, text);
+
 /* inserts text after the first occurrence of `after`, as one edit */
 export async function insertAfter(page, after, text) {
   await showText(page);

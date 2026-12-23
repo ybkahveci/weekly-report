@@ -155,16 +155,55 @@ function acting(fn) {
 async function keepStep(associations) {
   /* another Report may be open by the time the associations are written */
   const [file, snap] = [state.current, ev.snapshot];
+  let kept = true;
   try {
     if (associations) await saveAssociations(associations);
     if (snap) await saveEvidence(file, snap);
+    else await flushSave();
   } catch (e) {
+    kept = false;
     setStatus('Save failed: ' + e.message);
   }
   /* the Email warns about the Days due, which can change without the text */
   if (state.current === file && state.renderedText === $('editor').value) {
     await refresh().catch(e => setStatus('Render failed: ' + e.message));
   }
+  return kept;
+}
+
+/* one step in the Report's text and the Backlog, without a decision, so no
+   Days change with it. It is written where the lines go before they are
+   taken from where they were: broken off, it leaves them in both files and
+   never in neither. edit: from the Report's text to its new one */
+async function takeStepInBoth(label, edit, change) {
+  const file = state.current;
+  const ed = $('editor');
+  /* what cannot be done throws here, before anything is written */
+  edit(ed.value);
+  let backlog;
+  if (change.way === 'out') changedBacklog(change, await readBacklog());
+  else backlog = await changeBacklog(change);
+  if (!sameReport(file)) return;
+  const step = { ...momentNow(label), backlog };
+  steps.push(step);
+  undone.length = 0;
+  acting(() => {
+    setText(ed, edit(ed.value));
+    renderBoard();
+  });
+  say(label);
+  if (await keepStep() && change.way === 'out') await leaveBacklog(step, change);
+}
+
+/* the second half of a step that moves lines out of the Backlog, once the
+   Report that has them is saved */
+async function leaveBacklog(step, change) {
+  try {
+    step.backlog = await changeBacklog(change);
+  } catch (e) {
+    setStatus('Save failed: ' + e.message);
+  }
+  renderBoard();
 }
 
 /* what turns one set of associations into the other */
@@ -187,7 +226,8 @@ async function moveInTime(from, to) {
   try {
     if (moment.backlog) {
       await flushBacklog();
-      backlog = await changeBacklog(moment.backlog);
+      if (moment.backlog.way === 'out') changedBacklog(moment.backlog, await readBacklog());
+      else backlog = await changeBacklog(moment.backlog);
     }
     if (capture?.added) await removeCapture(capture.added);
     if (capture?.removed) await appendCapture(capture.removed);
@@ -203,10 +243,11 @@ async function moveInTime(from, to) {
   }
   if (!sameReport(file)) return;
   from.pop();
-  to.push({
+  const step = {
     ...momentNow(moment.label), aliases, backlog,
     capture: capture && { added: capture.removed, removed: capture.added },
-  });
+  };
+  to.push(step);
   const associations = associationsBetween(ev.associations, moment.associations);
   acting(() => {
     if (ev.snapshot && moment.decisions) {
@@ -220,7 +261,7 @@ async function moveInTime(from, to) {
     renderBoard();
   });
   say(null);
-  await keepStep(associations);
+  if (await keepStep(associations) && moment.backlog?.way === 'out') await leaveBacklog(step, moment.backlog);
 }
 /* while the Capture file is written another Report can open: what was meant
    for the first must not change the second */
@@ -681,6 +722,70 @@ function notePlanTyping(who, was, mine) {
   };
 }
 
+/* where a line can go: the button beside it, what that does and its key */
+const WAYS = {
+  backlog: { sign: '↓', does: 'Put it off into the Backlog', key: 'Alt+Enter', label: 'Put off into the Backlog' },
+  upcoming: { sign: '↑', does: 'Move it up into Upcoming', key: 'Alt+Enter', label: 'Moved up into Upcoming' },
+};
+
+/* from the field with this role. Text without clean sections has no Upcoming */
+function waysFrom(role) {
+  if (!backlogShown()) return [];
+  if (role === 'upcoming') return ['backlog'];
+  return role === 'backlog' && planField('upcoming') ? ['upcoming'] : [];
+}
+const planField = role => $('bfields').querySelector(`textarea[data-role="${role}"]`);
+
+/* moves a line of the chosen Project. pick says which one when its turn has
+   come: pressed twice, a key means the next line the second time */
+function moveLine(from, to, pick) {
+  const [file, { name }] = [state.current, heads()[bd.at]];
+  moving = moving.then(async () => {
+    await flushBacklog();
+    const line = pick();
+    if (!line || !sameReport(file) || !backlogShown()) return;
+    const parts = partsOf(line);
+    const index = projectIndex(name);
+    const who = backlogOf(name);
+    const moved = parts.map(bulleted);
+    const put = parts => text => parts.reduce(putLine, text);
+    const take = (parts, where) => text => parts.reduceRight((rest, part) => {
+      const next = takeLine(rest, part);
+      if (next === null) throw new Error(`"${lineText(line.block[0])}" is no longer in ${where}`);
+      return next;
+    }, text);
+    const inBacklog = edit => file => withBacklogText(file, who, edit(backlogText(file, who)));
+    const inUpcoming = edit => report => withField(report, index, 'upcoming', edit);
+    await (to === 'upcoming'
+      ? takeStepInBoth(WAYS[to].label, inUpcoming(put(moved)), {
+        way: 'out', edit: inBacklog(take(parts, BACKLOG_FILE)), back: inBacklog(put(parts)),
+      })
+      : takeStepInBoth(WAYS[to].label, inUpcoming(take(parts, settings.labels.upcoming)), {
+        way: 'in', edit: inBacklog(put(moved)), back: inBacklog(take(moved, BACKLOG_FILE)),
+      }));
+  }).catch(e => setStatus('Not moved: ' + e.message));
+}
+
+/* the line with the caret, once the moves before it are done */
+function lineAtCaret(role) {
+  const field = planField(role);
+  return field && planLine(field.value, field.value.slice(0, field.selectionStart).split('\n').length - 1);
+}
+
+/* the buttons lie on a layer over the field that wraps the same text in the
+   same way, so each stands beside its line */
+function renderLines(field) {
+  const layer = field.nextElementSibling;
+  if (!layer) return;
+  const ways = waysFrom(field.dataset.role);
+  layer.parentElement.classList.toggle('ways', ways.length > 0);
+  const starts = new Map(ways.length ? planItems(field.value).filter(i => !i.empty).map(i => [i.start, i]) : []);
+  draw(layer, field.value.split('\n').map((line, i) => `<div><span>${esc(line) || '&#8203;'}</span>` +
+    (starts.has(i) ? `<b>${ways.map(to => `<button type="button" tabindex="-1" data-to="${to}" data-line="${i}" ` +
+      `title="${WAYS[to].does} (${WAYS[to].key})" aria-label="${WAYS[to].does}: ${esc(lineText(line))}">` +
+      `${WAYS[to].sign}</button>`).join('')}</b>` : '') + '</div>').join(''));
+}
+
 const boardField = () => $('bfields').querySelector(`textarea[data-role="${bd.role}"]`) ??
   $('bfields').querySelector('textarea');
 
@@ -694,23 +799,30 @@ function storedText(value) {
   return lines.join('\n');
 }
 
-/* puts a field's new text in its lines' place; the rest of the file stays */
-function writeField(role, value) {
-  const ed = $('editor');
-  /* the field still shows the Report before this one */
-  if (!ev.ready) return;
-  const { lines, sections } = splitSections(ed.value);
-  const f = projectFields(lines, sections[bd.at]).fields.find(x => x.role === role);
-  if (!f) return;
+/* a Report with a Project's field changed by edit, from its text to its new
+   one; the rest of the file stays */
+function withField(report, index, role, edit) {
+  const { lines, sections } = splitSections(report);
+  const f = projectFields(lines, sections[index]).fields.find(x => x.role === role);
+  if (!f) return report;
+  const value = edit(lines.slice(f.first, f.last).join('\n'));
   const text = value.trim() ? storedText(value).split('\n') : f.last > f.first ? ['- '] : [];
   const put = !f.missing ? text
     : f.missing === 'before' ? [`${settings.labels[role]}:`, ...text, '']
       : ['', `${settings.labels[role]}:`, ...text];
-  if (f.missing && !text.length) return;
+  if (f.missing && !text.length) return report;
   lines.splice(f.first, f.last - f.first, ...put);
-  if (lines.join('\n') === ed.value) return;
+  return lines.join('\n');
+}
+
+function writeField(role, value) {
+  const ed = $('editor');
+  /* the field still shows the Report before this one */
+  if (!ev.ready) return;
+  const text = withField(ed.value, bd.at, role, () => value);
+  if (text === ed.value) return;
   textWillChange();
-  ed.value = lines.join('\n');
+  ed.value = text;
   ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -720,17 +832,26 @@ const FIELD_HINTS = {
   backlog: 'What is planned for later? Your readers never see it.',
 };
 const fieldHtml = (role, label) =>
-  `<textarea data-role="${role}" rows="1" aria-label="${esc(label)}" placeholder="${esc(FIELD_HINTS[role])}"></textarea>`;
+  `<div class="bfa"><textarea data-role="${role}" rows="1" aria-label="${esc(label)}" ` +
+  `placeholder="${esc(FIELD_HINTS[role])}"></textarea><div class="bfl"></div></div>`;
 
 /* changes a field from outside without losing the caret's place in it */
 function setFieldText(field, text) {
   if (field.value === text || (!text && EMPTY_BULLET_RE.test(field.value))) return;
   if (document.activeElement === field && storedText(field.value) === text) return;
   const old = field.value;
+  /* one that is written in starts with a bullet, as when it was entered */
+  const next = text || (document.activeElement === field ? '- ' : '');
+  const caret = field.selectionEnd;
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start++;
   let end = 0;
-  while (end < old.length && end < text.length && old.at(-1 - end) === text.at(-1 - end)) end++;
-  field.value = text;
-  field.setSelectionRange(text.length - end, text.length - end);
+  while (end < old.length && end < next.length && old.at(-1 - end) === next.at(-1 - end)) end++;
+  field.value = next;
+  /* the caret stays in its line, or goes to where that was */
+  const at = old.length - caret <= end ? next.length - old.length + caret
+    : caret <= start ? caret : Math.max(start, next.length - end);
+  field.setSelectionRange(at, at);
 }
 
 function renderFields() {
@@ -757,8 +878,9 @@ function renderFields() {
     }).join('') + '</div>';
   }
   box.querySelector('h2').innerHTML = `${esc(name)}${subtitle ? ` <small>${esc(subtitle)}</small>` : ''}`;
-  for (const f of fields) setFieldText(box.querySelector(`[data-role="${f.role}"]`), fieldText(lines, f));
+  for (const f of fields) setFieldText(planField(f.role), fieldText(lines, f));
   renderBacklog(name);
+  for (const field of box.querySelectorAll('textarea')) renderLines(field);
 }
 
 /* the chosen Project's planned work, folded to one line. A text that waits
@@ -780,7 +902,7 @@ function renderBacklog(name) {
     'title="Planned work for later, which your readers never see (b)">' +
     `<span>Backlog</span><span class="brm">${countEntries(text)}</span></button>`);
   draw(write, open ? fieldHtml('backlog', 'Backlog') : '');
-  if (open) setFieldText(write.firstChild, EMPTY_BULLET_RE.test(text) ? '' : text);
+  if (open) setFieldText(planField('backlog'), EMPTY_BULLET_RE.test(text) ? '' : text);
   draw(choice, waits ? '<div class="bldisk"><p>Changed on disk too: saving paused. Copy across what you want to ' +
     `keep, then choose a version.</p><pre>${esc(edit.theirs) || '(nothing)'}</pre>` +
     '<button type="button" data-plan="disk">Use disk</button>' +
@@ -791,7 +913,7 @@ function foldBacklog() {
   if (bd.markdown || !backlogShown()) return;
   if (!bd.open.delete('backlog')) bd.open.add('backlog');
   renderFields();
-  $('bbacklog').querySelector('textarea')?.focus();
+  planField('backlog')?.focus();
 }
 
 /* the caret goes into the chosen Project's text */
@@ -1954,17 +2076,35 @@ function initBoard() {
     const { role } = e.target.dataset;
     if (role === 'backlog') typeBacklog(e.target.value);
     else writeField(role, e.target.value);
+    renderLines(e.target);
+  });
+  /* a button beside a line leaves the caret where it is */
+  fields.addEventListener('mousedown', e => {
+    if (e.target.closest('.bfl button')) e.preventDefault();
   });
   fields.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (b?.dataset.fold) foldBacklog();
+    else if (b?.dataset.to) {
+      const field = b.closest('.bfa').querySelector('textarea');
+      const line = planLine(field.value, Number(b.dataset.line));
+      moveLine(field.dataset.role, b.dataset.to, () => line);
+    }
     else if (b?.dataset.plan) {
       chooseBacklog(heads()[bd.at].name, b.dataset.plan === 'disk')
         .catch(err => setStatus('Failed: ' + err.message));
     }
   });
   fields.addEventListener('keydown', e => {
-    if (e.target.matches('textarea')) editorKeydown(e);
+    if (!e.target.matches('textarea')) return;
+    if (e.key === 'Enter' && e.altKey && !e.isComposing) {
+      e.preventDefault();
+      const { role } = e.target.dataset;
+      const to = waysFrom(role).find(way => WAYS[way].key === 'Alt+Enter');
+      if (to) moveLine(role, to, () => lineAtCaret(role));
+      return;
+    }
+    editorKeydown(e);
   });
   fields.addEventListener('focusin', e => {
     bd.role = e.target.dataset.role ?? bd.role;

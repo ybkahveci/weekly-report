@@ -1869,6 +1869,7 @@ async function flushSave() {
 /* the same for all the author wrote, before another Report or folder and
    before anyone else reads the files */
 async function flushAll() {
+  await moving;
   await flushSave();
   await flushBacklog();
 }
@@ -2113,8 +2114,9 @@ async function chooseBacklog(project, useDisk) {
 }
 
 /* what a change makes of the file. {edit, back: what takes it back, both from
-   text to text; was: {now, before}, the text to return to, to the byte, while
-   nobody else has changed the file since} */
+   text to text; way: 'out' when it moves lines from here into the Report,
+   'in' when they come from there; was: {now, before}, the text to return to,
+   to the byte, while nobody else has changed the file since} */
 function changedBacklog({ edit, was }, text) {
   if (was && text === was.now) return was.before;
   const next = edit(text ?? '');
@@ -2127,7 +2129,9 @@ const changeBacklog = change => inTurn(async () => {
   const before = bl.text;
   const now = changedBacklog(change, before);
   if (now !== before) await writeBacklog(now);
-  return { edit: change.back, back: change.edit, was: { now, before } };
+  return {
+    edit: change.back, back: change.edit, way: { in: 'out', out: 'in' }[change.way], was: { now, before },
+  };
 });
 
 const isNewest = () => reportsInOrder(state.files).at(-1)?.file === state.current;

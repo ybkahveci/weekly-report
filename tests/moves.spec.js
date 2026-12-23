@@ -1,0 +1,328 @@
+/*
+ * moves.spec: planned lines move between Upcoming, the Backlog and the work.
+ *
+ * Every test follows lines of text: after each action a line is in exactly
+ * one of the two files, under its heading.
+ *
+ * Copyright (c) 2026 Yusuf Bunyamin Kahveci <ybkahveci@gmail.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { expect, test } from '@playwright/test';
+import {
+  caretAt, choose, editor, field, listStored, openBacklog, openWeek, openWith, readStored, strip, writeStored,
+} from './helpers.js';
+
+const report = ({ week = 51, upcoming = '- Field test:\n    - Book the range\n- Write the driver\n    - with DMA\n' } = {}) =>
+  `---\nweek: ${week}\n---\n\n## Alpha receiver - _ days\nThis week:\n- Bench work\n\nStatus:\n- Ongoing\n\nUpcoming:\n${upcoming}
+## Others - _ days\n- Weekly meeting\n`;
+const PLANNED = '- Field test:\n    - Charge the batteries\n    - Pack the masts\n- Second prototype';
+const plan = (text = PLANNED) => `## Alpha receiver\n\n${text}\n\n## Others\n\n- Order shelves\n`;
+const REPORT = '2026-W51.md';
+const FILES = { [REPORT]: report(), 'backlog.md': plan() };
+const status = page => page.locator('#status');
+const upcoming = page => field(page, 'upcoming');
+const backlog = page => field(page, 'backlog');
+const ways = (page, role) => page.locator(`.bfa:has(textarea[data-role="${role}"]) button`);
+/* a button beside a line, found by what it does and the line's words */
+const beside = (page, role, does, text) =>
+  page.locator(`.bfa:has(textarea[data-role="${role}"]) button[aria-label^="${does}"][aria-label$=": ${text}"]`);
+const putOff = (page, text) => beside(page, 'upcoming', 'Put it off', text).click();
+const moveUp = (page, text) => beside(page, 'backlog', 'Move it up', text).click();
+/* both files, once nothing waits to be written */
+async function files(page) {
+  await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  return [await readStored(page, REPORT), await readStored(page, 'backlog.md')];
+}
+async function open(page, more = {}) {
+  await openWith(page, { ...FILES, ...more });
+  await openBacklog(page);
+}
+/* the folder refuses to write one file until told otherwise */
+const refuse = (page, name) => page.evaluate(name => {
+  const original = window.realWritable ??= FileSystemFileHandle.prototype.createWritable;
+  FileSystemFileHandle.prototype.createWritable = async function (...args) {
+    if (this.name === name) throw new Error('the disk is full');
+    return original.apply(this, args);
+  };
+}, name);
+
+test('one nested line moves alone, and its heading stands on both sides', async ({ page }) => {
+  await open(page);
+  await moveUp(page, 'Charge the batteries');
+  await expect(upcoming(page)).toHaveValue(
+    '- Field test:\n    - Book the range\n    - Charge the batteries\n- Write the driver\n    - with DMA');
+  await expect(backlog(page)).toHaveValue('- Field test:\n    - Pack the masts\n- Second prototype');
+  await expect(page.locator('#bbacklog .brm')).toHaveText('2');
+  expect(await files(page)).toEqual([
+    report({ upcoming: '- Field test:\n    - Book the range\n    - Charge the batteries\n- Write the driver\n    - with DMA\n' }),
+    plan('- Field test:\n    - Pack the masts\n- Second prototype')]);
+
+  /* the last one takes the heading with it */
+  await moveUp(page, 'Pack the masts');
+  await expect(backlog(page)).toHaveValue('- Second prototype');
+  await putOff(page, 'Book the range');
+  await expect(backlog(page)).toHaveValue('- Second prototype\n- Field test:\n    - Book the range');
+
+  /* and back again it joins the heading that is there */
+  await putOff(page, 'Pack the masts');
+  await moveUp(page, 'Pack the masts');
+  await expect(upcoming(page)).toHaveValue(
+    '- Field test:\n    - Charge the batteries\n    - Pack the masts\n- Write the driver\n    - with DMA');
+  await expect(backlog(page)).toHaveValue('- Second prototype\n- Field test:\n    - Book the range');
+  /* no Days are proposed because a line moved */
+  expect(await strip(page)).toEqual([['Alpha receiver', '?'], ['Others', '?']]);
+  expect((await files(page))[0]).toContain('## Alpha receiver - _ days');
+});
+
+test('a line takes along what is nested under it', async ({ page }) => {
+  await open(page, { 'backlog.md': plan('* field TEST:\n\t* Charge the batteries') });
+  await putOff(page, 'Write the driver');
+  await expect(upcoming(page)).toHaveValue('- Field test:\n    - Book the range');
+  await expect(backlog(page)).toHaveValue('* field TEST:\n\t* Charge the batteries\n- Write the driver\n    - with DMA');
+  /* a heading with its lines joins the same one there: in another case, and
+     a tab is an indentation too */
+  await putOff(page, 'Field test:');
+  await expect(upcoming(page)).toHaveValue('');
+  await expect(backlog(page)).toHaveValue(
+    '* field TEST:\n\t* Charge the batteries\n    - Book the range\n- Write the driver\n    - with DMA');
+  await moveUp(page, 'field TEST:');
+  await expect(upcoming(page)).toHaveValue('* field TEST:\n    * Charge the batteries\n    - Book the range');
+  await expect(backlog(page)).toHaveValue('- Write the driver\n    - with DMA');
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue(
+    '* field TEST:\n\t* Charge the batteries\n    - Book the range\n- Write the driver\n    - with DMA');
+});
+
+test('what is written in the lines below a heading is not lost when its lines join another', async ({ page }) => {
+  await open(page, { 'backlog.md': plan('- Field test:\n  only when it is dry\n    - Pack the masts\nLater:\n    - Paint it') });
+  await moveUp(page, 'Pack the masts');
+  await expect(upcoming(page)).toHaveValue(/driver\n {4}- with DMA\n- Field test:\n {2}only when it is dry\n {4}- Pack the masts$/);
+  await moveUp(page, 'Later:');
+  await expect(upcoming(page)).toHaveValue(/Pack the masts\n- Later:\n {4}- Paint it$/);
+  await expect(backlog(page)).toHaveValue('- ');
+  expect((await files(page))[1]).toBe('## Alpha receiver\n\n## Others\n\n- Order shelves\n');
+});
+
+test('the first line takes the place of an empty bullet, and a label that is missing is written', async ({ page }) => {
+  await open(page, { [REPORT]: report({ upcoming: '- \n' }) });
+  await moveUp(page, 'Second prototype');
+  await expect(upcoming(page)).toHaveValue('- Second prototype');
+  expect((await files(page))[0]).toBe(report({ upcoming: '- Second prototype\n' }));
+  /* nothing left in the Report is an empty bullet again, not a missing section */
+  await putOff(page, 'Second prototype');
+  await expect(upcoming(page)).toHaveValue('');
+  expect((await files(page))[0]).toBe(report({ upcoming: '- \n' }));
+
+  await writeStored(page, { [REPORT]: report().replace(/Upcoming:[\s\S]*?\n\n/, '') });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(editor(page)).not.toHaveValue(/Upcoming/);
+  await moveUp(page, 'Second prototype');
+  await expect(editor(page)).toHaveValue(/- Ongoing\n\nUpcoming:\n- Second prototype\n\n## Others/);
+});
+
+test('a line without a bullet becomes one, so it does not join the line above', async ({ page }) => {
+  await open(page, { 'backlog.md': plan('Parts arrive on Monday\n  or Tuesday\n- Second prototype') });
+  await moveUp(page, 'Parts arrive on Monday');
+  await expect(upcoming(page)).toHaveValue(/ {4}- with DMA\n- Parts arrive on Monday\n {2}or Tuesday$/);
+  await expect(backlog(page)).toHaveValue('- Second prototype');
+});
+
+test('keys move the line with the caret, one line for every press', async ({ page }) => {
+  await open(page);
+  const before = await files(page);
+  await caretAt(backlog(page), 'Pack the');
+  await page.keyboard.press('Alt+Enter');
+  await expect(upcoming(page)).toHaveValue(/ {4}- Pack the masts/);
+  await expect(backlog(page)).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue(PLANNED);
+
+  await caretAt(backlog(page), 'Charge the');
+  await page.keyboard.press('Alt+Enter');
+  await page.keyboard.press('Alt+Enter');
+  await expect(backlog(page)).toHaveValue('- Second prototype');
+  await expect(upcoming(page)).toHaveValue(
+    '- Field test:\n    - Book the range\n    - Charge the batteries\n    - Pack the masts\n- Write the driver\n    - with DMA');
+  await caretAt(upcoming(page), 'with DMA');
+  await page.keyboard.press('Alt+Enter');
+  await expect(backlog(page)).toHaveValue('- Second prototype\n- Write the driver\n    - with DMA');
+  await expect(upcoming(page)).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual(before);
+
+  /* an empty bullet and other fields have nothing to move */
+  await caretAt(field(page, 'this week'), 'Bench');
+  await page.keyboard.press('Alt+Enter');
+  await caretAt(upcoming(page), 'with DMA');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Alt+Enter');
+  await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).toHaveValue(/with DMA$/);
+  expect(await files(page)).toEqual(before);
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('?');
+  await expect(page.locator('#helpview tr', { hasText: 'Alt+Enter' })).toContainText('Upcoming');
+});
+
+test('Undo and redo restore both files', async ({ page }) => {
+  await open(page);
+  const before = await files(page);
+  await moveUp(page, 'Charge the batteries');
+  await expect(upcoming(page)).toHaveValue(/Charge/);
+  const moved = await files(page);
+  await page.locator('#btoast button').click();
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual(before);
+  await page.keyboard.press('Control+y');
+  await expect(upcoming(page)).toHaveValue(/Charge/);
+  expect(await files(page)).toEqual(moved);
+
+  await putOff(page, 'Write the driver');
+  await expect(backlog(page)).toHaveValue(/driver/);
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).not.toHaveValue(/driver/);
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual(before);
+
+  /* the first entry's file goes as it came */
+  await page.evaluate(async () => (await (await navigator.storage.getDirectory())
+    .getDirectoryHandle('granted-folder')).removeEntry('backlog.md'));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(backlog(page)).toHaveValue('');
+  await putOff(page, 'Book the range');
+  await expect(backlog(page)).toHaveValue('- Field test:\n    - Book the range');
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => listStored(page)).toEqual([REPORT]);
+  await expect(editor(page)).toHaveValue(report());
+});
+
+test('Undo takes out only its own lines, and nothing once they are gone', async ({ page }) => {
+  await open(page);
+  await putOff(page, 'Write the driver');
+  await expect(backlog(page)).toHaveValue(/driver/);
+  await putOff(page, 'Book the range');
+  await expect(backlog(page)).toHaveValue(/range/);
+  /* by hand: a line under the heading, and another Project */
+  const [, written] = await files(page);
+  await writeStored(page, { 'backlog.md': `${written.replace('    - Book', '    - By hand\n    - Book')}\n## Beta\n- Also by hand\n` });
+  await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).toHaveValue('- Field test:\n    - Book the range');
+  expect((await files(page))[1]).toBe(
+    `${plan(`- Field test:\n    - Charge the batteries\n    - Pack the masts\n    - By hand\n- Second prototype\n- Write the driver\n    - with DMA`)}\n## Beta\n- Also by hand\n`);
+
+  await writeStored(page, { 'backlog.md': plan() });
+  const [shown] = await files(page);
+  await page.keyboard.press('Control+z');
+  await expect(status(page)).toHaveText('Not undone: "Write the driver" is no longer in backlog.md');
+  expect(await files(page)).toEqual([shown, plan()]);
+});
+
+test('Undo puts a line back although the Backlog has changed since', async ({ page }) => {
+  await open(page);
+  await moveUp(page, 'Charge the batteries');
+  await expect(upcoming(page)).toHaveValue(/Charge/);
+  await files(page);
+  await writeStored(page, { 'backlog.md': plan('- By hand\n- Field test:\n    - Pack the masts') });
+  await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).not.toHaveValue(/Charge/);
+  expect(await files(page)).toEqual([report(), plan('- By hand\n- Field test:\n    - Pack the masts\n    - Charge the batteries')]);
+});
+
+test('a write that fails halfway leaves the line in both files', async ({ page }) => {
+  await open(page);
+  const both = async text => (await Promise.all([REPORT, 'backlog.md'].map(f => readStored(page, f)))).map(t => t.includes(text));
+  /* up: the Report comes first */
+  await refuse(page, 'backlog.md');
+  await moveUp(page, 'Second prototype');
+  await expect(status(page)).toHaveText('Save failed: the disk is full');
+  expect(await both('Second prototype')).toEqual([true, true]);
+  await refuse(page, null);
+  await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).not.toHaveValue(/Second prototype/);
+  expect(await files(page)).toEqual([report(), plan()]);
+
+  /* down: the Backlog comes first */
+  await refuse(page, REPORT);
+  await putOff(page, 'Book the range');
+  await expect(status(page)).toHaveText('Save failed: the disk is full');
+  expect(await both('Book the range')).toEqual([true, true]);
+  await refuse(page, null);
+  await page.keyboard.press('Control+s');
+  await expect(status(page)).toHaveText('Saved');
+  expect(await both('Book the range')).toEqual([false, true]);
+
+  /* the first write fails: nothing has moved */
+  const before = await files(page);
+  await refuse(page, 'backlog.md');
+  await putOff(page, 'with DMA');
+  await expect(status(page)).toHaveText('Not moved: the disk is full');
+  await expect(upcoming(page)).toHaveValue(/with DMA/);
+  expect(await files(page)).toEqual(before);
+});
+
+test('a Report changed on disk keeps the line in the Backlog', async ({ page }) => {
+  await open(page);
+  await field(page, 'status').fill('- In review');
+  await writeStored(page, { [REPORT]: report().replace('Bench work', 'Work from the laptop') });
+  await moveUp(page, 'Second prototype');
+  await expect(status(page)).toHaveText('Save failed: resolve the change on disk first');
+  await page.click('#disk-use');
+  await expect(upcoming(page)).not.toHaveValue(/Second prototype/);
+  expect(await readStored(page, 'backlog.md')).toBe(plan());
+});
+
+test('what is typed in the Backlog is saved before a line of it moves', async ({ page }) => {
+  await open(page);
+  await backlog(page).fill('- Second prototype\n- Typed just now');
+  await moveUp(page, 'Typed just now');
+  await expect(upcoming(page)).toHaveValue(/- Typed just now$/);
+  expect((await files(page))[1]).toBe(plan('- Second prototype'));
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue('- Second prototype\n- Typed just now');
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual([report(), plan()]);
+});
+
+test('a Project shown as one field has no Upcoming to move to, nor has an older Report', async ({ page }) => {
+  await open(page, { '2026-W50.md': report({ week: 50 }) });
+  await expect(beside(page, 'backlog', 'Move it up', 'Second prototype')).toBeVisible();
+  await choose(page, 'Others');
+  await expect(backlog(page)).toHaveValue('- Order shelves');
+  await expect(beside(page, 'backlog', 'Move it up', 'Order shelves')).toHaveCount(0);
+  await caretAt(backlog(page), 'Order');
+  await page.keyboard.press('Alt+Enter');
+  await expect(backlog(page)).toHaveValue('- Order shelves');
+  expect(await files(page)).toEqual([report(), plan()]);
+
+  await openWeek(page, 50);
+  await expect(upcoming(page)).toHaveValue(/Book the range/);
+  await expect(ways(page, 'upcoming')).toHaveCount(0);
+  await caretAt(upcoming(page), 'Book');
+  await page.keyboard.press('Alt+Enter');
+  await expect(upcoming(page)).toHaveValue(/Book the range/);
+  expect((await files(page))[1]).toBe(plan());
+});
+
+test('the buttons stand beside their lines, also where a line wraps', async ({ page }) => {
+  const long = 'Compare the second antenna with the first one over the whole band and write down what changed since the spring campaign';
+  await open(page, { 'backlog.md': plan(`- ${long}\n    - ${long}\n\n- Averyveryveryveryveryveryveryveryveryveryveryveryveryveryverylongword_${'x'.repeat(60)}\n- Last`) });
+  for (const width of [1366, 1000, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [text, layer, last, right] = await page.evaluate(() => {
+      const area = document.querySelector('textarea[data-role="backlog"]');
+      const over = area.nextElementSibling;
+      const box = area.getBoundingClientRect();
+      const button = [...over.querySelectorAll('button')].at(-1).getBoundingClientRect();
+      return [box.height, over.getBoundingClientRect().height, box.bottom - button.bottom, box.right - button.right];
+    });
+    expect(layer).toBe(text);
+    expect(last).toBeLessThan(14);
+    expect(last).toBeGreaterThan(0);
+    expect(right).toBeGreaterThanOrEqual(0);
+  }
+});
