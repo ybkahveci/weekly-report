@@ -493,11 +493,17 @@ function table(rows, width = EMAIL_WIDTH) {
     ` style="border-collapse:collapse;">${rows}</table>`;
 }
 
+/* planned work can all wait in the Backlog, so an Upcoming with only empty
+   bullets is no slip and nothing to send */
+const nothingPlanned = (role, md) => role === 'upcoming' && md.split('\n').every(isEmptyItem);
+
 /* [role, HTML] per section that has text; a repeated label joins its first */
 async function renderSections(bodyMd, warnings) {
   const texts = new Map();
   for (const [role, md] of splitBody(bodyMd)) {
-    if (md.trim()) texts.set(role, texts.has(role) ? `${texts.get(role)}\n\n${md}` : md);
+    if (md.trim() && !nothingPlanned(role, md)) {
+      texts.set(role, texts.has(role) ? `${texts.get(role)}\n\n${md}` : md);
+    }
   }
   const panelImg = panelWidth([...texts.keys()]) - 2 * PANEL_PAD;
   const sections = [];
@@ -747,9 +753,12 @@ function copiedReport(file) {
   return name && name !== file && reportWeeks(name) ? name : null;
 }
 
+/* "backlog (1).md", "backlog-pc-conflict.md" */
+const BACKLOG_COPY_RE = /^backlog(?![a-z0-9]).*\.md$/i;
+
 function notReportReason(file) {
   if (reportWeeks(file)) return null;
-  const copy = copiedReport(file);
+  const copy = copiedReport(file) ?? (BACKLOG_COPY_RE.test(file) ? BACKLOG_FILE : null);
   if (copy) return `not a Report: looks like a copy of ${copy}`;
   const m = file.match(REPORT_NAME_RE);
   if (!m) return 'not a Report: Reports are named like 2026-W41.md';
@@ -863,7 +872,7 @@ function nearestEarlier(files, period) {
 }
 
 async function createReport(period) {
-  await flushSave();
+  await flushAll();
   const files = await listFiles();
   const previous = nearestEarlier(files, period);
   const name = periodFile(period);
@@ -1055,7 +1064,8 @@ function lintReport(report) {
         out.push(`${p.name}: ${formatDays(p.days)}, but nothing is listed under "${tw}"`);
       }
     }
-    if (p.bodyMd.split('\n').some(ln => /^\s*(?:[-*+]|\d+[.)])\s*$/.test(ln))) {
+    if (segs.some(([role, md]) => !nothingPlanned(role, md) &&
+        md.split('\n').some(ln => ln.trim() && isEmptyItem(ln)))) {
       out.push(`${p.name}: empty bullet`);
     }
     const repeats = new Set();
@@ -1578,10 +1588,11 @@ async function idbSet(key, value) {
   });
 }
 
+/* the Reports and what else could be meant as one */
 async function listFiles() {
   const names = [];
   for await (const entry of state.dir.values()) {
-    if (entry.kind === 'file' && entry.name.endsWith('.md')) names.push(entry.name);
+    if (entry.kind === 'file' && entry.name.endsWith('.md') && entry.name !== BACKLOG_FILE) names.push(entry.name);
   }
   return names.sort().reverse();
 }
@@ -1707,6 +1718,12 @@ async function importEntries(entries) {
 const $ = id => document.getElementById(id);
 const setStatus = t => { $('status').textContent = t; };
 
+/* what the page shows depends on which Report is the newest */
+async function readList() {
+  state.files = await listFiles();
+  renderBoard();
+}
+
 async function loadList(preferred) {
   const files = await listFiles();
   state.files = files;
@@ -1735,7 +1752,7 @@ async function loadList(preferred) {
 }
 
 async function openReport(name) {
-  await flushSave();
+  await flushAll();
   $('histview').classList.remove('open');
   await openFile(name);
 }
@@ -1748,14 +1765,18 @@ async function openFile(name) {
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
-  $('dirty').hidden = true;
+  showDirty();
   setStatus('');
   /* until its own snapshot is read, the last Report's must not answer */
   ev.snapshot = null;
   ev.ready = false;
   clearSteps();
   showNewEvidence(false);
+  bl.text = undefined;
   renderBoard();
+  if (isNewest()) {
+    await syncBacklog().catch(e => setStatus(`${BACKLOG_FILE} cannot be read: ${e.message}`));
+  }
   await loadEvidence(name);
   checkNewEvidence().catch(() => {});
   await refresh();
@@ -1838,15 +1859,37 @@ function markSaved(text, message) {
   /* typing during the write leaves a newer autosave pending */
   if ($('editor').value !== text) return;
   state.dirty = false;
-  $('dirty').hidden = true;
+  showDirty();
   setStatus(message);
 }
+
+const showDirty = () => { $('dirty').hidden = !state.dirty && !bl.edits.size; };
 
 /* before anything that changes state.current or state.dir; refuses while
    unsaved text cannot be written, so switching away never discards it */
 async function flushSave() {
   clearTimeout(state.saveTimer);
   if (state.dirty && !await save()) throw new Error('resolve the change on disk first');
+}
+
+/* a step that changes the Backlog as well starts from a Report the author
+   keeps: one given up for the version on disk would leave the Backlog behind */
+async function settleReport() {
+  await flushSave();
+  const disk = await checkDisk();
+  if (disk === 'reloaded') throw new Error('the Report was updated from disk, look at it first');
+  if (disk !== 'same') throw new Error('resolve the change on disk first');
+}
+
+/* the same for all the author wrote, before another Report or folder and
+   before anyone else reads the files */
+async function flushAll() {
+  /* one can be written in while the other is saved */
+  do {
+    await moving;
+    await flushSave();
+    await flushBacklog();
+  } while (state.dirty || bl.edits.size);
 }
 
 /* ------------------------------------------------------- changes on disk */
@@ -1883,7 +1926,7 @@ function loadText(text, message) {
   $('editor').value = text;
   renderHighlight();
   state.dirty = false;
-  $('dirty').hidden = true;
+  showDirty();
   setStatus(message);
   renderBoard();
   checkNewEvidence().catch(() => {});
@@ -1989,15 +2032,142 @@ async function diskAllowsExport(verb) {
   return false;
 }
 
+const SAVE_MS = 600;
+
 function scheduleSave() {
   state.dirty = true;
-  $('dirty').hidden = false;
+  showDirty();
   setStatus('…');
   renderBoard();
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(
-    () => save().catch(e => setStatus('Save failed: ' + e.message)), 600);
+    () => save().catch(e => setStatus('Save failed: ' + e.message)), SAVE_MS);
 }
+
+/* ------------------------------------------------------- the Backlog's file */
+
+/* text: the file as last read or written, null without one, undefined while
+   it is not read: for an older Report, or when that failed; edits: normKey of
+   a Project -> what was typed and is not in the file yet, {who, base: the text it was
+   typed over, mine, theirs: the text on disk while the author has to choose,
+   or null} */
+const bl = { text: undefined, edits: new Map(), timer: null };
+
+async function readBacklog() {
+  try {
+    return await readFile(BACKLOG_FILE);
+  } catch (e) {
+    if (e.name === 'NotFoundError') return null;
+    throw e;
+  }
+}
+
+async function writeBacklog(text) {
+  if (text === null) await state.dir.removeEntry(BACKLOG_FILE);
+  else await writeFile(BACKLOG_FILE, text);
+  bl.text = text;
+}
+
+/* reads the file again and writes what was typed into it, except where the
+   same Project's text changed there as well */
+const syncBacklog = () => inTurn(async () => {
+  clearTimeout(bl.timer);
+  bl.text = await readBacklog();
+  let next = bl.text ?? '';
+  const written = [];
+  for (const [key, edit] of bl.edits) {
+    const theirs = backlogText(next, edit.who);
+    edit.theirs = null;
+    if (theirs === edit.mine) bl.edits.delete(key);
+    else if (theirs === edit.base) {
+      next = withBacklogText(next, edit.who, edit.mine);
+      written.push([key, edit, edit.mine]);
+    } else edit.theirs = theirs;
+  }
+  if (!written.length) return;
+  await writeBacklog(next);
+  for (const [key, edit, mine] of written) {
+    if (edit.mine === mine) bl.edits.delete(key);
+    else edit.base = mine;
+  }
+});
+
+async function saveBacklog() {
+  const typed = bl.edits.size;
+  try {
+    await syncBacklog();
+  } finally {
+    showDirty();
+    renderBoard();
+  }
+  const paused = pausedBacklog()?.who.project;
+  if (paused) setStatus(`The Backlog of ${paused} changed on disk too: choose which text stays`);
+  else if (typed && !state.dirty) setStatus('Saved');
+}
+
+const pausedBacklog = () => [...bl.edits.values()].find(edit => edit.theirs !== null);
+
+function scheduleBacklog() {
+  showDirty();
+  setStatus('…');
+  clearTimeout(bl.timer);
+  bl.timer = setTimeout(() => saveBacklog().catch(e => setStatus('Save failed: ' + e.message)), SAVE_MS);
+}
+
+async function flushBacklog() {
+  if (bl.edits.size) await saveBacklog();
+  const paused = pausedBacklog()?.who.project;
+  if (paused) throw new Error(`choose which Backlog of ${paused} stays first`);
+}
+
+/* as for a Report, the choice is only for the text that was shown */
+async function chooseBacklog(edit, useDisk) {
+  const shown = edit.theirs;
+  if (backlogText(await readBacklog() ?? '', edit.who) === shown) {
+    if (useDisk) bl.edits.delete(normKey(edit.who.project));
+    else edit.base = shown;
+  }
+  await saveBacklog();
+}
+
+/* what a change makes of the file. {edit, back: what takes it back, both from
+   text to text; way: 'out' when it moves lines from here into the Report,
+   'in' when they come from there; was: {now, before}, the text to return to,
+   to the byte, while nobody else has changed the file since} */
+function changedBacklog({ edit, was }, text) {
+  if (was && text === was.now) return was.before;
+  const next = edit(text ?? '');
+  return text === null && !next ? null : next;
+}
+
+/* returns the change that takes this one back */
+const changeBacklog = change => inTurn(async () => {
+  bl.text = await readBacklog();
+  const before = bl.text;
+  const now = changedBacklog(change, before);
+  if (now !== before) await writeBacklog(now);
+  return {
+    edit: change.back, back: change.edit, way: { in: 'out', out: 'in' }[change.way], was: { now, before },
+  };
+});
+
+const isNewest = () => reportsInOrder(state.files).at(-1)?.file === state.current;
+
+/* another Report can be the newest since the author was here last */
+async function checkBacklog() {
+  if (!state.current || !ev.ready) return;
+  const { dir } = state;
+  const files = await listFiles();
+  if (dir !== state.dir) return;
+  state.files = files;
+  if (isNewest()) await saveBacklog();
+  else renderBoard();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkBacklog().catch(() => {});
+});
+window.addEventListener('focus', () => checkBacklog().catch(() => {}));
 
 /* Project headings */
 
@@ -2196,6 +2366,7 @@ function addProject(ed) {
 }
 
 function editorKeydown(e) {
+  if (bd.holding) return;
   const ed = e.target;
   if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey &&
       !e.shiftKey && !e.isComposing && ed.selectionStart === ed.selectionEnd) {
@@ -2359,6 +2530,7 @@ async function openImagePanel() {
 
 async function start(dir) {
   state.dir = dir;
+  bl.edits.clear();
   imageCache.clear();
   $('gate').style.display = 'none';
   await loadSettings();
@@ -2401,7 +2573,7 @@ async function offerBrowserReports() {
 
 async function pickFolder() {
   const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
-  await flushSave();
+  await flushAll();
   await idbSet('dir', dir);
   await start(dir);
 }
@@ -2451,7 +2623,7 @@ function openStorage() {
 
 async function runImport(entries) {
   try {
-    await flushSave();
+    await flushAll();
     const n = await importEntries(entries);
     if (!n) return;
     await loadSettings();
@@ -2487,7 +2659,7 @@ $('importzip').addEventListener('change', async e => {
 });
 $('st-export').addEventListener('click', async () => {
   try {
-    await flushSave();
+    await flushAll();
     const n = await exportZip();
     $('st-msg').textContent = `Exported ${n} file${n === 1 ? '' : 's'}.`;
   } catch (err) {
@@ -2703,7 +2875,7 @@ function exportRefused(verb) {
 async function copyEmail() {
   if (!state.current || !await diskAllowsExport('copied')) return;
   /* a Report synced in since the list was read can overlap this one */
-  state.files = await listFiles();
+  await readList();
   if (exportRefused('copied')) return;
   /* execCommand needs the click's user activation, which outlives a short
      file read but not a render, so copy the cached render (kept fresh by
@@ -2749,7 +2921,7 @@ async function downloadEmail() {
   if (!state.current) return;
   try {
     if (!await diskAllowsExport('downloaded')) return;
-    state.files = await listFiles();
+    await readList();
     if (exportRefused('downloaded')) return;
     await flushSave();
     if ($('editor').value !== state.renderedText) await refresh();
@@ -2783,13 +2955,13 @@ async function renameReport() {
   let name = prompt('New file name:', state.current);
   if (!name || name === state.current) return;
   if (!name.endsWith('.md')) name += '.md';
-  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name)) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ._&-]*\.md$/.test(name) || name.toLowerCase() === BACKLOG_FILE) {
     alert('Invalid file name');
     return;
   }
   try {
     /* a pending autosave would recreate the old file after removeEntry */
-    await flushSave();
+    await flushAll();
     if (await checkDisk() !== 'same') return;
     if (await fileExists(name)) {
       alert(`${name} already exists`);
@@ -2890,7 +3062,7 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || evidencePending) {
+  if (state.dirty || bl.edits.size || bd.holding || evidencePending) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -2956,7 +3128,7 @@ document.addEventListener('keydown', e => {
   if (mod && !e.shiftKey && key === 's') {
     e.preventDefault();
     clearTimeout(state.saveTimer);
-    save().catch(err => setStatus('Save failed: ' + err.message));
+    save().then(() => bl.edits.size && saveBacklog()).catch(err => setStatus('Save failed: ' + err.message));
   }
   if (mod && e.shiftKey && key === 'c' && state.current) {
     e.preventDefault();
@@ -3675,8 +3847,9 @@ function sameWorkAs(r) {
 async function openPrompt() {
   if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
   if (!reportWeeks(state.current ?? '')) throw new Error('open a Report first');
-  /* the agent works on the file, so it must hold the Projects named here */
-  await flushSave();
+  /* the agent works on the files, so they must hold the Projects named here
+     and what is planned */
+  await flushAll();
   const name = state.current;
   const period = reportWeeks(name);
   const weeks = period.last > period.first ? 'weeks' : 'week';
@@ -3686,6 +3859,7 @@ async function openPrompt() {
     period: `${periodDates(period)}, ISO ${weeks} ${periodLabel(period)} of ${period.year}`,
     projects: parseReport($('editor').value).projects.map(p => p.name),
     labels: ROLES.map(role => settings.labels[role]),
+    backlog: isNewest(),
     evidence: snap?.refreshed && {
       asOf: timeLabel(snap.refreshed), placed: placedEvidence(),
       links: snap.decisions.links, sameAs: sameWorkAs,

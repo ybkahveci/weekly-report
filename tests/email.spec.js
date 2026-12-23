@@ -154,6 +154,33 @@ test('Status and Upcoming share a row, and an image there fits its box', async (
   expect(row.work).toBe(600);
 });
 
+test('an Upcoming without text leaves no box and no warning', async ({ page }) => {
+  const planned = upcoming => REPORT.replace('- Field trial\n', upcoming);
+  const boxes = doc => [...doc.querySelectorAll('td[bgcolor]')]
+    .filter(td => ['Status', 'Upcoming'].includes(td.firstElementChild?.textContent))
+    .map(td => [td.firstElementChild.textContent, Number(td.getAttribute('width'))]);
+  const warned = () => preview(page).getByText('Alpha receiver: empty bullet');
+  await openWith(page, { ...FILES, '2026-W50.md': planned('- \n') });
+  await expect(preview(page).getByText('Weekly meeting')).toBeVisible();
+  await expect(warned()).toHaveCount(0);
+  await copyEmail(page);
+  await expect(page.locator('#status')).toHaveText(/^Copied/);
+  expect(await inspectHtml(page, (await clipboard(page)).html, boxes)).toEqual([['Status', 640]]);
+  expect(await inspectHtml(page, (await downloadEml(page)).html, boxes)).toEqual([['Status', 640]]);
+  expect(await readStored(page, '2026-W50.md')).toBe(planned('- \n'));
+
+  await showText(page);
+  await editor(page).fill(planned(''));
+  await expect(preview(page).getByText('Upcoming', { exact: true })).toHaveCount(0);
+  await expect(warned()).toHaveCount(0);
+
+  /* between written lines, or under another label, it is still a slip */
+  await editor(page).fill(planned('- Field trial\n- \n- Second trial\n'));
+  await expect(warned()).toHaveCount(1);
+  await editor(page).fill(planned('- \n').replace('- Ongoing', '- '));
+  await expect(warned()).toHaveCount(1);
+});
+
 test('a Project without work shrinks to one paragraph and loses nothing', async ({ page }) => {
   const idle = upcoming => REPORT.replace('## Others - 1 day', `## Gamma docs - 0 days
 This week:
@@ -176,8 +203,11 @@ ${upcoming}
     items: 0, link: 'https://example.com/parts',
   });
 
-  /* a sub-list would lose its levels in a paragraph */
   await showText(page);
+  await editor(page).fill(idle('').replace(/- Order the .*/, '- '));
+  await expect(preview(page).getByText('No activities this week. Status: Ongoing.', { exact: true })).toBeAttached();
+
+  /* a sub-list would lose its levels in a paragraph */
   await editor(page).fill(idle('    - Connector\n'));
   await expect(preview(page).getByText('Connector')).toBeAttached();
   expect((await inspectHtml(page, (await downloadEml(page)).html, gamma)).items).toBe(2);

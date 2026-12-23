@@ -196,6 +196,38 @@ Report. Decisions synced from another machine appear when you come back to
 the tab. Renaming a Report carries its snapshot, and the Storage `.zip`
 export and import include `.weekly-report/`.
 
+## Backlog
+
+Work planned for later waits in the Backlog, so Upcoming holds only what
+your readers should expect next. Under the Upcoming field of the chosen
+Project a folded line shows how many entries wait; open it (`b`) and write
+as in any other field. Lines with others nested under them are headings and
+do not count. Your readers never see it: the Email is drawn from the Report
+alone.
+
+The arrow beside a line puts it off from Upcoming into the Backlog or moves
+it up again; `Alt+Enter` does it for the line with the caret. A line takes
+along what is nested under it and goes under the same heading on the other
+side. The check mark (`Ctrl+Enter`) is for a line that is finished: it becomes
+a This week bullet for you to reword, and marks no record. A line you give up
+you delete like any text.
+
+It is kept in `backlog.md` in the Reports folder, a `## Project` heading with
+its bullets under it, for any Project you like (see
+[`REPORT-FORMAT.md`](REPORT-FORMAT.md#backlog)). Edit the file by hand
+whenever you want, or paste sections of an old Report into it to start: the
+editor reads it again before it writes and when you come back to the tab,
+and changes only the Project you write in. When the same Project's text
+changed in both places, you choose which one stays.
+
+Planned work outlasts its Project. Removing one moves its Upcoming to the
+Backlog, renaming one renames its heading there, and the `+` beside the
+Projects offers those that have entries but are not in the Report. New week
+adds none by itself.
+
+The Backlog shows in the newest Report only; older ones leave it alone, so
+removing a Project there loses its Upcoming, and asks you first.
+
 ## Agent prompt
 
 Optional; the weekly loop works without it. **Agent prompt…** in the
@@ -211,11 +243,14 @@ offline and calls no AI itself. It carries:
 It holds no locations: the agent takes the Reports folder and the sources
 from this machine's setting file and the helper's `sources`, and a source
 turned off there is closed to it too. It never asks for calendar, mail or
-chat.
+chat. For the newest Report the agent may read `backlog.md`, which the
+instructions call your private list: they hold none of its entries.
 
 The agent only adds bullets to the Report, for you to keep or remove in
-the editor. It leaves existing lines, headings and Days alone, and replies
-with what it would delete or rewrite, the records under no Project and
+the editor. It leaves existing lines, headings and Days alone, copies nothing
+from the Backlog, and leaves out of Upcoming what waits there already. It
+replies with what it would delete or rewrite, the records under no Project,
+the Backlog entries that look finished with the record that suggests it, and
 what is left for you to do.
 
 ## Deploy
@@ -353,7 +388,7 @@ the whole Report one layout: blank lines around headings and labels, `-`
 bullets, four-space nesting, label names as in Settings; Ctrl+Z undoes it.
 The Email preview lists writing checks above the Email: repeated words,
 empty bullets, and Projects whose Days disagree with their *This week*
-items.
+items. An Upcoming without text is left out of the Email.
 
 When the open Report changes on disk (folder sync from another machine,
 or lines an agent added from the Agent prompt), the editor notices when

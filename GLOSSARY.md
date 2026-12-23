@@ -57,6 +57,16 @@ The rendered form of a **Report** that its readers receive.
 **Project**:
 A named line of work that a **Report** accounts for separately, with its own **Days**.
 
+**Upcoming**:
+The part of a **Report** that tells its readers which work on a **Project** the author expects to take up before the next **Report**. The author chooses it; it promises no dates.
+
+**Backlog**:
+The author's private list of planned work that is not in **Upcoming**, kept by **Project**, including **Projects** the current **Report** does not have. The readers never receive it.
+_Avoid_: to-do list, roadmap
+
+**Backlog entry**:
+One piece of planned work in the **Backlog**. It moves to **Upcoming** when it comes near and back when it is put off, so it is never in both. Unlike a **Capture entry**, it is about work not yet done and is not **Evidence**.
+
 **Days**:
 The time spent on a **Project** during a **Reporting period**, expressed in eight-hour working days. Unfilled Days mean the work has not yet been assessed.
 

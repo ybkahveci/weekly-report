@@ -118,6 +118,9 @@ export async function openWith(page, files) {
   await expect(page.locator('#gate')).toBeHidden();
   if (Object.keys(files).some(f => f.endsWith('.md'))) {
     await expect(page.locator('#editor')).not.toHaveValue('');
+    /* the week's name comes with the view the text is shown in: before that
+       the Markdown is still in sight and about to go */
+    await expect(page.locator('#bname')).not.toHaveText(/^(No Report open)?$/);
   }
 }
 
@@ -225,6 +228,11 @@ export const block = (page, day, name) => page.locator(`.bcol[data-date="2026-12
 /* a field of the chosen Project's text: 'this week', 'status', 'upcoming' or,
    for text without clean sections, 'text' */
 export const field = (page, role) => page.locator(`#bfields textarea[data-role="${role}"]`);
+/* unfolds the chosen Project's Backlog, the field 'backlog' */
+export async function openBacklog(page) {
+  await page.locator('#bbacklog .bfold[aria-expanded="false"]').click();
+  await expect(field(page, 'backlog')).toBeVisible();
+}
 /* each Project's figure on the strip */
 export const strip = page => page.locator('#bstrip .bp')
   .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));
@@ -242,6 +250,13 @@ export const leaveOut = (page, text) => recordMenu(page, text, 'Leave it out');
 export const choose = (page, name) => page.locator('#bstrip .bp')
   .filter({ has: page.locator('.bpn', { hasText: name }) }).locator('.bpw').click();
 
+export const tile = (page, name) => page.locator('#bstrip .bp')
+  .filter({ has: page.locator('.bpn', { hasText: new RegExp(`^${name}$`) }) });
+export async function projectMenu(page, name, item) {
+  await tile(page, name).hover();
+  await tile(page, name).locator('.bpmore').click();
+  await page.locator('#bmenu button', { hasText: item }).click();
+}
 export const preview = page => page.frameLocator('#preview');
 
 /* places the caret after the first occurrence of text, in the Markdown */
@@ -253,6 +268,13 @@ export async function caretAfter(page, text) {
     ed.setSelectionRange(at, at);
   }, text);
 }
+
+/* places the caret after the first occurrence of text, in a field */
+export const caretAt = (area, text) => area.evaluate((el, text) => {
+  const at = el.value.indexOf(text) + text.length;
+  el.focus();
+  el.setSelectionRange(at, at);
+}, text);
 
 /* inserts text after the first occurrence of `after`, as one edit */
 export async function insertAfter(page, after, text) {
