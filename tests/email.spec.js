@@ -145,13 +145,61 @@ test('Status and Upcoming share a row, and an image there fits its box', async (
     return {
       together: box('Status').parentElement === box('Upcoming').parentElement,
       box: Number(box('Status').getAttribute('width')),
+      planned: Number(box('Upcoming').getAttribute('width')),
       image: Number(box('Status').querySelector('img').getAttribute('width')),
       work: Number(doc.querySelectorAll('img')[1].getAttribute('width')),
     };
   });
   expect(row.together).toBe(true);
   expect(row.image).toBeLessThan(row.box);
+  expect(row.planned).toBeGreaterThan(row.box);
+  expect(row.box + row.planned).toBeLessThan(640);
   expect(row.work).toBe(600);
+});
+
+test('in Status and Upcoming a line with others under it heads one level of bullets', async ({ page }) => {
+  /* each line as [what it is, its text]: a bullet by the marker of its list */
+  const lines = (doc, label) => {
+    const box = [...doc.querySelectorAll('td[bgcolor]')].find(td => td.firstElementChild?.textContent === label);
+    return [...box.querySelectorAll('p,li')].slice(1).filter(el => !el.matches('li p')).map(el => [
+      el.matches('li') ? el.parentElement.getAttribute('type') : el.querySelector('b') ? 'head' : 'text',
+      [...el.childNodes].filter(n => !n.matches?.('ul,ol')).map(n => n.textContent.trim()).filter(Boolean).join(' '),
+    ]);
+  };
+  await openWith(page, FILES);
+  await showText(page);
+  const shown = async (label, md) => {
+    await editor(page).fill(REPORT.replace(label === 'Status' ? '- Ongoing' : '- Field trial', md));
+    const html = await page.evaluate(async () =>
+      (await renderEmail(parseReport(document.getElementById('editor').value))).html);
+    return inspectHtml(page, html, lines, label);
+  };
+  const planned = `- Order parts
+- Field test:
+    - Book the range
+    - Charge:
+        - Batteries
+- Enclosure:
+    1. Front plate
+    2. Gasket
+- Demo`;
+  const heads = [
+    ['disc', 'Order parts'],
+    ['head', 'Field test:'], ['disc', 'Book the range'], ['disc', 'Charge:'], ['circle', 'Batteries'],
+    ['head', 'Enclosure:'], ['1', 'Front plate'], ['1', 'Gasket'],
+    ['disc', 'Demo'],
+  ];
+  expect(await shown('Upcoming', planned)).toEqual(heads);
+  expect(await shown('Status', planned)).toEqual(heads);
+  /* the same with blank lines between them */
+  expect(await shown('Upcoming', '- Field test:\n\n    - Book the range\n\n- Demo'))
+    .toEqual([['head', 'Field test:'], ['disc', 'Book the range'], ['disc', 'Demo']]);
+  /* its number would be lost, and what follows the lines under it would be
+     read as part of the last */
+  expect(await shown('Upcoming', '1. Field test:\n    - Book the range\n2. Demo'))
+    .toEqual([['1', 'Field test:'], ['circle', 'Book the range'], ['1', 'Demo']]);
+  expect(await shown('Upcoming', '- Field test:\n\n    - Book the range\n\n    In January\n- Demo'))
+    .toEqual([['disc', 'Field test: In January'], ['circle', 'Book the range'], ['disc', 'Demo']]);
 });
 
 test('an Upcoming without text leaves no box and no warning', async ({ page }) => {
@@ -210,7 +258,7 @@ ${upcoming}
   /* a sub-list would lose its levels in a paragraph */
   await editor(page).fill(idle('    - Connector\n'));
   await expect(preview(page).getByText('Connector')).toBeAttached();
-  expect((await inspectHtml(page, (await downloadEml(page)).html, gamma)).items).toBe(2);
+  expect((await inspectHtml(page, (await downloadEml(page)).html, gamma)).items).toBe(1);
 });
 
 test('black text stays readable on every fill of every theme', async ({ page }) => {
