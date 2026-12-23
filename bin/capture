@@ -4,11 +4,11 @@
 #
 # Appends "YYYY-MM-DD TEXT" to capture.txt in the Reports folder that this
 # machine's setting file names, and prints the line. TEXT is the outcome,
-# optionally with an @project hint and a rough duration (30m, 3h, 1h30m,
-# 1.5h); a missing duration means unknown, not zero. The date is the day the
-# work happened: today unless -d names another day, such as 2026-12-18,
-# yesterday or "last fri". Nothing is asked and nothing waits for sync; fix
-# mistakes in the file by hand.
+# optionally with an @project hint and either the hours it took (14:00-15:30)
+# or a rough duration (30m, 3h, 1h30m, 1.5h); without either the time is
+# unknown, not zero. The date is the day the work happened: today unless -d
+# names another day, such as 2026-12-18, yesterday or "last fri". Nothing is
+# asked and nothing waits for sync; fix mistakes in the file by hand.
 #
 # Usage: capture [-d DATE] TEXT...
 #   The setting file, ${XDG_CONFIG_HOME:-~/.config}/weekly-report/config,
@@ -22,7 +22,7 @@ config=${XDG_CONFIG_HOME:-$HOME/.config}/weekly-report/config
 when=today
 
 usage() {
-	echo 'usage: capture [-d DATE] OUTCOME [@project] [DURATION]' >&2
+	echo 'usage: capture [-d DATE] OUTCOME [@project] [HH:MM-HH:MM | DURATION]' >&2
 	exit 2
 }
 
@@ -58,15 +58,23 @@ fi
 
 read -ra words <<<"$*"
 duration='^([0-9]+([.][0-9]+)?h|[0-9]+m|[0-9]+h[0-9]+m)$'
+hours='^([0-9]{1,2}):([0-9]{2})-([0-9]{1,2}):([0-9]{2})$'
 outcome=false
 for w in "${words[@]}"; do
-	if [[ $w != @* && ! $w =~ $duration ]]; then
+	if [[ $w =~ $hours ]]; then
+		# base 10: a leading zero would make it octal
+		from=$((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]}))
+		to=$((10#${BASH_REMATCH[3]} * 60 + 10#${BASH_REMATCH[4]}))
+		if [[ ${BASH_REMATCH[2]} > 59 || ${BASH_REMATCH[4]} > 59 ]] || ((from >= to || to > 24 * 60)); then
+			echo "capture: not hours of one day: $w; after midnight is the next day's entry" >&2
+			exit 1
+		fi
+	elif [[ $w != @* && ! $w =~ $duration ]]; then
 		outcome=true
-		break
 	fi
 done
 if ! $outcome; then
-	echo 'capture: say what came out of the work, not only a hint or a duration' >&2
+	echo 'capture: say what came out of the work, not only a hint or its time' >&2
 	exit 1
 fi
 

@@ -87,7 +87,7 @@ const evidence = join('.weekly-report', 'evidence');
 const summary = async () =>
   JSON.parse(await readFile(join(reports, evidence, `${hostname()}.json`), 'utf8'));
 
-test('only the author\'s own commits, with local date, short hash and subject', async () => {
+test('only the author\'s own commits, with local date and time, short hash and subject', async () => {
   const alpha = await repo('alpha');
   const first = commit(alpha, 'Bring up the receiver', noon(5));
   git(alpha, ['checkout', '-q', '-b', 'topic']);
@@ -110,9 +110,9 @@ test('only the author\'s own commits, with local date, short hash and subject', 
     window: { first: ago(29, 4), last: ago(0, 4) },
     sources: [{ name: 'alpha', kind: 'repo', status: 'ok', records: 3 }, ...NO_SESSIONS],
     commits: [
-      { repo: 'alpha', date: ago(5), hash: first, subject: 'Bring up the receiver' },
-      { repo: 'alpha', date: ago(4), hash: topic, subject: 'Try a wider filter' },
-      { repo: 'alpha', date: ago(2), hash: late, subject: 'Calibrate the bench' },
+      { repo: 'alpha', date: ago(5), time: '16:00', hash: first, subject: 'Bring up the receiver' },
+      { repo: 'alpha', date: ago(4), time: '16:00', hash: topic, subject: 'Try a wider filter' },
+      { repo: 'alpha', date: ago(2), time: '02:30', hash: late, subject: 'Calibrate the bench' },
     ],
     sessions: [],
   });
@@ -195,9 +195,9 @@ test('the repos in one work directory are one source, each commit counted once',
   expect(s.sources.filter(x => x.kind === 'repo'))
     .toEqual([{ name: 'gps', kind: 'repo', status: 'ok', records: 3 }]);
   expect(s.commits).toEqual([
-    { repo: 'gps', date: ago(3), hash: first, subject: 'Bring up the ADC' },
-    { repo: 'gps', date: ago(2), hash: lib, subject: 'Add the driver' },
-    { repo: 'gps', date: ago(1), hash: second, subject: 'Tune the AGC' },
+    { repo: 'gps', date: ago(3), time: '12:00', hash: first, subject: 'Bring up the ADC' },
+    { repo: 'gps', date: ago(2), time: '12:00', hash: lib, subject: 'Add the driver' },
+    { repo: 'gps', date: ago(1), time: '12:00', hash: second, subject: 'Tune the AGC' },
   ]);
 });
 
@@ -268,15 +268,26 @@ test('a Claude Code session gives its dates with author messages and its first o
   expect(helper().status).toBe(0);
   const s = await summary();
   expect(s.sessions).toEqual([
-    { tool: 'claude', repo: 'alpha', dates: [ago(3), ago(2)], first: 'Bring up the receiver on the bench' },
-    { tool: 'claude', repo: 'notes', dates: [ago(1)], first: 'Long-running topic' },
-    { tool: 'claude', repo: 'alpha', dates: [ago(1)], first: '/wayfinder map 1' },
+    { tool: 'claude', repo: 'alpha', dates: [ago(3), ago(2)],
+      times: { [ago(3)]: ['09:00'], [ago(2)]: ['09:00'] }, first: 'Bring up the receiver on the bench' },
+    { tool: 'claude', repo: 'notes', dates: [ago(1)], times: { [ago(1)]: ['09:00'] }, first: 'Long-running topic' },
+    { tool: 'claude', repo: 'alpha', dates: [ago(1)], times: { [ago(1)]: ['09:00'] }, first: '/wayfinder map 1' },
   ]);
   expect(s.sources).toContainEqual({ name: 'claude', kind: 'sessions', status: 'ok', records: 3 });
   const text = JSON.stringify(s);
   for (const hidden of ['Assistant', 'Tool output', 'Caveat', 'done', 'Sidechain', 'Subagent', 'Scripted', 'Generated']) {
     expect(text).not.toContain(hidden);
   }
+});
+
+test('a session says in which quarter hours the author wrote, in local time', async () => {
+  const said = (n, time) => claudeSaid(n, 'Tune the filter', { timestamp: at(n, time) });
+  await session('.claude/projects/-work-alpha/s1.jsonl',
+    [said(2, '08:59'), said(2, '09:00'), said(2, '09:14'), said(2, '13:31'), said(2, '21:10'), said(1, '07:00')]);
+  expect(helper([], { TZ: 'Asia/Dubai' }).status).toBe(0);
+  const [{ dates, times }] = (await summary()).sessions;
+  expect(dates).toEqual([ago(2), ago(1)]);
+  expect(times).toEqual({ [ago(2)]: ['12:45', '13:00', '17:30'], [ago(1)]: ['01:00', '11:00'] });
 });
 
 test('omp and pi give top-level sessions only, each line cut to a fixed length', async () => {
@@ -298,7 +309,9 @@ test('omp and pi give top-level sessions only, each line cut to a fixed length',
   const s = await summary();
   expect(s.sessions).toHaveLength(1);
   const [omp] = s.sessions;
-  expect(omp).toEqual({ tool: 'omp', repo: 'beta-tools', dates: [ago(1)], first: omp.first });
+  expect(omp).toEqual({
+    tool: 'omp', repo: 'beta-tools', dates: [ago(1)], times: { [ago(1)]: ['09:00'] }, first: omp.first,
+  });
   expect(omp.first).toHaveLength(120);
   expect(omp.first).toMatch(/^Review the parser the parser .*…$/);
   expect(s.sources.filter(x => x.kind === 'sessions')).toEqual([
@@ -400,7 +413,7 @@ test('a subject holding a line separator is one record, not the end of the run',
   expect(run.stderr).toBe('');
   expect(run.status).toBe(0);
   expect((await summary()).commits).toEqual([
-    { repo: 'alpha', date: ago(1), hash, subject: 'before\u2028between\fafter' }]);
+    { repo: 'alpha', date: ago(1), time: '12:00', hash, subject: 'before\u2028between\fafter' }]);
 });
 
 test('a session is named by its first message about the work, not by a setup command', async () => {
