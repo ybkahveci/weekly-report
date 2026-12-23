@@ -61,7 +61,8 @@ board adds entries to the same file, with the mouse or with its timer.
 
 Each machine names its Reports folder in one setting file,
 `~/.config/weekly-report/config` (or under `$XDG_CONFIG_HOME`), one
-`key = value` per line, `#` for comments:
+`key = value` per line; `#` starts a comment, on its own line or after a
+space:
 
 ```ini
 reports = ~/OneDrive/Documents/weekly-reports
@@ -110,8 +111,10 @@ again, its commits and sessions show above the hours of their day.
 It reads the same setting file as `capture`; two more keys apply:
 
 ```ini
-work = ~/work                 # where the repos live (the default)
-off = secret-project, pi      # sources never read, as sources names them
+# where the repos live (the default)
+work = ~/work
+# sources never read, as sources names them
+off = secret-project, pi
 ```
 
 ## The week board

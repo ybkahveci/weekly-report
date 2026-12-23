@@ -83,7 +83,7 @@ if [[ ! -f $config ]]; then
 		'"reports = ~/OneDrive/Documents/weekly-reports"' >&2
 	exit 1
 fi
-reports=$(sed -n 's/^[[:space:]]*reports[[:space:]]*=[[:space:]]*//p' "$config" | tail -n 1)
+reports=$(sed -n 's/[[:space:]]#.*//; s/^[[:space:]]*reports[[:space:]]*=[[:space:]]*//p' "$config" | tail -n 1)
 reports=${reports%"${reports##*[![:space:]]}"}
 reports=${reports/#\~/$HOME}
 if [[ -z $reports ]]; then

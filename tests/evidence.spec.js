@@ -155,6 +155,19 @@ test('a repo turned off is neither read nor listed in the summary', async () => 
   ].join('\n'));
 });
 
+test('a comment after a value is no part of it', async () => {
+  commit(await repo('alpha'), 'Bench work', noon(1));
+  await session('.pi/agent/sessions/-work-alpha/2026_a.jsonl', [piSaid(1, 'Private pi work')]);
+  await setting('off = gone, pi      # sources never read\n',
+    `reports = ${reports} # synced\nwork = ${work}\t# where the repos live\n`);
+  const run = helper();
+  expect(run.stderr).toBe('');
+  expect(run.status).toBe(0);
+  const s = await summary();
+  expect(s.sources.map(x => x.name)).toEqual(['alpha', 'claude', 'omp']);
+  expect(s.sessions).toEqual([]);
+});
+
 /* newer git versions word it differently */
 const NO_REPO = /not a git repository|gitfile does not point to a valid repository/;
 

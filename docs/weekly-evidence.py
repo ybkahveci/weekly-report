@@ -15,9 +15,10 @@
 #   install copies the helper beside the user's data and schedules it with
 #   a systemd user timer, hourly and at login; uninstall removes both.
 #   The setting file, ${XDG_CONFIG_HOME:-~/.config}/weekly-report/config,
-#   holds one "key = value" per line: "reports" names the Reports folder,
-#   "work" the directory holding the work (default ~/work) and "off" a
-#   comma-separated list of sources never to read, as "sources" names them.
+#   holds one "key = value" per line, and " #" starts a comment: "reports"
+#   names the Reports folder, "work" the directory holding the work (default
+#   ~/work) and "off" a comma-separated list of sources never to read, as
+#   "sources" names them.
 #   Each directory in "work" is one source with all the repos in it, under
 #   the name its agent sessions also get.
 #   "sources" also says where each source it reads is.
@@ -134,7 +135,8 @@ def read_setting(path: Path) -> Setting:
     for line in path.read_text(encoding="utf-8").splitlines():
         key, sep, value = line.partition("=")
         if sep and not key.lstrip().startswith("#"):
-            values[key.strip()] = value.strip()
+            # read as part of a name in "off", it would leave that source on
+            values[key.strip()] = re.sub(r"\s#.*", "", value).strip()
     if not values.get("reports"):
         raise Refusal(f"{path} names no Reports folder; add a line such as {EXAMPLE}")
     reports = Path(values["reports"]).expanduser()

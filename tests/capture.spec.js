@@ -117,6 +117,12 @@ test('without the setting nothing is recorded and the message names it', async (
   expect(existsSync(file)).toBe(false);
 });
 
+test('a comment after the folder is no part of its name', async () => {
+  await setting(`# reports = /nowhere\nreports = ${reports}   # synced\n`);
+  expect(capture(['Bench', 'work']).status).toBe(0);
+  expect(await readFile(file, 'utf8')).toMatch(/ Bench work\n$/);
+});
+
 test('the setting lives in ~/.config unless XDG_CONFIG_HOME moves it', async () => {
   await setting('reports = ~/Reports folder\n', join(home, '.config'));
   const run = capture(['fixed the bench rig'], {});
