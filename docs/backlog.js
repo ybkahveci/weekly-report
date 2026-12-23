@@ -71,6 +71,46 @@ function withBacklogText(file, who, text) {
   return lines.join('\n').replace(/\r$/, '');
 }
 
+const hasHeading = (file, who) => splitSections(file).sections.some(s => who.owns(headingName(s)));
+
+/* what renames a Project's headings and what gives each its old name back,
+   both from the file's text to its new one; file: the text it starts from */
+function headingsRenamed(file, who, name) {
+  const renamed = (text, nameFor) => {
+    const { lines, sections } = splitSections(text);
+    for (const s of sections) {
+      const old = headingName(s);
+      lines[s.start] = lines[s.start].replace(old, () => nameFor(old) ?? old);
+    }
+    return lines.join('\n');
+  };
+  const same = heading => normKey(heading) === normKey(name);
+  const before = splitSections(file).sections.map(headingName).filter(h => who.owns(h) || same(h));
+  return {
+    edit: text => renamed(text, heading => (who.owns(heading) ? name : null)),
+    back: text => {
+      const names = [...before];
+      const next = renamed(text, heading => (same(heading) ? names.shift() : null));
+      if (names.length) throw new Error(`"## ${name}" is no longer in ${BACKLOG_FILE}`);
+      return next;
+    },
+  };
+}
+
+/* the Projects with entries that are none of names: [{project, entries}] */
+function waitingProjects(file, names, canonical) {
+  const { lines, sections } = splitSections(file.replace(/\r\n?/g, '\n'));
+  const waiting = new Map();
+  for (const s of sections) {
+    const project = backlogOwner(headingName(s), names, canonical);
+    if (!project || names.includes(project)) continue;
+    const known = waiting.get(normKey(project)) ?? { project, entries: 0 };
+    known.entries += countEntries(lines.slice(...sectionBody(lines, s)).join('\n'));
+    waiting.set(normKey(project), known);
+  }
+  return [...waiting.values()].filter(w => w.entries);
+}
+
 /* ---------------------------------------------------------------- the lines */
 
 const BULLET_RE = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;

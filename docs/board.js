@@ -110,12 +110,12 @@ function canDecide() {
 
 /* one change of the decisions, with everything that follows from it.
    associations: what to remember for every Report, {field: {key: value}};
-   capture: the Capture lines this step already wrote or took out, {added,
-   removed} */
-async function takeStep(label, change, associations = null, capture = null) {
+   the step has already written: capture, the lines added to that file or
+   taken out, {added, removed}; backlog, where this change takes it back */
+async function takeStep(label, change, associations = null, { capture = null, backlog } = {}) {
   if (!canDecide()) return;
   if (!ev.snapshot) ev.snapshot = NO_SNAPSHOT();
-  steps.push({ ...momentNow(label), capture });
+  steps.push({ ...momentNow(label), capture, backlog });
   undone.length = 0;
   acting(() => {
     reopening(() => {
@@ -272,6 +272,21 @@ const sameReport = file => state.current === file && ev.ready;
 let moving = Promise.resolve();
 const undoStep = () => { moving = moving.then(() => moveInTime(steps, undone)); };
 const redoStep = () => { moving = moving.then(() => moveInTime(undone, steps)); };
+
+/* a step that changes the Backlog waits for those before it and for what is
+   typed there; one that touches none of it happens at once. failed: what the
+   status says when it cannot be done */
+function stepWithBacklog(failed, touches, act) {
+  const file = state.current;
+  const failing = e => setStatus(`${failed}: ${e.message}`);
+  if (!touches && !bl.edits.size) act(file).catch(failing);
+  else {
+    moving = moving.then(async () => {
+      await flushBacklog();
+      if (sameReport(file)) await act(file);
+    }).catch(failing);
+  }
+}
 
 const TOAST_MS = 6000;
 let toastTimer = null;
@@ -578,7 +593,7 @@ async function fillEmpty(typed, project) {
       if (to in (d.time[c.date] ?? {})) setTime(d, c.date, { [to]: d.time[c.date][to] + minutes });
     }
     addBullet(projectIndex(to), text);
-  }, null, { added: lines });
+  }, null, { capture: { added: lines } });
 }
 
 /* takes a Capture entry out of the file, the board and the text */
@@ -607,7 +622,7 @@ async function removeNote(record) {
     if (!(project in (day ?? {}))) return;
     if (day[project] > (record.minutes ?? 0)) day[project] -= record.minutes ?? 0;
     else delete day[project];
-  }, null, { removed: [line] });
+  }, null, { capture: { removed: [line] } });
 }
 
 /* chooses an empty day, or takes it out of the days chosen together */
@@ -742,36 +757,45 @@ function waysFrom(role) {
 }
 const planField = role => $('bfields').querySelector(`textarea[data-role="${role}"]`);
 
+/* the changes that a Project's lines make where they arrive and where they
+   leave, each from the text of the place to its new one */
+const putAll = parts => text => parts.reduce(putLine, text);
+const takeAll = (parts, where, words) => text => parts.reduceRight((rest, part) => {
+  const next = takeLine(rest, part);
+  if (next === null) throw new Error(`"${words ?? lineText(part.block[0])}" is no longer in ${where}`);
+  return next;
+}, text);
+const inBacklog = (who, edit) => file => withBacklogText(file, who, edit(backlogText(file, who)));
+
+/* parts that go into the Backlog; words: the line that names them all */
+function intoBacklog(who, parts, words) {
+  const put = parts.map(bulleted);
+  return { way: 'in', edit: inBacklog(who, putAll(put)), back: inBacklog(who, takeAll(put, BACKLOG_FILE, words)) };
+}
+
 /* moves a line of the chosen Project. pick says which one when its turn has
    come: pressed twice, a key means the next line the second time */
 function moveLine(from, to, pick) {
-  const [file, { name }] = [state.current, heads()[bd.at]];
-  moving = moving.then(async () => {
-    await flushBacklog();
+  const { name } = heads()[bd.at];
+  stepWithBacklog('Not moved', true, async () => {
     const line = pick();
-    if (!line || !sameReport(file) || !backlogShown()) return;
+    if (!line || !backlogShown()) return;
     /* a finished line stays whole: it leaves its headings behind */
     const finished = to === 'this week';
     const parts = finished ? [line] : partsOf(line);
     const index = projectIndex(name);
     const who = backlogOf(name);
-    const moved = parts.map(bulleted);
-    const put = parts => text => parts.reduce(putLine, text);
-    const take = (parts, where) => text => parts.reduceRight((rest, part) => {
-      const next = takeLine(rest, part);
-      if (next === null) throw new Error(`"${lineText(line.block[0])}" is no longer in ${where}`);
-      return next;
-    }, text);
-    const inBacklog = edit => file => withBacklogText(file, who, edit(backlogText(file, who)));
+    const words = lineText(line.block[0]);
     const inUpcoming = edit => report => withField(report, index, 'upcoming', edit);
-    const leaves = from === 'upcoming' ? inUpcoming(take(parts, settings.labels.upcoming)) : report => report;
+    const leaves = from === 'upcoming' ? inUpcoming(takeAll(parts, settings.labels.upcoming, words)) : report => report;
     const arrives = finished ? report => withBullet(report, index, workBullet(line))
-      : to === 'upcoming' ? inUpcoming(put(moved)) : report => report;
+      : to === 'upcoming' ? inUpcoming(putAll(parts.map(bulleted))) : report => report;
+    const outOfBacklog = {
+      way: 'out', edit: inBacklog(who, takeAll(parts, BACKLOG_FILE, words)), back: inBacklog(who, putAll(parts)),
+    };
     await takeStepInBoth(WAYS[to].label, report => arrives(leaves(report)),
-      from === 'backlog' ? { way: 'out', edit: inBacklog(take(parts, BACKLOG_FILE)), back: inBacklog(put(parts)) }
-        : to === 'backlog' ? { way: 'in', edit: inBacklog(put(moved)), back: inBacklog(take(moved, BACKLOG_FILE)) }
-          : null);
-  }).catch(e => setStatus('Not moved: ' + e.message));
+      from === 'backlog' ? outOfBacklog : to === 'backlog' ? intoBacklog(who, parts, words) : null);
+  });
 }
 
 /* the line with the caret, once the moves before it are done */
@@ -1495,7 +1519,10 @@ function renderBoard() {
   $('bstrip').classList.toggle('ask', asking);
   renderFields();
   const estimates = estimateOf({ heads, placed, confirmed: new Set() });
+  /* a Project can get its new name while its tile has the focus */
+  const focused = [...$('bstrip').children].findIndex(tile => tile.querySelector('.bpw') === document.activeElement);
   draw($('bstrip'), stripHtml({ heads, proposals, per }, colors, asked, estimates));
+  if (focused >= 0) $('bstrip').children[focused]?.querySelector('.bpw')?.focus({ preventScroll: true });
   const settled = heads.every(h => h.state === 'confirmed' || h.state === 'malformed');
   const folded = bd.folded ?? settled;
   $('bmain').textContent = settled ? 'Copy email'
@@ -1563,6 +1590,7 @@ const takenName = (name, i = -1) =>
 function followRename(step, old, name) {
   const others = state.files.filter(f => reportWeeks(f) && f !== state.current);
   moving = moving.then(async () => {
+    if (!steps.includes(step)) return;
     const texts = await Promise.all(others.map(f => readFile(f).catch(() => '')));
     const known = Object.entries(ev.aliases).filter(([from]) => from !== normKey(name));
     const used = known.some(([, to]) => normKey(to) === normKey(old)) ||
@@ -1577,7 +1605,8 @@ function followRename(step, old, name) {
 }
 
 /* the name changes wherever the old one stood for the Project: this Report's
-   decisions and what is remembered for the next ones */
+   decisions, what is remembered for the next ones, and from the newest Report
+   on the Backlog */
 function renameProject(i, name) {
   if (!canDecide()) return;
   const taken = takenName(name, i);
@@ -1585,6 +1614,22 @@ function renameProject(i, name) {
     setStatus(`There is already a Project named ${taken}`);
     return;
   }
+  const old = heads()[i].name;
+  const planned = backlogShown() && hasHeading(bl.text ?? '', backlogOf(old));
+  stepWithBacklog('Not renamed', planned, async file => {
+    if (heads()[i]?.name !== old) return;
+    let backlog;
+    if (planned) {
+      backlog = await changeBacklog(headingsRenamed(await readBacklog() ?? '', backlogOf(old), name));
+      if (!sameReport(file)) return;
+    }
+    const kept = takeRename(i, name, backlog);
+    followRename(steps.at(-1), old, name);
+    await kept;
+  });
+}
+
+function takeRename(i, name, backlog) {
   const old = heads()[i].name;
   const known = ev.associations;
   const change = { hints: { [hintKey(old)]: name }, colors: { [name]: known.colors?.[old] } };
@@ -1594,7 +1639,7 @@ function renameProject(i, name) {
     }
   }
   if (old === catchAll()) change.home = { leave: name };
-  takeStep(`${old} is now ${name}`, d => {
+  return takeStep(`${old} is now ${name}`, d => {
     for (const [id, to] of Object.entries(d.assign)) if (to === old) d.assign[id] = name;
     for (const day of Object.values(d.time)) {
       if (old in day) [day[name], day[old]] = [day[old], undefined];
@@ -1611,8 +1656,7 @@ function renameProject(i, name) {
     const { start } = sections[i];
     lines[start] = lines[start].replace(old, () => name);
     setText($('editor'), lines.join('\n'));
-  }, change);
-  followRename(steps.at(-1), old, name);
+  }, change, { backlog });
 }
 
 function addProjectNamed(name) {
@@ -1626,6 +1670,30 @@ function addProjectNamed(name) {
     setText($('editor'), `${text}\n\n${newProjectLines(name).join('\n')}`);
   });
   Object.assign(bd, { at: heads().length - 1, sel: null });
+  /* what was planned for it is why it is back */
+  if (!backlogShown() || !countEntries(backlogText(bl.text ?? '', backlogOf(name)))) return;
+  bd.open.add('backlog');
+  if (bd.markdown) showMarkdown(false);
+  else renderBoard();
+}
+
+/* the Projects that only have planned work, or a new name */
+function openAddMenu() {
+  const askName = () => {
+    const cell = document.createElement('div');
+    $('bstrip').append(cell);
+    typeName(cell, '', addProjectNamed);
+  };
+  const waiting = backlogShown()
+    ? waitingProjects(bl.text ?? '', heads().map(h => h.name), n => resolveAlias(n, ev.aliases)) : [];
+  if (!waiting.length) {
+    askName();
+    return;
+  }
+  popUnder($('bpadd'), [popHead('Waiting in the Backlog'),
+    ...waiting.map(w => popItem(`${w.project} · ${w.entries}`, () => addProjectNamed(w.project),
+      `${w.entries} planned: adds the Project and opens its Backlog`)),
+    popItem('Another name…', askName)]);
 }
 
 function moveProject(i, by) {
@@ -1636,18 +1704,45 @@ function moveProject(i, by) {
   renderBoard();
 }
 
+/* every entry under a Project's Upcoming, in whatever shape its text is */
+function plannedIn({ lines, sections }, i) {
+  const body = lines.slice(sections[i].start + 1, sections[i].end).join('\n');
+  return splitBody(body).filter(([role]) => role === 'upcoming').flatMap(([, text]) => movableEntries(text));
+}
+
 function removeProject(i) {
-  const { lines, sections } = splitSections($('editor').value);
+  if (!canDecide()) return;
+  const now = splitSections($('editor').value);
+  const { lines, sections } = now;
   const { name } = parseHeading(sections[i].name);
+  const planned = plannedIn(now, i).length > 0;
+  const keeps = planned && backlogShown();
   const records = placedEvidence().filter(p => p.project === name).length;
   const home = name === catchAll();
   const left = catchAll(heads().filter((h, at) => at !== i).map(h => h.name));
   const away = home && !left ? Object.keys(ev.snapshot?.decisions.leave ?? {}).length : 0;
-  const losing = [workCount(lines, sections[i]) ? 'its text' : '', records ? plural(records, 'record') : '',
-    away ? `the leave of ${plural(away, 'day')}` : ''].filter(Boolean).join(' and ');
-  if (losing && !confirm(`Remove ${name} from this Report, with ${losing}? ` +
-    'The records wait for another Project, and Undo brings it back.')) return;
-  takeStep(`${name} removed`, d => {
+  const losing = new Intl.ListFormat('en-GB').format([
+    workCount(lines, sections[i]) ? 'its text' : '', planned && !keeps ? `its ${settings.labels.upcoming}` : '',
+    records ? plural(records, 'record') : '', away ? `the leave of ${plural(away, 'day')}` : ''].filter(Boolean));
+  if ((losing || keeps) && !confirm(`Remove ${name} from this Report${losing ? `, with ${losing}` : ''}? ` +
+    (keeps ? `Its ${settings.labels.upcoming} moves to the Backlog. ` : '') +
+    (records ? 'The records wait for another Project, and ' : '') + 'Undo brings it back.')) return;
+  stepWithBacklog('Not removed', keeps, async file => {
+    if (heads()[i]?.name !== name) return;
+    let backlog;
+    if (keeps) {
+      const entries = plannedIn(splitSections($('editor').value), i);
+      backlog = await changeBacklog(intoBacklog(backlogOf(name), entries));
+      if (!sameReport(file)) return;
+    }
+    await takeRemoval(i, home, left, backlog);
+  });
+}
+
+function takeRemoval(i, home, left, backlog) {
+  const { lines, sections } = splitSections($('editor').value);
+  const { name } = parseHeading(sections[i].name);
+  const kept = takeStep(`${name} removed`, d => {
     for (const [id, to] of Object.entries(d.assign)) if (to === name) delete d.assign[id];
     for (const day of Object.values(d.time)) delete day[name];
     delete d.settled[name];
@@ -1655,9 +1750,10 @@ function removeProject(i) {
     setText($('editor'), lines.join('\n'));
     if (home && left) writeLeaveLines({}, d.leave);
     else if (home) d.leave = {};
-  });
+  }, null, { backlog });
   Object.assign(bd, { at: Math.max(0, i - 1), sel: null });
   renderBoard();
+  return kept;
 }
 
 function openProjectMenu(anchor, i) {
@@ -2125,11 +2221,7 @@ function initBoard() {
   fields.addEventListener('paste', pasteImage);
   fields.addEventListener('drop', dropImage);
   $('btoast').lastElementChild.addEventListener('click', undoStep);
-  $('bpadd').addEventListener('click', () => {
-    const cell = document.createElement('div');
-    $('bstrip').append(cell);
-    typeName(cell, '', addProjectNamed);
-  });
+  $('bpadd').addEventListener('click', openAddMenu);
   $('bmore').addEventListener('click', openMenu);
   for (const id of ['bname', 'bmissing']) {
     $(id).addEventListener('click', () => openWeekList().catch(e => setStatus('Week list failed: ' + e.message)));

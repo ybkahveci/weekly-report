@@ -247,6 +247,13 @@ export const leaveOut = (page, text) => recordMenu(page, text, 'Leave it out');
 export const choose = (page, name) => page.locator('#bstrip .bp')
   .filter({ has: page.locator('.bpn', { hasText: name }) }).locator('.bpw').click();
 
+export const tile = (page, name) => page.locator('#bstrip .bp')
+  .filter({ has: page.locator('.bpn', { hasText: new RegExp(`^${name}$`) }) });
+export async function projectMenu(page, name, item) {
+  await tile(page, name).hover();
+  await tile(page, name).locator('.bpmore').click();
+  await page.locator('#bmenu button', { hasText: item }).click();
+}
 export const preview = page => page.frameLocator('#preview');
 
 /* places the caret after the first occurrence of text, in the Markdown */

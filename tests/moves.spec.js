@@ -10,8 +10,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAt, choose, editor, field, listStored, openBacklog, openWeek, openWith, readStored, record, refreshBoard, remembered,
-  strip, summaryJson, writeStored,
+  caretAt, choose, editor, field, listStored, newWeek, openBacklog, openWeek, openWith, projectMenu, readStored, record,
+  refreshBoard, remembered, strip, summaryJson, tile, writeStored,
 } from './helpers.js';
 
 const report = ({ week = 51, upcoming = '- Field test:\n    - Book the range\n- Write the driver\n    - with DMA\n' } = {}) =>
@@ -421,4 +421,190 @@ test('the buttons stand beside their lines, also where a line wraps', async ({ p
     expect(last).toBeGreaterThan(0);
     expect(right).toBeGreaterThanOrEqual(0);
   }
+});
+
+/* ------------------------------------------------------ whole Projects */
+
+const rename = async (page, from, to) => {
+  await projectMenu(page, from, 'Rename');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type(to);
+  await page.keyboard.press('Enter');
+};
+/* answers every question with yes and keeps what was asked */
+const asked = page => {
+  const questions = [];
+  page.on('dialog', d => { questions.push(d.message()); d.accept(); });
+  return questions;
+};
+
+test('a removed Project leaves its Upcoming in the Backlog', async ({ page }) => {
+  await open(page);
+  const questions = asked(page);
+  const before = await files(page);
+  await projectMenu(page, 'Alpha receiver', 'Remove');
+  await expect(tile(page, 'Alpha receiver')).toHaveCount(0);
+  expect(questions).toEqual(['Remove Alpha receiver from this Report, with its text? ' +
+    'Its Upcoming moves to the Backlog. Undo brings it back.']);
+  await expect.poll(() => files(page)).toEqual([
+    '---\nweek: 51\n---\n\n## Others - _ days\n- Weekly meeting\n',
+    plan('- Field test:\n    - Charge the batteries\n    - Pack the masts\n    - Book the range\n- Second prototype\n' +
+      '- Write the driver\n    - with DMA')]);
+  const after = await files(page);
+  await page.keyboard.press('Control+z');
+  await expect(upcoming(page)).toHaveValue(/Book the range/);
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual(before);
+  await page.keyboard.press('Control+y');
+  await expect(tile(page, 'Alpha receiver')).toHaveCount(0);
+  await expect.poll(() => files(page)).toEqual(after);
+});
+
+test('an Upcoming in any shape goes to the Backlog with its Project', async ({ page }) => {
+  await open(page, {
+    [REPORT]: '---\nweek: 51\n---\n\n## Beta - _ days\nUpcoming: Paint it\n\nStatus:\n- Ongoing\n\nUpcoming:\n\n' +
+      '- \n- Sell it\n\n## Others - _ days\n- Weekly meeting\n',
+  });
+  const questions = asked(page);
+  await projectMenu(page, 'Beta', 'Remove');
+  await expect(tile(page, 'Beta')).toHaveCount(0);
+  expect(questions).toEqual(['Remove Beta from this Report? Its Upcoming moves to the Backlog. Undo brings it back.']);
+  await expect.poll(async () => (await files(page))[1]).toBe(`${plan()}\n## Beta\n\n- Paint it\n- Sell it\n`);
+});
+
+test('a Project stays when the Backlog cannot take its Upcoming', async ({ page }) => {
+  await open(page);
+  asked(page);
+  const before = await files(page);
+  await refuse(page, 'backlog.md');
+  await projectMenu(page, 'Alpha receiver', 'Remove');
+  await expect(status(page)).toHaveText('Not removed: the disk is full');
+  await expect(tile(page, 'Alpha receiver')).toBeVisible();
+  expect(await files(page)).toEqual(before);
+});
+
+test('in an older Report the question names the Upcoming that would be lost', async ({ page }) => {
+  await open(page, { '2026-W50.md': report({ week: 50 }).replace('- Bench work', '- ') });
+  await openWeek(page, 50);
+  const questions = asked(page);
+  await projectMenu(page, 'Alpha receiver', 'Remove');
+  await expect(tile(page, 'Alpha receiver')).toHaveCount(0);
+  expect(questions).toEqual(['Remove Alpha receiver from this Report, with its Upcoming? Undo brings it back.']);
+  expect((await files(page))[1]).toBe(plan());
+});
+
+test('+ offers the Projects that have entries and are not in the Report', async ({ page }) => {
+  const file = `${plan()}\n## Gamma - 2 days\n- Order parts\n- Paint it\n\n## Delta\n\n## gamma\n- Sell it\n\n## Old name\n- Once more\n`;
+  await open(page, {
+    'backlog.md': file,
+    '.project-aliases.json': JSON.stringify({ 'old name': 'New name' }),
+  });
+  const before = await files(page);
+  await page.click('#bpadd');
+  await expect(page.locator('#bmenu button')).toHaveText(['Gamma · 3', 'New name · 1', 'Another name…']);
+  await page.locator('#bmenu button', { hasText: 'Gamma' }).click();
+  await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Gamma');
+  await expect(backlog(page)).toHaveValue('- Order parts\n- Paint it\n- Sell it');
+  expect((await files(page))[1]).toBe(file);
+  await moveUp(page, 'Paint it');
+  await expect(upcoming(page)).toHaveValue('- Paint it');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(tile(page, 'Gamma')).toHaveCount(0);
+  expect(await files(page)).toEqual(before);
+
+  /* its Backlog opens although it was folded and the Markdown was shown */
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('b');
+  await page.locator('#bviews button', { hasText: 'Markdown' }).click();
+  await page.click('#bpadd');
+  await page.locator('#bmenu button', { hasText: 'New name' }).click();
+  await expect(backlog(page)).toHaveValue('- Once more');
+
+  await page.click('#bpadd');
+  await page.locator('#bmenu button', { hasText: 'Another name' }).click();
+  await page.keyboard.type('Epsilon');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Epsilon');
+});
+
+test('+ asks for the name at once when there is nothing to offer', async ({ page }) => {
+  await open(page, { '2026-W50.md': report({ week: 50 }), 'backlog.md': `${plan()}\n## Gamma\n- \n` });
+  await page.click('#bpadd');
+  await expect(page.locator('.bpname')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await writeStored(page, { 'backlog.md': `${plan()}\n## Gamma\n- Order parts\n` });
+  await openWeek(page, 50);
+  await page.click('#bpadd');
+  await expect(page.locator('.bpname')).toBeFocused();
+});
+
+test('a renamed Project keeps its entries', async ({ page }) => {
+  const file = `Mine.\n\n${plan().replace('## Alpha receiver', '## alpha receiver - 3 days')}`;
+  await open(page, { 'backlog.md': file });
+  const before = await files(page);
+  await backlog(page).fill(`${PLANNED}\n- Typed just now`);
+  await rename(page, 'Alpha receiver', 'Beta');
+  await expect(tile(page, 'Beta')).toBeVisible();
+  await expect(tile(page, 'Beta').locator('.bpw')).toBeFocused();
+  await expect(backlog(page)).toHaveValue(`${PLANNED}\n- Typed just now`);
+  await expect.poll(() => files(page)).toEqual([
+    report().replace('Alpha receiver', 'Beta'),
+    file.replace('alpha receiver', 'Beta').replace(PLANNED, `${PLANNED}\n- Typed just now`)]);
+  await page.keyboard.press('Control+z');
+  await expect(tile(page, 'Alpha receiver')).toBeVisible();
+  await expect(backlog(page)).toHaveValue(`${PLANNED}\n- Typed just now`);
+  await page.keyboard.press('Control+z');
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual(before);
+});
+
+test('a renamed Project keeps its entries when the new name has some already', async ({ page }) => {
+  const file = `## Beta\n- Of old\n\n${plan()}`;
+  await open(page, { 'backlog.md': file });
+  await rename(page, 'Alpha receiver', 'Beta');
+  await expect(backlog(page)).toHaveValue(`- Of old\n${PLANNED}`);
+  await expect.poll(async () => (await files(page))[1]).toBe(file.replace('Alpha receiver', 'Beta'));
+  /* by hand, before Undo: only the heading that was renamed gets its name back */
+  await writeStored(page, { 'backlog.md': file.replace('Alpha receiver', 'Beta').replace('- Of old', '- Of old\n- By hand') });
+  await page.keyboard.press('Control+z');
+  await expect(tile(page, 'Alpha receiver')).toBeVisible();
+  await expect(backlog(page)).toHaveValue(PLANNED);
+  expect(await files(page)).toEqual([report(), file.replace('- Of old', '- Of old\n- By hand')]);
+  await page.keyboard.press('Control+y');
+  await expect(backlog(page)).toHaveValue(`- Of old\n- By hand\n${PLANNED}`);
+});
+
+test('in an older Report a new name leaves the Backlog alone', async ({ page }) => {
+  await open(page, { '2026-W50.md': report({ week: 50 }) });
+  await openWeek(page, 50);
+  await rename(page, 'Alpha receiver', 'Beta');
+  await expect(tile(page, 'Beta')).toBeVisible();
+  expect((await files(page))[1]).toBe(plan());
+});
+
+test('a Project whose Backlog waits for a choice is neither removed nor renamed', async ({ page }) => {
+  await open(page);
+  asked(page);
+  await backlog(page).fill('- Mine');
+  await writeStored(page, { 'backlog.md': plan('- Theirs') });
+  await rename(page, 'Alpha receiver', 'Beta');
+  await expect(status(page)).toHaveText('Not renamed: choose which Backlog of Alpha receiver stays first');
+  await projectMenu(page, 'Alpha receiver', 'Remove');
+  await expect(status(page)).toHaveText('Not removed: choose which Backlog of Alpha receiver stays first');
+  await expect(tile(page, 'Alpha receiver')).toBeVisible();
+  expect(await readStored(page, REPORT)).toBe(report());
+  await page.click('[data-plan="mine"]');
+  await expect.poll(() => readStored(page, 'backlog.md')).toBe(plan('- Mine'));
+});
+
+test('a new week takes over no Project because of its entries', async ({ page }) => {
+  await open(page, { 'backlog.md': `${plan()}\n## Gamma\n- Order parts\n` });
+  await newWeek(page);
+  await page.fill('#wk-first', '52');
+  await page.click('#wk-create');
+  await expect(page.locator('#bname')).toHaveText('Week 52');
+  expect((await strip(page)).map(p => p[0])).toEqual(['Alpha receiver', 'Others']);
+  await openBacklog(page);
+  await expect(backlog(page)).toHaveValue(PLANNED);
 });

@@ -220,7 +220,13 @@ editor reads it again before it writes and when you come back to the tab,
 and changes only the Project you write in. When the same Project's text
 changed in both places, you choose which one stays.
 
-The Backlog shows in the newest Report only; older ones leave it alone.
+Planned work outlasts its Project. Removing one moves its Upcoming to the
+Backlog, renaming one renames its heading there, and the `+` beside the
+Projects offers those that have entries but are not in the Report. New week
+adds none by itself.
+
+The Backlog shows in the newest Report only; older ones leave it alone, so
+removing a Project there loses its Upcoming, and asks you first.
 
 ## Agent prompt
 

@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, boardMenu, editor, field, openBoardWith, openWeek, preview, readStored, refreshBoard,
-  remembered, strip, summaryJson,
+  block, blocks, boardMenu, editor, field, openBoardWith, openWeek, preview, projectMenu as act, readStored,
+  refreshBoard, remembered, strip, summaryJson, tile,
 } from './helpers.js';
 
 const report = (week, names) => `---\nweek: ${week}\n---\n\n${names.map(n =>
@@ -21,13 +21,7 @@ const FILES = {
     commit('alpha', '08', 'a0a0a0a'), commit('alpha', '15', 'a1a1a1a'), commit('beta', '15', 'b1b1b1b')] }),
   '.weekly-report/associations.json': remembered({ alpha: 'Alpha', beta: 'Beta' }),
 };
-const tile = (page, name) => page.locator('#bstrip .bp').filter({ has: page.locator('.bpn', { hasText: new RegExp(`^${name}$`) }) });
 const names = async page => (await strip(page)).map(p => p[0]);
-async function act(page, name, item) {
-  await tile(page, name).hover();
-  await tile(page, name).locator('.bpmore').click();
-  await page.locator('#bmenu button', { hasText: item }).click();
-}
 
 test.beforeEach(async ({ page }) => { await openBoardWith(page, FILES); });
 
