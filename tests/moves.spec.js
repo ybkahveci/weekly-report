@@ -10,47 +10,17 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAt, choose, editor, field, listStored, newWeek, openBacklog, openWeek, openWith, projectMenu, readStored, record,
+  caretAt, choose, editor, field, listStored, newWeek, openBacklog, openWeek, projectMenu, readStored, record,
   refreshBoard, remembered, strip, summaryJson, tile, writeStored,
 } from './helpers.js';
+import {
+  PLANNED, REPORT, backlog, beside, files, finish, moveUp, open, plan, putOff, refuse, rename, report, status, upcoming,
+  ways,
+} from './plans.js';
 
-const report = ({ week = 51, upcoming = '- Field test:\n    - Book the range\n- Write the driver\n    - with DMA\n' } = {}) =>
-  `---\nweek: ${week}\n---\n\n## Alpha receiver - _ days\nThis week:\n- Bench work\n\nStatus:\n- Ongoing\n\nUpcoming:\n${upcoming}
-## Others - _ days\n- Weekly meeting\n`;
-const PLANNED = '- Field test:\n    - Charge the batteries\n    - Pack the masts\n- Second prototype';
-const plan = (text = PLANNED) => `## Alpha receiver\n\n${text}\n\n## Others\n\n- Order shelves\n`;
-const REPORT = '2026-W51.md';
-const FILES = { [REPORT]: report(), 'backlog.md': plan() };
-const status = page => page.locator('#status');
-const upcoming = page => field(page, 'upcoming');
-const backlog = page => field(page, 'backlog');
-const ways = (page, role) => page.locator(`.bfa:has(textarea[data-role="${role}"]) button`);
-/* a button beside a line, found by what it does and the line's words */
-const beside = (page, role, does, text) =>
-  page.locator(`.bfa:has(textarea[data-role="${role}"]) button[aria-label^="${does}"][aria-label$=": ${text}"]`);
-const putOff = (page, text) => beside(page, 'upcoming', 'Put it off', text).click();
-const moveUp = (page, text) => beside(page, 'backlog', 'Move it up', text).click();
-const finish = (page, role, text) => beside(page, role, 'Finished', text).click();
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-21T09:30:00Z'));
 });
-/* both files, once nothing waits to be written */
-async function files(page) {
-  await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
-  return [await readStored(page, REPORT), await readStored(page, 'backlog.md')];
-}
-async function open(page, more = {}) {
-  await openWith(page, { ...FILES, ...more });
-  await openBacklog(page);
-}
-/* the folder refuses to write one file until told otherwise */
-const refuse = (page, name) => page.evaluate(name => {
-  const original = window.realWritable ??= FileSystemFileHandle.prototype.createWritable;
-  FileSystemFileHandle.prototype.createWritable = async function (...args) {
-    if (this.name === name) throw new Error('the disk is full');
-    return original.apply(this, args);
-  };
-}, name);
 
 test('one nested line moves alone, and its heading stands on both sides', async ({ page }) => {
   await open(page);
@@ -442,12 +412,6 @@ test('the buttons stand beside their lines, also where a line wraps', async ({ p
 
 /* ------------------------------------------------------ whole Projects */
 
-const rename = async (page, from, to) => {
-  await projectMenu(page, from, 'Rename');
-  await page.keyboard.press('Control+a');
-  await page.keyboard.type(to);
-  await page.keyboard.press('Enter');
-};
 /* answers every question with yes and keeps what was asked */
 const asked = page => {
   const questions = [];

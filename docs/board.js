@@ -526,15 +526,20 @@ function withBullet(report, index, bullet) {
   const { lines, sections } = splitSections(report);
   const { first, last, labelled } = workLines(lines, sections[index]);
   const mine = lines.slice(first, last);
-  const words = line => line.replace(/^\s*[-*+]\s+/, '').trim().toLowerCase();
-  if (bullet.length === 1 && mine.some(l => words(l) === words(bullet[0]))) return report;
   const blank = mine.findIndex(l => EMPTY_BULLET_RE.test(l));
   if (blank >= 0) lines.splice(first + blank, 1, ...bullet);
   else if (labelled) lines.splice(first + mine.findLastIndex(l => l.trim()) + 1, 0, ...bullet);
   else lines.splice(first, 0, `${settings.labels['this week']}:`, ...bullet, '');
   return lines.join('\n');
 }
-const addBullet = (index, text) => setText($('editor'), withBullet($('editor').value, index, [`- ${text}`]));
+/* a record whose words are there already adds none */
+function addBullet(index, text) {
+  const ed = $('editor');
+  const { lines, sections } = splitSections(ed.value);
+  const { first, last } = workLines(lines, sections[index]);
+  const words = lines.slice(first, last).map(l => l.replace(/^\s*[-*+]\s+/, '').trim().toLowerCase());
+  if (!words.includes(text.toLowerCase())) setText(ed, withBullet(ed.value, index, [`- ${text}`]));
+}
 
 function removeBullet(index, text) {
   const { lines, sections } = splitSections($('editor').value);
@@ -768,8 +773,8 @@ const planField = role => $('bfields').querySelector(`textarea[data-role="${role
 /* the changes that a Project's lines make where they arrive and where they
    leave, each from the text of the place to its new one */
 const putAll = parts => text => parts.reduce(putLine, text);
-const takeAll = (parts, where, words) => text => parts.reduceRight((rest, part) => {
-  const next = takeLine(rest, part);
+const takeAll = (parts, where, words, entries = []) => text => parts.reduceRight((rest, part) => {
+  const next = takeLine(rest, part, entries);
   if (next === null) throw new Error(`"${words ?? lineText(part.block[0])}" is no longer in ${where}`);
   return next;
 }, text);
@@ -778,7 +783,16 @@ const inBacklog = (who, edit) => file => withBacklogText(file, who, edit(backlog
 /* parts that go into the Backlog; words: the line that names them all */
 function intoBacklog(who, parts, words) {
   const put = parts.map(bulleted);
-  return { way: 'in', edit: inBacklog(who, putAll(put)), back: inBacklog(who, takeAll(put, BACKLOG_FILE, words)) };
+  /* an entry that gets lines under it is one again without them */
+  let entries = [];
+  return {
+    way: 'in',
+    edit: inBacklog(who, text => {
+      entries = entryKeys(text);
+      return putAll(put)(text);
+    }),
+    back: inBacklog(who, text => takeAll(put, BACKLOG_FILE, words, entries)(text)),
+  };
 }
 
 /* moves a line of the chosen Project. pick says which one when its turn has
@@ -796,8 +810,9 @@ function moveLine(from, to, pick) {
     const words = lineText(line.block[0]);
     const inUpcoming = edit => report => withField(report, index, 'upcoming', edit);
     const leaves = from === 'upcoming' ? inUpcoming(takeAll(parts, settings.labels.upcoming, words)) : report => report;
-    const arrives = finished ? report => withBullet(report, index, workBullet(line))
-      : to === 'upcoming' ? inUpcoming(putAll(parts.map(bulleted))) : report => report;
+    const arrives = finished ? report => withBullet(report, index, withoutLabels(workBullet(line)))
+      : to === 'upcoming' ? inUpcoming(putAll(parts.map(bulleted).map(({ headings, block }) =>
+        ({ headings: headings.map(withoutLabels), block: withoutLabels(block) })))) : report => report;
     const outOfBacklog = {
       way: 'out', edit: inBacklog(who, takeAll(parts, BACKLOG_FILE, words)), back: inBacklog(who, putAll(parts)),
     };

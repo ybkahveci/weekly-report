@@ -187,9 +187,18 @@ function movableEntries(text) {
 const partsOf = ({ headings, block, start }) => movableEntries(block.join('\n')).map(part =>
   ({ headings: [...headings, ...part.headings], block: part.block, start: start + part.start }));
 
-/* the text without a line, and without the headings that lose their last one;
-   null when the line is not in it */
-function takeLine(text, line) {
+/* an item's own lines and those of its headings, to find it again */
+const itemKey = (lines, item) =>
+  [...movable(lines, item).headings, lines.slice(item.start, item.own)].map(headingKey).join('\n\n');
+const entryKeys = text => {
+  const items = planItems(text);
+  return items.filter(i => isEntry(items, i)).map(i => itemKey(text.split('\n'), i));
+};
+
+/* the text without a line, and without the headings that lose their last one,
+   except those that were entries before: their keys; null when the line is
+   not in it */
+function takeLine(text, line, entries = []) {
   const lines = text.split('\n');
   const items = planItems(text);
   const written = expandTabs(line.block.join('\n'));
@@ -201,7 +210,8 @@ function takeLine(text, line) {
   });
   let gone = same.find(i => i.start === line.start) ?? same.at(-1);
   if (!gone) return null;
-  while (gone.parent && nestedUnder(items, gone.parent).every(i => i === gone || i.empty)) gone = gone.parent;
+  const alone = i => nestedUnder(items, i.parent).every(other => other === i || other.empty);
+  while (gone.parent && alone(gone) && !entries.includes(itemKey(lines, gone.parent))) gone = gone.parent;
   const { start } = gone;
   lines.splice(start, gone.end - start);
   /* the blank lines around it become one, or none at an end */
@@ -239,4 +249,13 @@ const bulletFirst = ([first, ...rest]) =>
   [BULLET_RE.test(first) || FENCE_RE.test(first) ? first : `- ${first}`, ...rest];
 /* what was finished joins the week's bullets, whatever its own was */
 const workBullet = ({ block: [first, ...rest] }) => [FENCE_RE.test(first) ? first : `- ${lineText(first)}`, ...rest];
+/* in a Report a line such as "Status: waits" starts a section, unless it is a
+   bullet */
+function withoutLabels(lines) {
+  let fence = false;
+  return lines.map(line => {
+    if (FENCE_RE.test(line)) fence = !fence;
+    return fence || LIST_RE.test(line) || !LABEL_RE.test(line.trim()) ? line : line.replace(/\S/, first => `- ${first}`);
+  });
+}
 const bulleted = ({ headings, block }) => ({ headings: headings.map(bulletFirst), block: bulletFirst(block) });
