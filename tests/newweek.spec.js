@@ -7,7 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  editor, expectOpen, field, listStored, newWeek, openFile, openWith, readStored, renameReport, strip, writeStored,
+  editor, expectOpen, failWrite, field, holdRead, holdWrite, listStored, newWeek, openFile, openWith, readStored,
+  renameReport, strip, writeStored,
 } from './helpers.js';
 
 const W40 = `---
@@ -172,6 +173,37 @@ test('a Report synced in while the dialog is open blocks Create', async ({ page 
   await expect(page.locator('#status'))
     .toHaveText('New week failed: week 41 is already covered by 2026-W41-42.md');
   expect(await listStored(page)).toEqual(['2026-W40.md', '2026-W41-42.md']);
+});
+
+for (const [when, hold, file] of [['last one is read', holdRead, '2026-W40.md'], ['Draft is written', holdWrite, '2026-W41.md']]) {
+  test(`a Report synced in while the ${when} is not replaced by the Draft`, async ({ page }) => {
+    await page.clock.setFixedTime(THU_W41);
+    await openWith(page, { '2026-W40.md': W40 });
+    await newWeek(page);
+    await page.fill('#wk-first', '41');
+    const resume = await hold(page, file);
+    await create(page).click();
+    await page.waitForFunction(() => window.letRead ?? window.letWrite);
+    const theirs = W42.replace('week: 42', 'week: 41');
+    await writeStored(page, { '2026-W41.md': theirs });
+    await resume();
+    await expect(page.locator('#status')).toHaveText(/^New week failed: .*2026-W41\.md/);
+    expect(await readStored(page, '2026-W41.md')).toBe(theirs);
+    await expectOpen(page, '2026-W40.md');
+    await openFile(page, '2026-W41.md');
+    await expect(editor(page)).toHaveValue(theirs);
+  });
+}
+
+test('a Draft that cannot be written leaves its week free', async ({ page }) => {
+  await page.clock.setFixedTime(THU_W41);
+  await openWith(page, { '2026-W40.md': W40 });
+  await failWrite(page, '2026-W41.md');
+  await newWeek(page);
+  await page.fill('#wk-first', '41');
+  await create(page).click();
+  await expect(page.locator('#status')).toHaveText('New week failed: disk full');
+  expect(await listStored(page)).toEqual(['2026-W40.md']);
 });
 
 test('Rename refuses a Report name whose weeks are covered', async ({ page }) => {

@@ -893,14 +893,13 @@ function nearestEarlier(files, period) {
 
 async function createReport(period) {
   await flushAll();
-  const files = await listFiles();
-  const previous = nearestEarlier(files, period);
+  const previous = nearestEarlier(await listFiles(), period);
   const name = periodFile(period);
+  const draft = scaffold(previous ? await readFile(previous) : null, periodLabel(period));
   /* a sync may have added a covering Report since the dialog looked */
-  const clash = coverageClash(files, period);
+  const clash = coverageClash(await listFiles(), period);
   if (clash) throw new Error(clash);
-  await writeFile(name, scaffold(previous ? await readFile(previous) : null,
-    periodLabel(period)));
+  await createFile(name, draft);
   await loadList(name);
   /* the first Project's work section, so typing starts there */
   const at = $('editor').value.indexOf('\n- \n');
@@ -956,7 +955,7 @@ function highlightMd(text) {
    section labels, labels spelled as in Settings, "-" bullets indented by
    INDENT per level, no runs of blank lines. Fenced code is left as is. */
 function tidyReport(text) {
-  text = text.replace(/\r\n?/g, '\n');
+  text = toLf(text);
   const src = text.split('\n');
   const front = [];
   let start = 0;
@@ -1611,9 +1610,10 @@ async function listFiles() {
 async function readFile(name) {
   return (await (await state.dir.getFileHandle(name)).getFile()).text();
 }
+const toLf = text => text.replace(/\r\n?/g, '\n');
 /* the editor holds LF only, so the open Report is compared in LF too */
 async function readReport(name) {
-  return (await readFile(name)).replace(/\r\n?/g, '\n');
+  return toLf(await readFile(name));
 }
 async function writeFile(name, content) {
   const fh = await state.dir.getFileHandle(name, { create: true });
@@ -1638,6 +1638,52 @@ async function readIfThere(path) {
     if (e.name === 'NotFoundError') return null;
     throw new Error(`${path} cannot be read: try again once it is synced`, { cause: e });
   }
+}
+const REWRITE_TRIES = 5;
+/* Writes what change makes of a file, and starts over when someone else wrote
+   to it meanwhile, so that nothing of theirs is lost. change: from the file's
+   text to {text}, both null for no file, with whatever else it tells; what it
+   made of the text that was replaced is returned */
+async function rewriteFile(name, change) {
+  for (let left = REWRITE_TRIES; left; left--) {
+    const was = await readIfThere(name);
+    const made = change(was);
+    if (made.text === was) return made;
+    if (made.text === null) {
+      await state.dir.removeEntry(name);
+      return made;
+    }
+    let w;
+    try {
+      w = await (await state.dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(made.text);
+      if ((await readIfThere(name) ?? '') === (was ?? '')) {
+        await w.close();
+        return made;
+      }
+      await w.abort();
+    } catch (e) {
+      await w?.abort().catch(() => {});
+      /* the empty one made to write into */
+      if (was === null && await readIfThere(name).catch(() => null) === '') await state.dir.removeEntry(name).catch(() => {});
+      throw e;
+    }
+  }
+  throw new Error(`${name} keeps changing`);
+}
+/* never in place of a file that a sync brings meanwhile */
+const createFile = (name, text) => rewriteFile(name, was => {
+  if (was !== null) throw new Error(`${name} has just appeared in the folder`);
+  return { text };
+});
+/* the open Report, over the text it is known to have; false when it has
+   another by now, which stays */
+async function writeReport(text, over) {
+  const { mine } = await rewriteFile(state.current, was => {
+    const mine = was !== null && [over, text].includes(toLf(was));
+    return { text: mine ? text : was, mine };
+  });
+  return mine;
 }
 /* for a file that is written again with what was read */
 async function readJsonToChange(path, fallback) {
@@ -1879,12 +1925,14 @@ function setPreviewZoom(z) {
 async function save() {
   if (!state.current) return true;
   const saved = await diskTurn(async () => {
-    if (await compareWithDisk() !== 'same') return false;
-    const text = $('editor').value;
-    await writeFile(state.current, text);
-    state.base = text;
-    markSaved(text, 'Saved');
-    return true;
+    while (await compareWithDisk() === 'same') {
+      const text = $('editor').value;
+      if (!await writeReport(text, state.base)) continue;
+      state.base = text;
+      markSaved(text, 'Saved');
+      return true;
+    }
+    return false;
   });
   if (saved) await refresh().catch(e => setStatus('Saved, but the Email cannot be shown: ' + e.message));
   return saved;
@@ -2049,7 +2097,7 @@ async function resolveConflict(useDisk) {
     return;
   }
   const mine = $('editor').value;
-  await writeFile(state.current, mine);
+  if (!await writeReport(mine, text)) return resolveConflict(useDisk);
   state.base = mine;
   clearDisk();
   markSaved(mine, 'Saved my text');
@@ -2103,30 +2151,26 @@ const bl = { text: undefined, edits: new Map(), timer: null };
 
 const readBacklog = () => readIfThere(BACKLOG_FILE);
 
-async function writeBacklog(text) {
-  if (text === null) await state.dir.removeEntry(BACKLOG_FILE);
-  else await writeFile(BACKLOG_FILE, text);
-  bl.text = text;
-}
-
 /* reads the file again and writes what was typed into it, except where the
    same Project's text changed there as well */
 const syncBacklog = () => inTurn(async () => {
   clearTimeout(bl.timer);
-  bl.text = await readBacklog();
-  let next = bl.text ?? '';
-  const written = [];
-  for (const [key, edit] of bl.edits) {
-    const theirs = backlogText(next, edit.who);
-    edit.theirs = null;
-    if (theirs === edit.mine) bl.edits.delete(key);
-    else if (theirs === edit.base) {
-      next = withBacklogText(next, edit.who, edit.mine);
-      written.push([key, edit, edit.mine]);
-    } else edit.theirs = theirs;
-  }
-  if (!written.length) return;
-  await writeBacklog(next);
+  const { text, written } = await rewriteFile(BACKLOG_FILE, was => {
+    bl.text = was;
+    let next = was ?? '';
+    const written = [];
+    for (const [key, edit] of bl.edits) {
+      const theirs = backlogText(next, edit.who);
+      edit.theirs = null;
+      if (theirs === edit.mine) bl.edits.delete(key);
+      else if (theirs === edit.base) {
+        next = withBacklogText(next, edit.who, edit.mine);
+        written.push([key, edit, edit.mine]);
+      } else edit.theirs = theirs;
+    }
+    return { text: written.length ? next : was, written };
+  });
+  bl.text = text;
   for (const [key, edit, mine] of written) {
     if (edit.mine === mine) bl.edits.delete(key);
     else edit.base = mine;
@@ -2183,12 +2227,13 @@ function changedBacklog({ edit, was }, text) {
 
 /* returns the change that takes this one back */
 const changeBacklog = change => inTurn(async () => {
-  bl.text = await readBacklog();
-  const before = bl.text;
-  const now = changedBacklog(change, before);
-  if (now !== before) await writeBacklog(now);
+  const { text, before } = await rewriteFile(BACKLOG_FILE, was => {
+    bl.text = was;
+    return { text: changedBacklog(change, was), before: was };
+  });
+  bl.text = text;
   return {
-    edit: change.back, back: change.edit, way: { in: 'out', out: 'in' }[change.way], was: { now, before },
+    edit: change.back, back: change.edit, way: { in: 'out', out: 'in' }[change.way], was: { now: text, before },
   };
 });
 
@@ -3026,8 +3071,8 @@ async function moveReport(from, to) {
   const week = weeks && weekFieldProblem(to, parseReport(state.base).meta.week) ? periodLabel(weeks) : null;
   const renamed = text => (week ? withWeekField(text, week) : text);
   const decisions = await readIfThere(snapshotPath(from));
+  await createFile(to, renamed(state.base));
   try {
-    await writeFile(to, renamed(state.base));
     if (decisions !== null) await writePath(snapshotPath(to), decisions);
     /* a deleted Report can have left its own there */
     else await removePath(snapshotPath(to)).catch(() => {});
@@ -3639,9 +3684,7 @@ function parseSnapshot(text) {
    next one is added, at the line it had or at the end, without a next one the
    line is taken out. Returns {done, entries}: the same changes with each line
    as it was in the file and where, which taken back restore it, and the entry
-   each next is, or null. If a line is gone, the file stays as it is; if the
-   capture command added one meanwhile, it is read again */
-const CAPTURE_TRIES = 5;
+   each next is, or null. If a line is gone, the file stays as it is */
 const plainLine = line => line.trim().split(/\s+/).join(' ');
 function changedLines(text, pairs) {
   const lines = text.split('\n');
@@ -3666,31 +3709,13 @@ function changedLines(text, pairs) {
   return { text: lines.join('\n'), done };
 }
 const changeCapture = pairs => inTurn(async () => {
-  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: pairs.every(([line]) => line === null) });
-  for (let left = CAPTURE_TRIES; ; left--) {
-    const file = await handle.getFile();
-    const { text, done } = changedLines(await file.text(), pairs);
-    const w = await handle.createWritable();
-    try {
-      await w.write(text);
-      const now = await handle.getFile();
-      if (now.size !== file.size || now.lastModified !== file.lastModified) {
-        if (!left) throw new Error(`${CAPTURE_FILE} keeps changing`);
-        await w.abort();
-        continue;
-      }
-      await w.close();
-    } catch (e) {
-      await w.abort().catch(() => {});
-      throw e;
-    }
-    /* of equal lines the last is the new one: they are told apart by number */
-    const { entries } = parseCapture(text);
-    return { done, entries: pairs.map(([, next]) => {
-      const at = next === null ? -1 : entries.findLastIndex(e => captureLine(e) === plainLine(next));
-      return at < 0 ? null : entries.splice(at, 1)[0];
-    }) };
-  }
+  const { text, done } = await rewriteFile(CAPTURE_FILE, was => changedLines(was ?? '', pairs));
+  /* of equal lines the last is the new one: they are told apart by number */
+  const { entries } = parseCapture(text);
+  return { done, entries: pairs.map(([, next]) => {
+    const at = next === null ? -1 : entries.findLastIndex(e => captureLine(e) === plainLine(next));
+    return at < 0 ? null : entries.splice(at, 1)[0];
+  }) };
 });
 
 let loads = 0;

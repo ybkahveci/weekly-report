@@ -9,7 +9,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAt, choose, editor, field, listStored, newWeek, openWeek, projectMenu, readStored, removeStored, showText, tile,
+  caretAt, choose, editor, field, holdWrite, listStored, newWeek, openWeek, projectMenu, readStored, removeStored, showText, tile,
   writeStored,
 } from './helpers.js';
 import {
@@ -240,6 +240,59 @@ test('typing in the Report after a move is a step of its own', async ({ page }) 
 });
 
 /* ------------------------------------------- leaving with text unsaved */
+
+/* ------------------------------------------- another machine meanwhile */
+
+const THEIRS = '- Plan from the other machine\n';
+for (const [what, act, mine] of [
+  ['typed', async page => {
+    await caretAt(backlog(page), 'Second prototype');
+    await page.keyboard.type(' in May');
+  }, '- Second prototype in May'],
+  ['put off', page => putOff(page, 'Book the range'), '- Book the range'],
+  ['finished', page => finish(page, 'backlog', 'Second prototype'), null],
+]) {
+  test(`a line synced for another Project stays beside what is ${what}`, async ({ page }) => {
+    await open(page);
+    const resume = await holdWrite(page, 'backlog.md');
+    await act(page);
+    await page.waitForFunction(() => window.letWrite);
+    await writeStored(page, { 'backlog.md': plan() + THEIRS });
+    await resume();
+    const [, planned] = await files(page);
+    expect(planned).toContain(`- Order shelves\n${THEIRS}`);
+    if (mine) expect(planned).toContain(mine);
+    else expect(planned).not.toContain('Second prototype');
+  });
+}
+
+test('Undo of a move keeps a line synced while it is written', async ({ page }) => {
+  await open(page);
+  await putOff(page, 'Book the range');
+  await files(page);
+  const resume = await holdWrite(page, 'backlog.md');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => window.letWrite);
+  await writeStored(page, { 'backlog.md': await readStored(page, 'backlog.md') + THEIRS });
+  await resume();
+  const [week, planned] = await files(page);
+  expect(week).toBe(report());
+  expect(planned).toBe(plan() + THEIRS);
+});
+
+test('what is synced for the same Project while the Backlog is written is a choice', async ({ page }) => {
+  await open(page);
+  const resume = await holdWrite(page, 'backlog.md');
+  await caretAt(backlog(page), 'Second prototype');
+  await page.keyboard.type(' in May');
+  await page.waitForFunction(() => window.letWrite);
+  const theirs = plan(`${PLANNED} in June`);
+  await writeStored(page, { 'backlog.md': theirs });
+  await resume();
+  await expect(page.locator('.bldisk')).toBeVisible();
+  await expect(backlog(page)).toHaveValue(`${PLANNED} in May`);
+  expect(await readStored(page, 'backlog.md')).toBe(theirs);
+});
 
 test('leaving the page asks while the Backlog is not saved', async ({ page }) => {
   await open(page);
