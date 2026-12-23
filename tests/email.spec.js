@@ -337,3 +337,40 @@ test('edits are saved to the Report and survive reopening', async ({ page }) => 
   await reload(page);
   await expect(editor(page)).toHaveValue(/- Reviewed a design/);
 });
+
+/* ------------------------------------------- nothing leaves unseen */
+
+const status = page => page.locator('#status');
+
+test('a code block shown inside a longer one hides no Project', async ({ page }) => {
+  const sample = '````markdown\n```c\n## Not a Project - 5 days\n  int x;  \n```\n````';
+  await openWith(page, {
+    '2026-W50.md': `---\nweek: 50\n---\n\n## Alpha - 4 days\nThis week:\n- Wrote the guide\n\n${sample}\n\n## Beta - ~1 day\n- Parser\n`,
+  });
+  expect(await strip(page)).toEqual([['Alpha', '4'], ['Beta', '1']]);
+  await copyEmail(page);
+  await expect(status(page)).toHaveText(/^Not copied: Beta/);
+  await showText(page);
+  await page.click('#toolbar [data-act="tidy"]');
+  await expect(status(page)).toHaveText(/^(Tidied|Already tidy|Saved)/);
+  await expect(editor(page)).toHaveValue(new RegExp(`\\n\\n${sample.replace(/[#`]/g, '\\$&')}\\n\\n## Beta`));
+});
+
+test('three backticks on a line with more are no code block', async ({ page }) => {
+  await openWith(page, {
+    '2026-W50.md': '---\nweek: 50\n---\n\n## Alpha - 4 days\n```make all```\n- Built\n\n## Beta - ~1 day\n- Parser\n',
+  });
+  expect(await strip(page)).toEqual([['Alpha', '4'], ['Beta', '1']]);
+});
+
+test('frontmatter that is not closed hides no Project', async ({ page }) => {
+  const text = '---\nweek: 50\n\n## First - ~1 day\n- Adjust bias\n\n---\n\n## Second - 4 days\n- Retest\n';
+  await openWith(page, { '2026-W50.md': text });
+  expect(await strip(page)).toEqual([['First', '1'], ['Second', '4']]);
+  await copyEmail(page);
+  await expect(status(page)).toHaveText('Not copied: the frontmatter is not closed: put --- in a line of its own after it');
+  await expect(preview(page).locator('body')).toContainText('Adjust bias');
+  await showText(page);
+  await page.click('#toolbar [data-act="tidy"]');
+  await expect(editor(page)).toHaveValue(/^---\nweek: 50\n\n## First - ~1 day\n\n- Adjust bias\n/);
+});

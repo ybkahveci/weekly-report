@@ -122,7 +122,22 @@ const MARKS = {
 /* "## Name - <Days>": "_" unfilled, "?" unknown, "~N" proposed, "N"
    confirmed. Any dash, a decimal comma and "day" are older spellings. */
 const HEAD_DAYS_RE = /^(.+?)\s+[\u2014\u2013-]+\s+(_|\?|~?\d+(?:[.,]\d+)?)\s*days?\s*$/i;
-const FENCE_RE = /^\s*(?:```|~~~)/;
+const FENCE_RE = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
+
+/* tells of each line of a text in turn whether it is code, fences included;
+   its open is the fence that is still to be closed. Only one of the same kind
+   and at least as long closes it: a shorter one is part of the code */
+function codeScan() {
+  const isCode = line => {
+    const { open } = isCode;
+    const mark = line.trim();
+    if (!open) isCode.open = line.match(FENCE_RE)?.[1] ?? null;
+    else if (mark.startsWith(open) && new Set(mark).size === 1) isCode.open = null;
+    return Boolean(open || isCode.open);
+  };
+  isCode.open = null;
+  return isCode;
+}
 
 const esc = s => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -239,27 +254,32 @@ applySettings();
 
 /* ------------------------------------------------------------------ parsing */
 
+/* where the line that closes the frontmatter starts, or -1 without one. With
+   a heading above it, it is a rule in some Project's text: taken for the end,
+   it would hide that Project */
+function frontmatterEnd(text) {
+  const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+  return text.slice(0, Math.max(0, end)).includes('\n## ') ? -1 : end;
+}
+
 function parseReport(text) {
   const meta = {};
   let body = text;
-  if (text.startsWith('---')) {
-    const end = text.indexOf('\n---', 3);
-    if (end !== -1) {
-      for (const line of text.slice(3, end).trim().split('\n')) {
-        const i = line.indexOf(':');
-        if (i > 0) meta[line.slice(0, i).trim().toLowerCase()] =
-          line.slice(i + 1).trim();
-      }
-      body = text.slice(end + 4);
+  const end = frontmatterEnd(text);
+  if (end !== -1) {
+    for (const line of text.slice(3, end).trim().split('\n')) {
+      const i = line.indexOf(':');
+      if (i > 0) meta[line.slice(0, i).trim().toLowerCase()] =
+        line.slice(i + 1).trim();
     }
+    body = text.slice(end + 4);
   }
 
   const raw = [];
   let current = null;
-  let inFence = false;
+  const isCode = codeScan();
   for (const line of body.split('\n')) {
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    if (!inFence && line.startsWith('## ')) {
+    if (!isCode(line) && line.startsWith('## ')) {
       current = { head: line.slice(3).trim(), lines: [] };
       raw.push(current);
     } else if (current) {
@@ -267,7 +287,7 @@ function parseReport(text) {
     }
   }
 
-  const report = { meta, projects: [], warnings: [] };
+  const report = { meta, open: end === -1 && text.startsWith('---'), projects: [], warnings: [] };
   for (const item of raw) {
     const { name, state, days } = parseHeading(item.head);
     const lines = item.lines;
@@ -288,7 +308,7 @@ function splitBody(text) {
   const segments = [];
   let label = null;
   let current = [];
-  let inFence = false;
+  const isCode = codeScan();
 
   const flush = () => {
     const content = current.join('\n').replace(/^\n+|\n+$/g, '');
@@ -297,8 +317,7 @@ function splitBody(text) {
 
   for (const line of text.split('\n')) {
     const stripped = line.trim();
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    const m = (inFence || LIST_RE.test(line)) ? null : stripped.match(LABEL_RE);
+    const m = (isCode(line) || LIST_RE.test(line)) ? null : stripped.match(LABEL_RE);
     if (m) {
       flush();
       label = labelRole(m[1]);
@@ -813,7 +832,7 @@ function weekFieldProblem(file, week) {
 
 /* the frontmatter as parseReport reads it; a missing line or frontmatter is added */
 function withWeekField(text, week) {
-  const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1;
+  const end = frontmatterEnd(text);
   if (end === -1) return `---\nweek: ${week}\n---\n\n${text}`;
   const head = text.slice(0, end);
   const line = /^week\s*:.*$/im;
@@ -825,7 +844,8 @@ function withWeekField(text, week) {
 function reportProblems(file, files, report) {
   const notReport = notReportReason(file);
   if (notReport) return [notReport];
-  const week = weekFieldProblem(file, report.meta.week);
+  const week = report.open ? 'the frontmatter is not closed: put --- in a line of its own after it'
+    : weekFieldProblem(file, report.meta.week);
   return [...overlapProblems(file, files), ...(week ? [week] : [])];
 }
 
@@ -906,18 +926,14 @@ function highlightInline(s) {
    advances of the textarea above it or the caret drifts off the text. */
 function highlightMd(text) {
   const lines = text.split('\n');
-  let front = lines[0] === '---';
-  let fence = false;
+  let front = frontmatterEnd(text) !== -1;
+  const isCode = codeScan();
   return lines.map((ln, i) => {
     if (front) {
-      if (i > 0 && ln === '---') front = false;
+      if (i > 0 && ln.startsWith('---')) front = false;
       return hl('hl-front', esc(ln));
     }
-    if (FENCE_RE.test(ln)) {
-      fence = !fence;
-      return hl('hl-code', esc(ln));
-    }
-    if (fence) return hl('hl-code', esc(ln));
+    if (isCode(ln)) return hl('hl-code', esc(ln));
     if (ln.startsWith('## ')) {
       const head = ln.slice(3);
       const m = head.match(HEAD_DAYS_RE);
@@ -940,15 +956,14 @@ function highlightMd(text) {
    section labels, labels spelled as in Settings, "-" bullets indented by
    INDENT per level, no runs of blank lines. Fenced code is left as is. */
 function tidyReport(text) {
-  const src = text.replace(/\r\n?/g, '\n').split('\n');
+  text = text.replace(/\r\n?/g, '\n');
+  const src = text.split('\n');
   const front = [];
   let start = 0;
-  if (src[0] === '---') {
-    const end = src.indexOf('---', 1);
-    if (end > 0) {
-      front.push(...src.slice(0, end + 1).map(l => l.trimEnd()), '');
-      start = end + 1;
-    }
+  const end = frontmatterEnd(text);
+  if (end !== -1) {
+    start = text.slice(0, end).split('\n').length + 1;
+    front.push(...src.slice(0, start).map(l => l.trimEnd()), '');
   }
   const lines = src.slice(start);
 
@@ -956,14 +971,9 @@ function tidyReport(text) {
   /* indents of the open list levels: nesting is relative to the parent item,
      since a top-level bullet may itself be indented up to three spaces */
   let open = [];
-  let fence = false;
+  const isCode = codeScan();
   for (const raw of lines) {
-    if (FENCE_RE.test(raw)) {
-      fence = !fence;
-      items.push({ kind: 'code', text: raw.trimEnd() });
-      continue;
-    }
-    if (fence) {
+    if (isCode(raw)) {
       items.push({ kind: 'code', text: raw });
       continue;
     }
@@ -1046,11 +1056,8 @@ function lintReport(report) {
   const out = [];
   const tw = settings.labels['this week'];
   const noCode = md => {
-    let fence = false;
-    return md.split('\n').filter(ln => {
-      if (FENCE_RE.test(ln)) fence = !fence;
-      return !fence && !FENCE_RE.test(ln);
-    }).join('\n').replace(/`[^`]*`/g, '');
+    const isCode = codeScan();
+    return md.split('\n').filter(ln => !isCode(ln)).join('\n').replace(/`[^`]*`/g, '');
   };
   for (const p of report.projects) {
     const segs = splitBody(p.bodyMd);
@@ -2206,10 +2213,10 @@ window.addEventListener('focus', () => checkBacklog().catch(() => {}));
 function splitSections(text) {
   const lines = text.split('\n');
   const sections = [];
-  let fence = false, cur = null;
+  const isCode = codeScan();
+  let cur = null;
   lines.forEach((ln, i) => {
-    if (FENCE_RE.test(ln)) fence = !fence;
-    if (!fence && ln.startsWith('## ')) {
+    if (!isCode(ln) && ln.startsWith('## ')) {
       if (cur) cur.end = i;
       cur = { start: i, end: lines.length, name: ln.slice(3).trim() };
       sections.push(cur);

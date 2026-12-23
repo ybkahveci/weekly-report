@@ -622,10 +622,9 @@ function removeLeave(id) {
    whether its label is there; without labels all of its text is the work */
 function workLines(lines, section) {
   const labels = [];
-  let fence = false;
+  const isCode = codeScan();
   for (let i = section.start + 1; i < section.end; i++) {
-    if (FENCE_RE.test(lines[i])) fence = !fence;
-    const m = fence || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
+    const m = isCode(lines[i]) || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
     if (m) labels.push([i, labelRole(m[1])]);
   }
   const at = labels.findIndex(([, role]) => role === 'this week');
@@ -731,10 +730,9 @@ function projectFields(lines, section) {
     return first === last ? { first: from, last: from } : { first, last };
   };
   const labels = [];
-  let fence = false;
+  const isCode = codeScan();
   for (let i = top; i < section.end; i++) {
-    if (FENCE_RE.test(lines[i])) fence = !fence;
-    const m = fence || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
+    const m = isCode(lines[i]) || LIST_RE.test(lines[i]) ? null : lines[i].trim().match(LABEL_RE);
     if (m) labels.push({ at: i, role: labelRole(m[1]), inline: m[2].trim() });
   }
   const clean = labels.length && !labels.some(l => l.inline) &&
@@ -773,11 +771,9 @@ function backlogOf(project) {
 /* what the file holds of a text still being typed. A heading would start
    another Project, which one space before it prevents */
 function storedPlan(value) {
-  let fence = false;
-  return EMPTY_BULLET_RE.test(value) ? '' : storedText(value).split('\n').map(line => {
-    if (FENCE_RE.test(line)) fence = !fence;
-    return !fence && line.startsWith('## ') ? ` ${line}` : line;
-  }).join('\n');
+  const isCode = codeScan();
+  return EMPTY_BULLET_RE.test(value) ? '' : storedText(value).split('\n')
+    .map(line => (!isCode(line) && line.startsWith('## ') ? ` ${line}` : line)).join('\n');
 }
 
 function typeBacklog(value) {
@@ -919,8 +915,9 @@ const boardField = () => $('bfields').querySelector(`textarea[data-role="${bd.ro
    rest of the Report */
 function storedText(value) {
   const lines = value.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '').split('\n');
-  const fences = lines.filter(l => FENCE_RE.test(l));
-  if (fences.length % 2) lines.push(fences.at(-1).trim().slice(0, 3));
+  const isCode = codeScan();
+  lines.forEach(line => isCode(line));
+  if (isCode.open) lines.push(isCode.open);
   return lines.join('\n');
 }
 
