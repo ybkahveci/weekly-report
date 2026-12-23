@@ -7,12 +7,13 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, failRead, leaveOut, newWeek, OLD_BROWSER_STORAGE, openBoardWith, openWith, readStored, reload,
-  removeStored, stubFolderPicker, writeStored,
+  boardMenu, choose, failRead, leaveOut, newWeek, OLD_BROWSER_STORAGE, openBoardWith, openWith, readStored,
+  record, reload, removeStored, stubFolderPicker, summaryJson, writeStored,
 } from './helpers.js';
 
 const report = (week, name = 'Alpha') => `---\nweek: ${week}\n---\n\n## ${name} - 5 days\nThis week:\n- Bench work\n`;
 const FILES = { '2026-W50.md': report(50, 'Beta'), '2026-W51.md': report(51) };
+const DRAFT = report(51).replace('5 days', '_ days');
 const ASSOCIATIONS = '.weekly-report/associations.json';
 const ALIASES = '.project-aliases.json';
 const SETTINGS = '.weekly-report.json';
@@ -27,6 +28,25 @@ test('half of the associations is not replaced by the colors of a Report', async
   await expect(status(page)).toHaveText(/^Colors not kept: .*associations\.json is not complete/);
   await idle(page);
   expect(await readStored(page, ASSOCIATIONS)).toBe(half);
+});
+
+test('an answer waits for the associations that are there, and holds until then', async ({ page }) => {
+  const half = '{"repos":{"tools":"Beta"},"hints":{';
+  await openBoardWith(page, {
+    '2026-W51.md': DRAFT, [ASSOCIATIONS]: half, '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      commits: [{ repo: 'radio', date: '2026-12-15', hash: 'a1a1a1a', subject: 'Bring up the ADC' }],
+    }),
+  });
+  await page.click('#bmain');
+  await choose(page, 'Alpha');
+  await expect(status(page)).toHaveText(/^Save failed: .*associations\.json is not complete/);
+  await expect(record(page, 'Bring up the ADC')).toBeVisible();
+  expect(await readStored(page, ASSOCIATIONS)).toBe(half);
+
+  await writeStored(page, { [ASSOCIATIONS]: `${half}}}` });
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await expect.poll(async () => JSON.parse(await readStored(page, ASSOCIATIONS)).repos).toEqual({ tools: 'Beta', radio: 'Alpha' });
+  await expect(record(page, 'Bring up the ADC')).toBeVisible();
 });
 
 test('a merge in History waits for the earlier ones', async ({ page }) => {
@@ -91,7 +111,7 @@ test('a copy from browser storage leaves a file that cannot be read alone', asyn
 
 test('decisions that cannot be read are not taken for none', async ({ page }) => {
   await openBoardWith(page, {
-    '2026-W51.md': report(51).replace('5 days', '_ days'), 'capture.txt': '2026-12-15 @alpha 2h bench\n',
+    '2026-W51.md': DRAFT, 'capture.txt': '2026-12-15 @alpha 2h bench\n',
   });
   await leaveOut(page, 'bench');
   await expect.poll(async () => JSON.parse(await readStored(page, SNAPSHOT)).decisions.ignore).toHaveLength(1);

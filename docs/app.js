@@ -1785,8 +1785,7 @@ async function openFile(name) {
   showDirty();
   setStatus('');
   /* until its own snapshot is read, the last Report's must not answer */
-  ev.snapshot = null;
-  ev.ready = false;
+  Object.assign(ev, { snapshot: null, unsaved: null, ready: false });
   clearSteps();
   showNewEvidence(false);
   bl.text = undefined;
@@ -1794,7 +1793,8 @@ async function openFile(name) {
   if (isNewest()) {
     await syncBacklog().catch(e => setStatus(e.message));
   }
-  await loadEvidence(name);
+  /* a Refresh can have read it already */
+  if (!ev.ready) await loadEvidence(name);
   checkNewEvidence().catch(() => {});
   await refresh();
 }
@@ -1909,7 +1909,8 @@ async function flushAll() {
     await moving;
     await flushSave();
     await flushBacklog();
-  } while (state.dirty || bl.edits.size);
+    await flushEvidence();
+  } while (state.dirty || bl.edits.size || ev.unsaved);
 }
 
 /* ------------------------------------------------------- changes on disk */
@@ -2545,6 +2546,7 @@ async function start(dir) {
   state.dir = dir;
   bl.edits.clear();
   forgetTimer();
+  forgetEvidence();
   imageCache.clear();
   $('gate').style.display = 'none';
   await loadSettings();
@@ -2588,6 +2590,7 @@ async function offerBrowserReports() {
 async function pickFolder() {
   const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
   await flushAll();
+  if (ev.owed) await saveAssociations({});
   await idbSet('dir', dir);
   await start(dir);
 }
@@ -3076,7 +3079,8 @@ $('imgfile').addEventListener('change', async e => {
   } catch (err) { setStatus('Upload failed: ' + err.message); }
 });
 window.addEventListener('beforeunload', e => {
-  if (state.dirty || bl.edits.size || bd.holding || evidencePending || timerUnkept() || (hr.draft?.was && edited(hr.draft))) {
+  if (state.dirty || bl.edits.size || bd.holding || evidencePending || ev.unsaved || ev.owed || timerUnkept() ||
+      (hr.draft?.was && edited(hr.draft))) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -3461,12 +3465,16 @@ const KIND_ORDER = { capture: 0, commit: 1, session: 2 };
 
 /* snapshot: the open Report's Evidence snapshot, or null before its first
    Refresh; associations: the repo and hint associations the author asked
-   to remember, for every Report; saved: the snapshot's text on disk as last
-   read or written here; ready: all of this was read for the open Report */
+   to remember, for every Report; owed: those that are not in their file yet,
+   or null; saved: the snapshot's text on disk as last read or written here;
+   unsaved: the last change of it that is not there yet, or null; ready: all
+   of this was read for the open Report */
 const ev = {
-  snapshot: null, associations: { repos: {}, hints: {} }, aliases: {}, saved: null, ready: false,
-  unreadable: false,
+  snapshot: null, associations: { repos: {}, hints: {} }, owed: null, aliases: {}, saved: null, unsaved: null,
+  ready: false, unreadable: false,
 };
+/* another folder has its own */
+const forgetEvidence = () => Object.assign(ev, { associations: { repos: {}, hints: {} }, owed: null, unsaved: null });
 
 /* a Report whose Evidence was never read */
 const NO_SNAPSHOT = () => ({
@@ -3590,18 +3598,21 @@ const changeCapture = pairs => inTurn(async () => {
   }
 });
 
+let loads = 0;
 async function loadEvidence(name) {
+  const load = ++loads;
   /* what was decided in the last Report can still be on its way to the folder */
   while (evidencePending) await evidenceWrites;
   const saved = reportWeeks(name) ? await readSnapshot(name) : null;
-  const associations = { repos: {}, hints: {}, ...await readJson(ASSOCIATIONS_FILE, {}) };
+  const associations = await readJsonToChange(ASSOCIATIONS_FILE, {}).catch(() => ev.associations);
   const aliases = await readAliases();
-  /* a slow read must not put one Report's snapshot under the next */
-  if (state.current !== name) return;
+  /* a slow read must not put one Report's snapshot under the next, nor an
+     older one over what was read and decided since */
+  if (state.current !== name || load !== loads) return;
   clearSteps();
   const snapshot = parseSnapshot(saved);
   Object.assign(ev, {
-    snapshot, saved, associations, aliases, ready: true,
+    snapshot, saved, unsaved: null, associations: mergeAssociations(associations, ev.owed ?? {}), aliases, ready: true,
     unreadable: saved !== null && saved.trim() !== 'null' && !snapshot,
   });
   renderBoard();
@@ -3617,10 +3628,13 @@ async function checkNewEvidence() {
   const name = state.current;
   if (!name || !reportWeeks(name)) return;
   await evidenceWrites;
+  /* what could not be written, or not yet */
+  if (ev.owed) await saveAssociations({}).catch(() => {});
+  if (ev.unsaved) await saveEvidence(name, ev.snapshot).catch(e => setStatus('Save failed: ' + e.message));
   const { saved } = ev;
   const onDisk = await readSnapshot(name);
   if (state.current !== name || ev.saved !== saved) return;
-  if (onDisk !== null && onDisk !== saved) await loadEvidence(name);
+  if (onDisk !== null && onDisk !== saved && !ev.unsaved) await loadEvidence(name);
   const snap = ev.snapshot;
   if (!snap) return;
   const sources = await readEvidenceSources();
@@ -3662,10 +3676,40 @@ async function saveEvidence(name, snap) {
   try {
     await flushSave();
   } finally {
-    const text = JSON.stringify(snap, null, 1) + '\n';
-    if (ev.snapshot === snap) ev.saved = text;
-    await queueWrite(snapshotPath(name), text);
+    await inTurn(() => writeEvidence(name, snap));
   }
+}
+async function writeEvidence(name, snap) {
+  /* the write before this one had it all */
+  if (ev.snapshot !== snap || !ev.unsaved) return;
+  const onDisk = await readSnapshot(name);
+  if (onDisk !== null && onDisk !== ev.saved) joinEvidence(name, snap, onDisk);
+  const { unsaved } = ev;
+  const text = JSON.stringify(snap, null, 1) + '\n';
+  await writePath(snapshotPath(name), text);
+  if (ev.snapshot !== snap) return;
+  ev.saved = text;
+  if (ev.unsaved === unsaved) ev.unsaved = null;
+}
+/* what another machine decided since the file was last read here joins what
+   the author decides now, and the steps that lead back from it */
+function joinEvidence(name, snap, onDisk) {
+  const theirs = parseSnapshot(onDisk);
+  if (!theirs) throw new Error(`${snapshotPath(name)} is not complete: wait for the sync`);
+  const base = parseSnapshot(ev.saved)?.decisions ?? NO_DECISIONS();
+  const joined = decisions => mergedDecisions(base, decisions, theirs.decisions);
+  const decisions = joined(snap.decisions);
+  if ((theirs.refreshed ?? '') > (snap.refreshed ?? '')) {
+    Object.assign(snap, theirs);
+    clearSteps();
+  }
+  snap.decisions = decisions;
+  for (const step of [...steps, ...undone]) if (step.decisions) step.decisions = joined(step.decisions);
+  acting(proposeDays);
+}
+async function flushEvidence() {
+  if (ev.unsaved) await saveEvidence(state.current, ev.snapshot);
+  while (evidencePending) await evidenceWrites;
 }
 
 /* What was decided about a record stays when no source tells of it: a file
@@ -3680,8 +3724,10 @@ function decisionsWithin(decisions, dates) {
 async function refreshEvidence({ quiet = false } = {}) {
   const name = state.current;
   if (!name || !reportWeeks(name)) return;
-  /* the rest of a half synced file can be there by now */
-  if (ev.unreadable) await loadEvidence(name);
+  /* before its decisions are read there would be none to keep, and the rest
+     of a half synced file can be there by now */
+  if (!ev.ready || ev.unreadable) await loadEvidence(name);
+  if (state.current !== name || !ev.ready) return;
   if (ev.unreadable && !confirm('The decisions about this Report cannot be read. Start anew without them?')) return;
   const sources = await readEvidenceSources();
   const dates = periodDays(name);
@@ -3693,7 +3739,7 @@ async function refreshEvidence({ quiet = false } = {}) {
     decisions: decisionsWithin(ev.snapshot?.decisions ?? NO_DECISIONS(), dates),
     proposals: ev.snapshot?.proposals ?? {},
   };
-  ev.unreadable = false;
+  Object.assign(ev, { unreadable: false, unsaved: {} });
   proposeDays();
   showNewEvidence(false);
   await saveEvidence(name, ev.snapshot);
@@ -3783,11 +3829,21 @@ function mergeAssociations(base, change) {
 
 /* each field merges into what is on disk: another Report or machine may have
    remembered something since this one opened */
-const saveAssociations = change => inTurn(async () => {
+async function writeAssociations(change) {
   const next = mergeAssociations(await readJsonToChange(ASSOCIATIONS_FILE, {}), change);
   await writePath(ASSOCIATIONS_FILE, JSON.stringify(next, null, 2) + '\n');
-  return next;
-});
+}
+/* what the author asked to remember is owed until it is in the file */
+function saveAssociations(change) {
+  const fields = new Set([...Object.keys(ev.owed ?? {}), ...Object.keys(change)]);
+  ev.owed = Object.fromEntries([...fields].map(f => [f, { ...ev.owed?.[f], ...change[f] }]));
+  return inTurn(async () => {
+    const { owed } = ev;
+    if (!owed) return;
+    await writeAssociations(owed);
+    if (ev.owed === owed) ev.owed = null;
+  });
+}
 
 function placedEvidence() {
   const snap = ev.snapshot;

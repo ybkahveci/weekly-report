@@ -60,7 +60,7 @@ function projectColors(names) {
   /* a heading being typed is a new name with every key */
   if (Object.keys(fresh).length && document.activeElement !== $('editor')) {
     ev.associations = { ...ev.associations, colors };
-    saveAssociations({ colors: fresh }).catch(e => setStatus('Colors not kept: ' + e.message));
+    inTurn(() => writeAssociations({ colors: fresh })).catch(e => setStatus('Colors not kept: ' + e.message));
   }
   return colors;
 }
@@ -165,15 +165,20 @@ function acting(fn) {
 async function keepStep(associations) {
   /* another Report may be open by the time the associations are written */
   const [file, snap] = [state.current, ev.snapshot];
+  if (snap) ev.unsaved = {};
   let kept = true;
+  const failed = e => setStatus('Save failed: ' + e.message);
+  /* one that cannot be written does not keep the other from it */
+  const remembering = associations && saveAssociations(associations).then(() => null, e => e);
   try {
-    if (associations) await saveAssociations(associations);
     if (snap) await saveEvidence(file, snap);
     else await flushSave();
   } catch (e) {
     kept = false;
-    setStatus('Save failed: ' + e.message);
+    failed(e);
   }
+  const e = await remembering;
+  if (e) failed(e);
   /* the Email warns about the Days due, which can change without the text */
   if (state.current === file && state.renderedText === $('editor').value) {
     await refresh().catch(e => setStatus('Render failed: ' + e.message));

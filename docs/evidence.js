@@ -220,6 +220,20 @@ const NO_DECISIONS = () => ({
   assign: {}, ignore: [], out: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
 });
 
+/* the decisions of two machines as one: base is what both began with, and what
+   only one of them changed is as that one left it. mine wins the rest */
+function mergedDecisions(base, mine, theirs) {
+  const entries = v => (Array.isArray(v) ? v.map(item => [JSON.stringify(item), item]) : Object.entries(v));
+  const merged = field => {
+    const [was, my, their] = [base, mine, theirs].map(d => new Map(entries(d[field])));
+    const equal = key => JSON.stringify(my.get(key)) === JSON.stringify(was.get(key));
+    const all = [...new Set([...my.keys(), ...their.keys()])]
+      .map(key => [key, (equal(key) ? their : my).get(key)]).filter(([, v]) => v !== undefined);
+    return Array.isArray(mine[field]) ? all.map(([, item]) => item) : Object.fromEntries(all);
+  };
+  return Object.fromEntries(Object.keys(NO_DECISIONS()).map(field => [field, merged(field)]));
+}
+
 const inPlaceLeftOut = (record, decisions) => record.kind !== 'capture' && decisions.out.includes(record.repo);
 
 /* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
