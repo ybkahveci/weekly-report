@@ -118,6 +118,9 @@ export async function openWith(page, files) {
   await expect(page.locator('#gate')).toBeHidden();
   if (Object.keys(files).some(f => f.endsWith('.md'))) {
     await expect(page.locator('#editor')).not.toHaveValue('');
+    /* the week's name comes with the view the text is shown in: before that
+       the Markdown is still in sight and about to go */
+    await expect(page.locator('#bname')).not.toHaveText(/^(No Report open)?$/);
   }
 }
 
