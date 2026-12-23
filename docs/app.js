@@ -1639,6 +1639,38 @@ async function readIfThere(path) {
     throw new Error(`${path} cannot be read: try again once it is synced`, { cause: e });
   }
 }
+const REWRITE_TRIES = 5;
+/* Writes what change makes of a file, and starts over when someone else wrote
+   to it meanwhile, so that nothing of theirs is lost. change: from the file's
+   text to {text}, both null for no file, with whatever else it tells; what it
+   made of the text that was replaced is returned */
+async function rewriteFile(name, change) {
+  for (let left = REWRITE_TRIES; left; left--) {
+    const was = await readIfThere(name);
+    const made = change(was);
+    if (made.text === was) return made;
+    if (made.text === null) {
+      await state.dir.removeEntry(name);
+      return made;
+    }
+    let w;
+    try {
+      w = await (await state.dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(made.text);
+      if ((await readIfThere(name) ?? '') === (was ?? '')) {
+        await w.close();
+        return made;
+      }
+      await w.abort();
+    } catch (e) {
+      await w?.abort().catch(() => {});
+      /* the empty one made to write into */
+      if (was === null && await readIfThere(name).catch(() => null) === '') await state.dir.removeEntry(name).catch(() => {});
+      throw e;
+    }
+  }
+  throw new Error(`${name} keeps changing`);
+}
 /* for a file that is written again with what was read */
 async function readJsonToChange(path, fallback) {
   const text = await readIfThere(path);
@@ -2103,30 +2135,26 @@ const bl = { text: undefined, edits: new Map(), timer: null };
 
 const readBacklog = () => readIfThere(BACKLOG_FILE);
 
-async function writeBacklog(text) {
-  if (text === null) await state.dir.removeEntry(BACKLOG_FILE);
-  else await writeFile(BACKLOG_FILE, text);
-  bl.text = text;
-}
-
 /* reads the file again and writes what was typed into it, except where the
    same Project's text changed there as well */
 const syncBacklog = () => inTurn(async () => {
   clearTimeout(bl.timer);
-  bl.text = await readBacklog();
-  let next = bl.text ?? '';
-  const written = [];
-  for (const [key, edit] of bl.edits) {
-    const theirs = backlogText(next, edit.who);
-    edit.theirs = null;
-    if (theirs === edit.mine) bl.edits.delete(key);
-    else if (theirs === edit.base) {
-      next = withBacklogText(next, edit.who, edit.mine);
-      written.push([key, edit, edit.mine]);
-    } else edit.theirs = theirs;
-  }
-  if (!written.length) return;
-  await writeBacklog(next);
+  const { text, written } = await rewriteFile(BACKLOG_FILE, was => {
+    bl.text = was;
+    let next = was ?? '';
+    const written = [];
+    for (const [key, edit] of bl.edits) {
+      const theirs = backlogText(next, edit.who);
+      edit.theirs = null;
+      if (theirs === edit.mine) bl.edits.delete(key);
+      else if (theirs === edit.base) {
+        next = withBacklogText(next, edit.who, edit.mine);
+        written.push([key, edit, edit.mine]);
+      } else edit.theirs = theirs;
+    }
+    return { text: written.length ? next : was, written };
+  });
+  bl.text = text;
   for (const [key, edit, mine] of written) {
     if (edit.mine === mine) bl.edits.delete(key);
     else edit.base = mine;
@@ -2183,12 +2211,13 @@ function changedBacklog({ edit, was }, text) {
 
 /* returns the change that takes this one back */
 const changeBacklog = change => inTurn(async () => {
-  bl.text = await readBacklog();
-  const before = bl.text;
-  const now = changedBacklog(change, before);
-  if (now !== before) await writeBacklog(now);
+  const { text, before } = await rewriteFile(BACKLOG_FILE, was => {
+    bl.text = was;
+    return { text: changedBacklog(change, was), before: was };
+  });
+  bl.text = text;
   return {
-    edit: change.back, back: change.edit, way: { in: 'out', out: 'in' }[change.way], was: { now, before },
+    edit: change.back, back: change.edit, way: { in: 'out', out: 'in' }[change.way], was: { now: text, before },
   };
 });
 
@@ -3639,9 +3668,7 @@ function parseSnapshot(text) {
    next one is added, at the line it had or at the end, without a next one the
    line is taken out. Returns {done, entries}: the same changes with each line
    as it was in the file and where, which taken back restore it, and the entry
-   each next is, or null. If a line is gone, the file stays as it is; if the
-   capture command added one meanwhile, it is read again */
-const CAPTURE_TRIES = 5;
+   each next is, or null. If a line is gone, the file stays as it is */
 const plainLine = line => line.trim().split(/\s+/).join(' ');
 function changedLines(text, pairs) {
   const lines = text.split('\n');
@@ -3666,31 +3693,13 @@ function changedLines(text, pairs) {
   return { text: lines.join('\n'), done };
 }
 const changeCapture = pairs => inTurn(async () => {
-  const handle = await state.dir.getFileHandle(CAPTURE_FILE, { create: pairs.every(([line]) => line === null) });
-  for (let left = CAPTURE_TRIES; ; left--) {
-    const file = await handle.getFile();
-    const { text, done } = changedLines(await file.text(), pairs);
-    const w = await handle.createWritable();
-    try {
-      await w.write(text);
-      const now = await handle.getFile();
-      if (now.size !== file.size || now.lastModified !== file.lastModified) {
-        if (!left) throw new Error(`${CAPTURE_FILE} keeps changing`);
-        await w.abort();
-        continue;
-      }
-      await w.close();
-    } catch (e) {
-      await w.abort().catch(() => {});
-      throw e;
-    }
-    /* of equal lines the last is the new one: they are told apart by number */
-    const { entries } = parseCapture(text);
-    return { done, entries: pairs.map(([, next]) => {
-      const at = next === null ? -1 : entries.findLastIndex(e => captureLine(e) === plainLine(next));
-      return at < 0 ? null : entries.splice(at, 1)[0];
-    }) };
-  }
+  const { text, done } = await rewriteFile(CAPTURE_FILE, was => changedLines(was ?? '', pairs));
+  /* of equal lines the last is the new one: they are told apart by number */
+  const { entries } = parseCapture(text);
+  return { done, entries: pairs.map(([, next]) => {
+    const at = next === null ? -1 : entries.findLastIndex(e => captureLine(e) === plainLine(next));
+    return at < 0 ? null : entries.splice(at, 1)[0];
+  }) };
 });
 
 let loads = 0;
