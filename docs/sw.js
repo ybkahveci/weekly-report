@@ -41,7 +41,7 @@ async function fill(c) {
     [`zip.js${V}`, `/* release ${RELEASE} */`], [`evidence.js${V}`, `/* release ${RELEASE} */`],
     [`backlog.js${V}`, `/* release ${RELEASE} */`], [`board.js${V}`, `/* release ${RELEASE} */`],
     [`hours.js${V}`, `/* release ${RELEASE} */`], [`timer.js${V}`, `/* release ${RELEASE} */`],
-    [`prompt.js${V}`, `"release":"${RELEASE}"`],
+    [`prompt.js${V}`, `/* release ${RELEASE} */`],
     [`weekly-evidence.py${V}`, `RELEASE = "${RELEASE}"`]];
   for (const [u, mark] of own) {
     if (!(await (await c.match(u)).text()).includes(mark)) {
