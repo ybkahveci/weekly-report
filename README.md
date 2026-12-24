@@ -95,9 +95,11 @@ has:
   the same name as its sessions. Copies of a commit in clones, worktrees and
   rebased branches count once.
 - your Claude Code, omp and pi sessions, each with only its tool, its repo,
-  the local dates and quarter hours you wrote in it, and your first message
-  on one line. Setup commands such as `/clear` do not count as the first
-  message. Subagent, `claude -p` and `omp -p` runs are left out, because a
+  the local dates and quarter hours you wrote in it, your first message on
+  one line, and its title. Setup commands such as `/clear` do not count as
+  the first message. The title is the one Claude Code or omp gave the session,
+  or your own name for it. A session that has none and began with a word or
+  two, such as "hi", gets your first longer message instead. Subagent, `claude -p` and `omp -p` runs are left out, because a
   script or another agent wrote those prompts. Sessions in a temporary
   directory such as `/tmp` are left out too, unless your work directory is
   in there.

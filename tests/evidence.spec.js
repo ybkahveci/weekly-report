@@ -336,6 +336,43 @@ test('omp and pi give top-level sessions only, each line cut to a fixed length',
   ]);
 });
 
+test('a session has the title its tool gave it, whatever it began with', async () => {
+  const claude = (name, ...entries) => session(`.claude/projects/-work-alpha/${name}.jsonl`, entries);
+  const title = (type, key, text) => ({ type, [key]: text, sessionId: 's' });
+  await claude('a', claudeSaid(3, 'hi'), title('ai-title', 'aiTitle', 'First guess'),
+    title('ai-title', 'aiTitle', 'Signing keys\n for each repo'));
+  /* the author's own name for it is the better one */
+  await claude('b', claudeSaid(3, 'hello'), title('custom-title', 'customTitle', 'Bench week'),
+    title('ai-title', 'aiTitle', 'Generated later'));
+  /* a branch only repeats the first message */
+  await claude('c', claudeSaid(3, 'status?'), title('ai-title', 'aiTitle', 'Filter review'),
+    title('custom-title', 'customTitle', 'status? (Branch)'));
+  await session('.omp/agent/sessions/-work-alpha/a.jsonl', [
+    { type: 'title', title: '📦 ALPHA: Release archives' },
+    { type: 'session', cwd: join(work, 'alpha'), timestamp: at(2) }, piSaid(2, 'hi'),
+    { type: 'title_change', title: '🎙️ ALPHA: Release archives with keys', trigger: 'auto' },
+  ]);
+  expect(helper().status).toBe(0);
+  expect((await summary()).sessions.map(s => [s.first, s.title])).toEqual([
+    ['hi', 'Signing keys for each repo'], ['hello', 'Bench week'], ['status?', 'Filter review'],
+    ['hi', 'ALPHA: Release archives with keys'],
+  ]);
+});
+
+test('a session without a title that began with a word or two is told by what was asked next', async () => {
+  const pi = (name, ...said) => session(`.pi/agent/sessions/--work-alpha--/${name}.jsonl`,
+    [{ type: 'session', cwd: join(work, 'alpha'), timestamp: at(3) }, ...said.map(text => piSaid(3, text))]);
+  await pi('a', 'hi', 'go on', 'Tune the filter for the bench', 'Then plot the result as well');
+  await pi('b', 'hi');
+  await pi('c', 'Plot the noise figure', 'Now fix the axis labels');
+  await pi('d', '<ide_opened_file>The user opened parser.py in the editor</ide_opened_file> Why does the parser stop here?');
+  expect(helper().status).toBe(0);
+  expect((await summary()).sessions.map(s => [s.first, s.title])).toEqual([
+    ['hi', 'Tune the filter for the bench'], ['hi', undefined], ['Plot the noise figure', undefined],
+    [expect.stringContaining('opened parser.py'), 'Why does the parser stop here?'],
+  ]);
+});
+
 test('a session in a temporary directory is no work of the author\'s', async () => {
   const dir = '.claude/projects/-tmp-try';
   await session(`${dir}/s1.jsonl`, [claudeSaid(1, 'Try it out', { cwd: join(home, 'tmp', 'try') })]);
