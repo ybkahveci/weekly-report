@@ -113,7 +113,7 @@ test('a removed Project gives its records back, and Undo brings it back', async 
   await act(page, 'Beta', 'Remove');
   expect(asked[0]).toContain('its text and 1 record');
   expect(await names(page)).toEqual(['Alpha', 'Others']);
-  await expect(page.locator('.bk.raw .bkn')).toHaveText('beta');
+  await expect(page.locator('#bline [data-places]')).toHaveAttribute('title', 'beta');
   await page.keyboard.press('Control+z');
   await expect(editor(page)).toHaveValue(before);
   await expect(block(page, '15', 'Beta')).toBeVisible();

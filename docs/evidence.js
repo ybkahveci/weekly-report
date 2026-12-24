@@ -211,13 +211,12 @@ function matchProject(word, projects, { canonical = n => n, remembered = {} } = 
   return prefix.length === 1 ? { project: prefix[0], how: 'prefix' } : { candidates: prefix };
 }
 
-/* out: the repos and working directories that are not for this Report, with
-   what is recorded there later; hours: date -> working minutes the author
-   gave a short day, time off (0) or a worked weekend day; time: date -> Project -> minutes the author gave
+/* hours: date -> working minutes the author gave a short day, time off (0)
+   or a worked weekend day; time: date -> Project -> minutes the author gave
    it that day; leave: date -> kind of leave -> minutes; settled: Project ->
    the Days it had when the author confirmed the week as the board showed it */
 const NO_DECISIONS = () => ({
-  assign: {}, ignore: [], out: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
+  assign: {}, ignore: [], same: [], links: {}, hours: {}, time: {}, leave: {}, settled: {},
 });
 
 /* the decisions of two machines as one: base is what both began with, and what
@@ -234,7 +233,8 @@ function mergedDecisions(base, mine, theirs) {
   return Object.fromEntries(Object.keys(NO_DECISIONS()).map(field => [field, merged(field)]));
 }
 
-const inPlaceLeftOut = (record, decisions) => record.kind !== 'capture' && decisions.out.includes(record.repo);
+/* an association of a repo with null: none of it is for any Report */
+const neverTracked = (record, associations) => record.kind !== 'capture' && associations.repos?.[record.repo] === null;
 
 /* {record, project, reason} | {record, candidates, note?} | {record, ignored} */
 function placeRecords(records, projects, decisions, associations, canonical) {
@@ -247,7 +247,7 @@ function placeRecords(records, projects, decisions, associations, canonical) {
         ? { record, project: chosen, reason: 'your assignment' }
         : { record, candidates: [], note: `assigned to ${chosen}, which is not a Project here` };
     }
-    if (inPlaceLeftOut(record, decisions)) return { record, ignored: true };
+    if (neverTracked(record, associations)) return { record, ignored: true };
     if (record.kind === 'capture') {
       /* a missing hint is not evidence for whichever Project was active */
       if (!record.hint) return { record, candidates: [] };
@@ -285,10 +285,6 @@ function workDay(date) {
   };
 }
 
-const RUN_GAP = 90;
-const RUN_STEP = 15;
-/* a commit ends the work it is about */
-const COMMIT_LEAD = 20;
 /* the author's hours are round: a commit or session this near is within them */
 const ENTRY_SLACK = 20;
 
@@ -297,27 +293,6 @@ function entryAround(record, entries) {
   const [first, ...more] = (record.times ?? []).map(at =>
     entries.find(e => at >= e.start - ENTRY_SLACK && at <= e.end + ENTRY_SLACK));
   return first && more.every(Boolean) ? first : null;
-}
-
-/* one Project's day by the clock: the stretches in which its records without
-   a duration follow one another, outside the hours of its Capture entries:
-   [{start, end, marks: [{at, record}]}] */
-function workRuns(records) {
-  const entries = records.filter(r => r.start != null);
-  const marks = records.filter(r => r.minutes == null).flatMap(record => (record.times ?? [])
-    .filter(at => !entryAround({ times: [at] }, entries)).map(at => ({ at, record }))).sort((a, b) => a.at - b.at);
-  const runs = [];
-  for (const mark of marks) {
-    if (runs.length && mark.at - runs.at(-1).at(-1).at <= RUN_GAP) runs.at(-1).push(mark);
-    else runs.push([mark]);
-  }
-  return runs.map(all => {
-    const lead = all[0].record.kind === 'commit' ? COMMIT_LEAD : 0;
-    const last = all.at(-1).at + (all.at(-1).record.kind === 'commit' ? 0 : RUN_STEP);
-    const start = Math.max(0, Math.min(DAY_END - 2 * RUN_STEP, Math.floor((all[0].at - lead) / RUN_STEP) * RUN_STEP));
-    const end = Math.min(DAY_END, Math.max(start + 2 * RUN_STEP, Math.ceil(last / RUN_STEP) * RUN_STEP));
-    return { start, end, marks: all };
-  });
 }
 
 /* records the author marked as the same work count once: the group's
@@ -373,13 +348,13 @@ function roundQuarters(values) {
   return whole.map(q => q / QUARTERS);
 }
 
-/* each date's work per Project (null: unassigned): recorded durations are
-   reserved first, and the rest of the day's working time (eight hours on a
-   weekday unless the author gave other hours) is shared equally among the
-   Projects with work without a duration. Time the author set counts as
-   recorded and replaces the Project's own share. Leave takes its time like
-   recorded work and counts under leaveTo. {project: {minutes, records,
-   dates: [{date, timed, share, set}]}} */
+/* each date's work per Project (null: unassigned, which counts only what has
+   a duration): recorded durations are reserved first, and the rest of the
+   day's working time (eight hours on a weekday unless the author gave other
+   hours) is shared equally among the Projects with work without a duration.
+   Time the author set counts as recorded and replaces the Project's own
+   share. Leave takes its time like recorded work and counts under leaveTo.
+   {project: {minutes, records, dates: [{date, timed, share, set}]}} */
 function dailyShares({ placed, projects, sameWork, hours = {}, time = {}, leave = {}, leaveTo = null }) {
   const counted = placed.filter(p => !p.ignored);
   const per = new Map([...projects, null].map(n => [n, { minutes: 0, records: 0, dates: [] }]));
@@ -392,7 +367,7 @@ function dailyShares({ placed, projects, sameWork, hours = {}, time = {}, leave 
     const timedOf = name => set[name] ?? today.filter(g => g.project === name)
       .reduce((s, g) => s + (g.minutes ?? 0), 0);
     const reserved = [...names].reduce((s, n) => s + timedOf(n), off);
-    const among = [...new Set(today.filter(g => g.minutes === null && !(g.project in set)).map(g => g.project))];
+    const among = [...new Set(today.filter(g => g.project && g.minutes === null && !(g.project in set)).map(g => g.project))];
     /* a weekend day counts recorded time only, unless the author gave it hours */
     const remaining = Math.max(0, (hours[date] ?? (workDay(date).weekday ? DAY_MINUTES : 0)) - reserved);
     for (const name of names) {

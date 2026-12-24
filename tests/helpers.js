@@ -289,10 +289,17 @@ export async function openBacklog(page) {
 export const strip = page => page.locator('#bstrip .bp')
   .evaluateAll(all => all.map(b => [b.querySelector('.bpn').textContent, b.querySelector('.bpd').textContent]));
 
+/* opens every day of the chosen Project's records */
+export async function openDays(page) {
+  await page.locator('#brecords h3').first().waitFor({ state: 'attached' });
+  const shut = page.locator('#brecords h3 .bfold[aria-expanded="false"]');
+  while (await shut.count()) await shut.first().click();
+}
 /* a record in the chosen Project's list, and an item of its menu */
 export const record = (page, text) => page.locator('#brecords .brec')
   .filter({ has: page.locator('.brt', { hasText: text }) });
 export async function recordMenu(page, text, item) {
+  await openDays(page);
   await record(page, text).hover();
   await record(page, text).locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: item }).click();
@@ -301,6 +308,11 @@ export const leaveOut = (page, text) => recordMenu(page, text, 'Leave it out');
 /* looks at another Project of the strip */
 export const choose = (page, name) => page.locator('#bstrip .bp')
   .filter({ has: page.locator('.bpn', { hasText: name }) }).locator('.bpw').click();
+
+/* a row of the window that asks where records belong, and an answer in it */
+export const place = (page, name) => page.locator('#placeview .place')
+  .filter({ has: page.locator('.pname', { hasText: name }) });
+export const answer = (page, name, to) => place(page, name).locator('.hnames button', { hasText: to }).click();
 
 export const tile = (page, name) => page.locator('#bstrip .bp')
   .filter({ has: page.locator('.bpn', { hasText: new RegExp(`^${name}$`) }) });

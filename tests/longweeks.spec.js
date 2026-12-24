@@ -18,6 +18,7 @@ const FILES = {
     commit('alpha', '07', 'a1a1a1a'), commit('alpha', '08', 'a2a2a2a'), commit('beta', '08', 'b1b1b1b'),
     commit('beta', '15', 'b2b2b2b'), commit('stray', '16', 'c1c1c1c'), commit('stray', '17', 'c2c2c2c'),
     commit('stray', '18', 'c3c3c3c')] }),
+  'capture.txt': '2026-12-18 shelf order\n',
   '.weekly-report/associations.json': remembered({ alpha: 'Alpha', beta: 'Beta' }),
 };
 const week = (page, n) => page.locator('#bspan button', { hasText: `Week ${n}` });
@@ -29,16 +30,15 @@ test('one week shows at a time, and the figures cover both', async ({ page }) =>
   expect(await dates(page)).toEqual(['07', '08', '09', '10', '11']);
   await expect(page.locator('#btotal')).toHaveText('3 of 10 days');
   expect(await strip(page)).toEqual([['Alpha', '1.5'], ['Beta', '1.5'], ['Others', '0']]);
-  await expect(week(page, 51)).toHaveText('Week 51 · 3 open');
+  await expect(week(page, 51)).toHaveText('Week 51 · 1 open');
   await expect(week(page, 50)).toHaveText('Week 50');
   await week(page, 51).click();
   expect(await dates(page)).toEqual(['14', '15', '16', '17', '18']);
 
-  /* the question about the other week brings that week up */
-  await week(page, 50).click();
   await page.click('#bmain');
-  expect(await dates(page)).toEqual(['14', '15', '16', '17', '18']);
   await page.keyboard.press('3');
+  await page.keyboard.press('3');
+  await page.keyboard.press('Escape');
   await expect(block(page, '17', 'Others')).toBeVisible();
   await expect(week(page, 51)).toHaveText('Week 51');
   expect(await strip(page)).toEqual([['Alpha', '1.5'], ['Beta', '1.5'], ['Others', '3']]);

@@ -16,21 +16,20 @@
 /* what is chosen and how the board is shown
    at: the Project chosen on the strip; week: which week of the Report, from 0
    day: the date a narrow window shows; weekend: its empty days are unfolded
-   sel: the chosen block, or 'few' for the small places asked about together;
-     run: the one of its stretches that is meant, {id, start}, or null
+   sel: the chosen block
    free: the days whose empty time is asked about; amount: how many minutes of
      it, or null for all; leave: the kind of leave that waits for its Project
-   kinds: the kinds of leave to offer; alone: small places to ask about singly
+   kinds: the kinds of leave to offer
    side: 'records' or 'email'; pane: what is on the right, one of these or,
      once the week is confirmed and folded, 'words'
    markdown: the whole Report's text instead of the fields; role: the field
-     last written in; open: the folds the author opened
+     last written in; open: the days and folds of the records that are open
    folded: as the author left the board, or null to fold it once every
      Project is confirmed
    before: the text an edit is about to replace; acting: a step changes it;
    holding: a step is between its files, see holding() */
 const bd = {
-  at: 0, week: 0, day: null, weekend: false, sel: null, run: null, free: [], amount: null, leave: null, kinds: null, alone: new Set(),
+  at: 0, week: 0, day: null, weekend: false, sel: null, free: [], amount: null, leave: null, kinds: null, asked: null,
   side: 'records', pane: null, markdown: false, role: null, open: new Set(), folded: null,
   before: null, acting: false, holding: false,
 };
@@ -301,6 +300,8 @@ async function moveInTime(from, to) {
     bd.folded = null;
     renderBoard();
   });
+  /* what is open again is asked again */
+  if (bd.asked) nextPlace();
   say(null);
   if (await keepStep(associations) && moment.backlog?.way === 'out') await leaveBacklog(step, moment.backlog);
 }
@@ -406,8 +407,10 @@ function say(text) {
 
 const placeOf = r => (r.kind === 'capture' ? r.id : r.repo);
 
-/* where records without a Project come from: [{place, records}], each a repo,
-   a working directory or one note */
+const isPlace = p => p.records[0].kind !== 'capture';
+
+/* where records without a Project come from: [{place, records}], each a repo or
+   a working directory, the fullest first, or after them one note */
 function openPlaces(placed) {
   const places = new Map();
   for (const p of placed) {
@@ -415,73 +418,155 @@ function openPlaces(placed) {
     const place = placeOf(p.record);
     places.set(place, [...(places.get(place) ?? []), p.record]);
   }
-  return [...places].map(([place, records]) => ({ place, records }));
+  return [...places].map(([place, records]) => ({ place, records }))
+    .sort((a, b) => isPlace(b) - isPlace(a) || (isPlace(a) ? b.records.length - a.records.length : 0));
 }
 
-/* many places with a record or two are one question */
-function fewPlaces(places) {
-  const few = places.filter(p => p.records[0].kind !== 'capture' && p.records.length <= 2 &&
-    !bd.alone.has(p.place));
-  return few.length > 2 ? few : [];
-}
-
-/* the places the chosen block asks about, or nothing */
-function askedPlaces(places) {
-  if (bd.sel === 'few') return fewPlaces(places);
-  const [, kind, ...place] = (bd.sel ?? '').split('|');
-  return kind === 'r' ? places.filter(p => p.place === place.join('|')) : [];
-}
-
-function askNext() {
-  const places = openPlaces(placedEvidence());
-  const few = fewPlaces(places);
-  const next = places.find(p => !few.includes(p));
-  bd.sel = next ? blockIdOf(next) : few.length ? 'few' : null;
-}
 const blockIdOf = p => `${p.records[0].date}|r|${p.place}`;
 
-/* a repo's answer holds for every Report; a note's for its own entry */
-function answerPlaces(project) {
-  const asked = askedPlaces(openPlaces(placedEvidence()));
-  if (!asked.length) return;
-  const repos = {};
-  const notes = {};
-  for (const { place, records } of asked) {
-    if (records[0].kind === 'capture') notes[place] = project;
-    else repos[place] = project;
-  }
-  const label = asked.length > 1 ? `${asked.length} places go to ${project} from now on`
-    : asked[0].records[0].kind === 'capture' ? `Placed under ${project}`
-      : `${asked[0].place} goes to ${project} from now on`;
-  takeStep(label, d => {
-    Object.assign(d.assign, notes);
-    /* an exception made earlier would hide the rule just given */
-    for (const { records } of asked) for (const r of records) if (!(r.id in notes)) delete d.assign[r.id];
-  }, Object.keys(repos).length ? { repos } : null);
-  bd.at = projectIndex(project);
-  askNext();
+/* some of the place's records are at home in a Project: then what is asked is
+   about the others alone */
+const atHome = place => placedEvidence().some(p =>
+  p.project && placeOf(p.record) === place && !ev.snapshot.decisions.assign[p.record.id]);
+
+/* the window that asks where records belong. bd.asked: Map(place => {place,
+   rule, ids}) while it is open; what is answered stays in it, to be seen and
+   changed. rule: the answer is for the place and not for these records alone */
+function askPlaces(place = null) {
+  if (!canDecide()) return;
+  bd.asked = new Map();
   renderBoard();
+  if (place === null) nextPlace();
+  else [...$('place-list').children].find(row => row.dataset.place === place)?.focus();
+}
+function closePlaces() {
+  bd.asked = null;
+  renderBoard();
+  $('bmain').focus();
+}
+function nextPlace() {
+  ($('place-list').querySelector('.place:not(.done)') ?? $('place-done')).focus();
 }
 
-/* a repo's answer holds for what is recorded there later as well, unless its
-   other records are at home in a Project: then it is about these alone */
-function leaveOutPlaces() {
-  const placed = placedEvidence();
-  const asked = askedPlaces(openPlaces(placed));
-  if (!asked.length) return;
-  const { assign } = ev.snapshot.decisions;
-  const atHome = place => placed.some(p => p.project && placeOf(p.record) === place && !assign[p.record.id]);
-  const places = asked.filter(p => p.records[0].kind !== 'capture' && !atHome(p.place)).map(p => p.place);
-  const ids = asked.filter(p => !places.includes(p.place)).flatMap(p => p.records.map(r => r.id));
-  const what = asked.length > 1 ? `${asked.length} places` : places[0] ?? plural(ids.length, 'record');
-  takeStep(`${what} left out of this Report`, d => {
-    d.ignore.push(...ids);
-    d.out = [...new Set([...d.out, ...places])];
+/* its records, those still open, and the answer: a Project, null for left
+   out, undefined for none or one for each record */
+function answerOf({ place, rule, ids }, placed) {
+  const mine = placed.filter(p => ids.has(p.record.id));
+  const open = mine.filter(p => !p.project && !p.ignored).map(p => p.record);
+  const all = new Set(mine.map(p => (p.ignored ? null : p.project)));
+  const answer = open.length ? undefined : rule ? ev.associations.repos[place] : all.size === 1 ? [...all][0] : undefined;
+  return { records: mine.map(p => p.record), open, answer };
+}
+
+/* to: a Project, or null to leave the place out */
+function answerPlace(asked, to) {
+  const { place, rule, ids } = asked;
+  const { open } = answerOf(asked, placedEvidence());
+  const label = rule ? (to ? `${place} goes to ${to} from now on` : `${place} never tracked from now on`)
+    : to ? `Placed under ${to}` : `${plural(ids.size, 'record')} left out of this Report`;
+  takeStep(label, d => {
+    if (rule) {
+      /* an exception made earlier would hide the rule just given */
+      for (const { id } of open) delete d.assign[id];
+      return;
+    }
+    d.ignore = d.ignore.filter(id => !ids.has(id));
+    for (const id of ids) {
+      if (to) d.assign[id] = to;
+      else {
+        delete d.assign[id];
+        d.ignore.push(id);
+      }
+    }
+  }, rule ? { repos: { [place]: to } } : null);
+  if (to) bd.at = projectIndex(to);
+}
+
+/* none of what is recorded in these places is for any Report, but a record
+   given to a Project by itself stays there */
+function neverTrack(places) {
+  const loose = placedEvidence().filter(p => !p.project && places.includes(placeOf(p.record)));
+  takeStep(`${places.length > 1 ? plural(places.length, 'place') : places[0]} never tracked from now on`, d => {
     /* an exception made earlier would hold against the answer */
-    for (const { records } of asked) for (const r of records) delete d.assign[r.id];
-  });
-  askNext();
-  renderBoard();
+    for (const { record } of loose) delete d.assign[record.id];
+  }, { repos: Object.fromEntries(places.map(place => [place, null])) });
+}
+
+/* a merge says little about the work it brings in */
+const firstTexts = records => [...records].sort((a, b) => /^Merge /.test(a.text) - /^Merge /.test(b.text))
+  .slice(0, GISTS).map(r => r.text).join(' · ');
+const kindsText = records => [...Map.groupBy(records, r => r.kind)]
+  .map(([kind, all]) => plural(all.length, kind)).join(', ');
+
+function placeHtml(asked, { records, open, answer }, colors) {
+  const { place, rule } = asked;
+  const listed = open.length ? open : records;
+  const note = records[0].kind === 'capture';
+  const key = `place|${place}`;
+  const shown = bd.open.has(key);
+  const days = () => [...Map.groupBy(listed, r => r.date)].map(([date, all]) =>
+    `<div class="bday"><h3>${workDay(date).label}</h3>${dayRecordsHtml(`${date}|r|${place}`, all, false, 'open')}</div>`).join('');
+  const button = (to, label, key, title) => `<button data-to="${esc(to ?? '')}" data-key="${key}" aria-pressed="${answer === to}" ` +
+    `title="${esc(title)}" style="${to ? tint(to, colors) : ''}">${to ? '<i class="bdot"></i>' : ''}${esc(label)}</button>`;
+  return `<section class="place${open.length ? '' : ' done'}" data-place="${esc(place)}" tabindex="-1" aria-label="${esc(note ? records[0].text : place)}">` +
+    (note ? `<p class="phead"><b class="pname">${esc(records[0].text)}</b><span class="brm">${
+      ['your note', workDay(records[0].date).label, records[0].minutes == null ? '' : durationText(records[0].minutes)]
+        .filter(Boolean).join(' · ')}</span></p>`
+      : `<button class="bfold" data-fold="${esc(key)}" aria-expanded="${shown}" title="Show its records"><span class="pname">${
+        esc(place)}</span><span class="brm">${kindsText(listed)}</span></button>` +
+        (shown ? days() : `<p class="pwhat">${esc(firstTexts(listed))}</p>`)) +
+    `<div class="hnames" role="group" aria-label="Project">${projectNames().map((name, i) =>
+      button(name, name, i < 9 ? i + 1 : '', rule ? `${place} goes here, now and in later weeks` : 'It goes here')).join('')}${
+      button(null, rule ? 'Never track' : 'Leave it out', 'x', rule ? `${place} stays out of every Report` : 'It stays out of this Report')
+    }</div></section>`;
+}
+
+function renderPlaces(placed, places, colors) {
+  $('placeview').classList.toggle('open', Boolean(bd.asked));
+  if (!bd.asked) return;
+  /* a Refresh or an Undo can bring more while it is open */
+  for (const { place, records } of places) {
+    if (!bd.asked.has(place)) {
+      bd.asked.set(place, { place, rule: records[0].kind !== 'capture' && !atHome(place), ids: new Set() });
+    }
+    for (const { id } of records) bd.asked.get(place).ids.add(id);
+  }
+  const rows = [...bd.asked.values()].map(asked => ({ asked, ...answerOf(asked, placed) })).filter(r => r.records.length);
+  const list = $('place-list');
+  const row = [...list.children].findIndex(r => r.contains(document.activeElement));
+  const at = row < 0 ? -1 : [...list.children[row].querySelectorAll('button')].indexOf(document.activeElement);
+  draw(list, rows.map(r => placeHtml(r.asked, r, colors)).join(''));
+  if (row >= 0 && !list.contains(document.activeElement)) {
+    const again = list.children[row];
+    (again?.querySelectorAll('button')[at] ?? again)?.focus({ preventScroll: true });
+  }
+  const rest = rows.filter(r => r.open.length && r.asked.rule).map(r => r.asked.place);
+  $('place-never').hidden = rest.length < 2;
+  $('place-never').textContent = `Never track ${rest.length < rows.length ? 'the other' : 'all'} ${rest.length}`;
+  $('place-never').onclick = () => {
+    neverTrack(rest);
+    nextPlace();
+  };
+}
+
+function clickPlaces(e) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if ('to' in b.dataset) {
+    answerPlace(bd.asked.get(b.closest('.place').dataset.place), b.dataset.to || null);
+    nextPlace();
+  } else clickRecord(e);
+}
+
+/* the keys answer for the place that has the focus, or the first open one */
+function placesKeydown(e) {
+  if (e.key === 'Escape') closePlaces();
+  else if (e.key === 'u') undoStep();
+  else if (/^[1-9x]$/.test(e.key)) {
+    const row = document.activeElement.closest('.place') ?? $('place-list').querySelector('.place:not(.done)');
+    row?.querySelector(`[data-key="${e.key}"]`)?.click();
+  } else return;
+  e.preventDefault();
 }
 
 const projectIndex = name =>
@@ -1078,11 +1163,8 @@ function putIn(record) {
 
 /* what the author would confirm without it counting */
 function uncounted(dates) {
-  const loose = openPlaces(placedEvidence()).flatMap(p => p.records).length;
   const asking = dates.filter(c => c.blocks.some(asksTime)).map(c => workDay(c.date).label);
-  const parts = [loose ? `${plural(loose, 'record')} without a Project` : '',
-    asking.length ? `the work on ${asking.join(', ')}` : ''].filter(Boolean);
-  return parts.length ? `${parts.join(' and ')} will not count` : '';
+  return asking.length ? `The work on ${asking.join(', ')} will not count` : '';
 }
 
 function confirmWeek() {
@@ -1168,11 +1250,10 @@ const moveRecord = (record, project) => takeStep(`Moved to ${project}`, d => {
   d.same = d.same.filter(ids => !ids.includes(record.id));
 });
 
-/* the Report's dates with their blocks, one per Project and one per place
-   that has no Project yet: [{date, blocks: [{id, project, place, minutes,
-   timed, records}], minutes}] */
+/* the Report's dates with their blocks, one per Project and one per note
+   that has no Project yet: [{date, blocks: [{id, project, minutes, timed,
+   records}], minutes}] */
 function boardDates({ per, placed }) {
-  const few = new Set(fewPlaces(openPlaces(placed)).map(p => p.place));
   return periodDays(state.current).map(date => {
     const on = name => per.get(name)?.dates.find(d => d.date === date);
     const records = placed.filter(p => !p.ignored && p.record.date === date);
@@ -1182,26 +1263,13 @@ function boardDates({ per, placed }) {
       const mine = records.filter(p => p.project === name).map(p => p.record);
       if (!d || (!mine.length && !d.timed)) continue;
       blocks.push({
-        id: `${date}|p|${name}`, project: name, place: null, minutes: d.timed + d.share,
+        id: `${date}|p|${name}`, project: name, minutes: d.timed + d.share,
         timed: d.timed, set: d.set, records: mine,
       });
     }
-    const places = openPlaces(records)
-      .map(p => ({ ...p, timed: p.records.reduce((s, r) => s + (r.minutes ?? 0), 0) }));
-    const share = (on(null)?.share ?? 0) / places.filter(p => !p.timed).length;
-    const small = places.filter(p => few.has(p.place));
-    for (const p of places.filter(p => !small.includes(p))) {
-      blocks.push({
-        id: `${date}|r|${p.place}`, project: null, place: p.place, records: p.records,
-        timed: p.timed, minutes: p.timed || share,
-      });
-    }
-    if (small.length) {
-      blocks.push({
-        id: 'few', project: null, place: small.length > 1 ? `${small.length} other places` : small[0].place,
-        records: small.flatMap(p => p.records), names: small.map(p => p.place),
-        timed: 0, minutes: small.length * share,
-      });
+    for (const p of openPlaces(records).filter(p => !isPlace(p))) {
+      const minutes = p.records[0].minutes ?? 0;
+      blocks.push({ id: blockIdOf(p), project: null, records: p.records, timed: minutes, minutes });
     }
     for (const [kind, minutes] of Object.entries(ev.snapshot?.decisions.leave[date] ?? {})) {
       blocks.push({
@@ -1266,12 +1334,10 @@ function gist(records) {
 /* the figure a Project stands at: its heading's, or the estimate's */
 const daysOf = (h, proposals) => h.days ?? proposals[h.name]?.days ?? null;
 
-const placeName = b => (b.records[0].kind === 'capture' ? b.records[0].text : b.place);
-
-/* what a block is about in one line, the end of it counting the rest */
+/* what records are about in one line, the end of it counting the rest */
 const GISTS = 3;
-function gistLine({ records, names }) {
-  const lines = names?.length > 1 ? names.map(name => ({ label: null, records: [{ text: name }] })) : gist(records);
+function gistLine(records) {
+  const lines = gist(records);
   const shown = lines.length > GISTS ? lines.slice(0, GISTS - 1) : lines;
   const rest = lines.slice(shown.length).reduce((s, l) => s + l.records.length, 0);
   return [...shown.map(l => (l.label ? `${l.label} ${l.records.length}` : l.records[0].text)),
@@ -1289,7 +1355,8 @@ const RECORD_ICONS = {
   capture: '<path d="M3 13l1-3 7-7 2 2-7 7z"/>',
 };
 
-function recordHtml(r, withPlace, out = false) {
+/* as: 'out' when it is left out, 'open' while it has no Project */
+function recordHtml(r, withPlace, as = '') {
   const used = Boolean(ev.snapshot.decisions.links[r.id]);
   const meta = [used ? 'in the text' : '', sameWorkAs(r) ? 'counted once' : '',
     r.start == null ? '' : `${clockText(r.start)}–${clockText(r.end)}`, r.minutes == null ? '' : durationText(r.minutes),
@@ -1297,63 +1364,65 @@ function recordHtml(r, withPlace, out = false) {
   return `<div class="brec" data-record="${esc(r.id)}">` +
     `<svg viewBox="0 0 16 16" aria-hidden="true">${RECORD_ICONS[r.kind]}</svg>` +
     `<span class="brt">${esc(r.text)}</span>${meta ? `<span class="brm">${esc(meta)}</span>` : ''}` +
-    (out ? '<button data-restore>Count it again</button>'
-      : (used ? '' : '<button data-put title="Add it to This week as a bullet">Put in</button>') +
+    (as === 'out' ? '<button data-restore>Count it again</button>'
+      : (used || as === 'open' ? '' : '<button data-put title="Add it to This week as a bullet">Put in</button>') +
         '<button data-more aria-haspopup="menu" aria-label="More" title="What else to do with this record"></button>') + '</div>';
 }
 
-/* the chosen Project's records by date, folded as in its blocks */
+/* one day's records: the author's notes, commits folded by area, the first of
+   the rest */
 const SHOWN = 4;
+function dayRecordsHtml(id, records, withPlace, as) {
+  const row = r => recordHtml(r, withPlace, as);
+  const fold = (id, label, count, records) => {
+    const open = bd.open.has(id);
+    return `<button class="bfold" data-fold="${esc(id)}" aria-expanded="${open}"><span>${esc(label)}</span>` +
+      `${count ? `<span class="brm">${count}</span>` : ''}</button>` +
+      (open ? `<div class="bin">${records.map(row).join('')}</div>` : '');
+  };
+  const lines = gist(records);
+  const notes = lines.filter(l => !l.label && l.records[0].kind === 'capture');
+  const rest = lines.filter(l => !l.label && l.records[0].kind !== 'capture').map(l => l.records[0]);
+  const shown = rest.length > SHOWN + 2 ? rest.slice(0, SHOWN) : rest;
+  const more = rest.slice(shown.length);
+  return notes.map(l => row(l.records[0])).join('') +
+    lines.filter(l => l.label).map(l => fold(`${id}|${l.label}`, l.label,
+      plural(l.records.length, l.records[0].kind), l.records)).join('') +
+    shown.map(row).join('') + (more.length ? fold(`${id}|more`, `${more.length} more`, '', more) : '');
+}
+
+/* the chosen Project's days, and the records of those that are open */
 function recordsHtml(name, dates) {
   const days = dates.map(c => ({ ...c, block: c.blocks.find(b => b.project === name && !b.leave) }))
     .filter(c => c.block);
   const note = noteOf(bd.sel);
   const withPlace = new Set(days.flatMap(c => c.block.records.map(r => r.repo)).filter(Boolean)).size > 1;
-  const fold = (id, label, count, records) => {
-    const open = bd.open.has(id);
-    return `<button class="bfold" data-fold="${esc(id)}" aria-expanded="${open}"><span>${esc(label)}</span>` +
-      `${count ? `<span class="brm">${count}</span>` : ''}</button>` +
-      (open ? `<div class="bin">${records.map(r => recordHtml(r, withPlace)).join('')}</div>` : '');
-  };
-  return days.map(c => {
-    const lines = gist(c.block.records);
-    const folds = lines.filter(l => l.label);
-    const notes = lines.filter(l => !l.label && l.records[0].kind === 'capture');
-    const rest = lines.filter(l => !l.label && l.records[0].kind !== 'capture').map(l => l.records[0]);
-    const shown = rest.length > SHOWN + 2 ? rest.slice(0, SHOWN) : rest;
-    const more = rest.slice(shown.length);
-    return `<div class="bday${c.block.id === bd.sel || c.block.records.includes(note) ? ' on' : ''}"><h3>${workDay(c.date).label}</h3>` +
-      notes.map(l => recordHtml(l.records[0], withPlace)).join('') +
-      folds.map(l => fold(`${c.block.id}|${l.label}`, l.label,
-        plural(l.records.length, l.records[0].kind), l.records)).join('') +
-      shown.map(r => recordHtml(r, withPlace)).join('') +
-      (more.length ? fold(`${c.block.id}|more`, `${more.length} more`, '', more) : '') + '</div>';
+  return days.map(({ date, block }) => {
+    const open = bd.open.has(block.id);
+    return `<div class="bday${block.id === bd.sel || block.records.includes(note) ? ' on' : ''}">` +
+      `<h3><button class="bfold" data-fold="${esc(block.id)}" aria-expanded="${open}"><span>${workDay(date).label}</span>` +
+      `<span class="brm">${[timeText(block), plural(block.records.length, 'record')].filter(Boolean).join(' · ')}</span></button></h3>` +
+      (open ? dayRecordsHtml(block.id, block.records, withPlace) : '') + '</div>';
   }).join('') || '<p class="bnone">Nothing recorded for this Project in this period.</p>';
 }
 
-/* records left out belong to no Project any more, so every list ends with them */
+/* what is left out belongs to no Project any more, so every list ends with it:
+   whole places, then single records */
 function leftOutHtml() {
   const out = placedEvidence().filter(p => p.ignored).map(p => p.record);
   if (!out.length) return '';
   const open = bd.open.has('out');
+  const never = Map.groupBy(out.filter(r => neverTracked(r, ev.associations)), r => r.repo);
   return `<button class="bfold" data-fold="out" aria-expanded="${open}"><span>Left out</span>` +
     `<span class="brm">${plural(out.length, 'record')}</span></button>` +
-    (open ? `<div class="bin">${out.map(r => recordHtml(r, true, true)).join('')}</div>` : '');
+    (open ? `<div class="bin">${[...never].map(([place, records]) => `<div class="brec"><span class="brt">${esc(place)}</span>` +
+      `<span class="brm">never tracked · ${plural(records.length, 'record')}</span>` +
+      `<button data-track="${esc(place)}">Track it again</button></div>`).join('')}${
+      out.filter(r => !never.has(r.repo)).map(r => recordHtml(r, true, 'out')).join('')}</div>` : '');
 }
 
-/* one record of a place left out: the others read so far stay out, and the
-   place is asked about again */
-function countAgain(record) {
-  const others = placedEvidence().filter(p => p.ignored && p.record.kind !== 'capture' && p.record.repo === record.repo)
-    .map(p => p.record.id);
-  takeStep('Counted again', d => {
-    if (inPlaceLeftOut(record, d)) {
-      d.out = d.out.filter(place => place !== record.repo);
-      d.ignore = [...new Set([...d.ignore, ...others])];
-    }
-    d.ignore = d.ignore.filter(id => id !== record.id);
-  });
-}
+const countAgain = record => takeStep('Counted again', d => { d.ignore = d.ignore.filter(id => id !== record.id); });
+const trackAgain = place => takeStep(`${place} tracked again`, () => {}, { repos: { [place]: undefined } });
 
 /* each kind of right side has its own width, in percent */
 const SIDES = { records: 34, email: 56, words: 54 };
@@ -1408,15 +1477,15 @@ function renderSide(name, dates) {
   list.scrollTop = top;
 }
 
-/* while something waits for a Project, the strip is where it is answered */
-function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
-  const asking = asked.length || bd.free.length;
+/* while it is asked what empty time was, the strip is where it is answered */
+function stripHtml({ heads, proposals, per }, colors, estimates) {
+  const asking = bd.free.length;
   const { lines, sections } = splitSections($('editor').value);
   return heads.map((h, i) => {
     const minutes = per.get(h.name)?.minutes;
     const days = h.state === 'malformed' ? null : daysOf(h, proposals);
     const estimate = h.state === 'confirmed' && minutes ? estimates[h.name]?.days : undefined;
-    const note = bd.leave ? 'count it here' : bd.free.length ? 'it was this' : asked.length ? `put ${asked.length > 1 ? 'them' : 'it'} here`
+    const note = bd.leave ? 'count it here' : bd.free.length ? 'it was this'
       : h.state === 'malformed' ? 'its heading needs Days'
         : [estimate !== undefined && !sameDays(estimate, h.days) ? `estimate ${fmtNum(estimate)}`
           : minutes ? durationText(minutes) : '', h.state === 'confirmed' ? 'confirmed' : 'not confirmed',
@@ -1425,22 +1494,19 @@ function stripHtml({ heads, proposals, per }, colors, asked, estimates) {
     return `<div class="bp${i === bd.at && !asking ? ' on' : ''}" data-at="${i}" ` +
       `style="--t:var(--c${colors[h.name] + 1})"><button class="bpd" title="Type the Days">${
         days === null ? '?' : fmtNum(days)}</button>` +
-      `<button class="bpw">${asked.length && i < 9 ? `<kbd>${i + 1}</kbd>` : ''}<span class="bpn">${esc(h.name)}</span>` +
-      `<small>${note}</small></button>` +
+      `<button class="bpw"><span class="bpn">${esc(h.name)}</span><small>${note}</small></button>` +
       '<button class="bpmore" title="Rename, move or remove" aria-label="Rename, move or remove" aria-haspopup="menu"></button></div>';
   }).join('');
 }
-
-const KEY = '<span class="bkey"><i class="sure"></i>recorded or set by you</span>' +
-  '<span class="bkey"><i></i>≈ estimated from records</span><span class="bkey"><i class="raw"></i>no Project yet</span>';
 
 const moveSelect = (names, project, title) => `<select data-move title="${title}"><option value="">Move to…</option>${
   names.filter(n => n !== project).map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
 /* the notes of a block that say no time, so they are no blocks of their own */
 const looseNotes = b => b.records.filter(r => r.kind === 'capture' && !isNote(r));
 
-/* the line under the board: the question, what is chosen, or the key */
-function lineHtml(asked, chosen, names, dates) {
+/* the line under the board: the question, what is chosen, or what has no
+   Project yet and where the records come from */
+function lineHtml(places, chosen, names, dates) {
   if (bd.leave) {
     return '<b>Which Project does leave count under?</b><span>Pick it below; the choice is kept.</span>' +
       '<span class="grow"></span><button data-cancel>Cancel</button>';
@@ -1460,19 +1526,6 @@ function lineHtml(asked, chosen, names, dates) {
         .join('')}</span>${known ? '<span>or</span>' : ''}${(bd.kinds ?? LEAVE_KINDS).map(k =>
         `<button data-leave="${esc(k)}">${esc(k)}</button>`).join('')}` +
       '<span class="grow"></span><button data-cancel>Cancel</button>';
-  }
-  if (asked.length > 1) {
-    return `<b>Where do these ${asked.length} belong?</b><span class="bchips">${asked.map(p =>
-      `<button data-alone="${esc(p.place)}" title="Ask about it on its own: ${esc(p.records.map(r => r.text).join('; '))}">` +
-      `${esc(p.place)}</button>`).join('')}</span><span class="grow"></span><button data-out>Not for the Report</button>`;
-  }
-  if (asked.length) {
-    const [{ place, records }] = asked;
-    const note = records[0].kind === 'capture';
-    return `<b>Where does ${note ? `“${esc(records[0].text)}”` : esc(place)} belong?</b><span>` +
-      (note ? 'Pick a Project below.' : `Pick a Project below: ${records.length === 1 ? 'its record goes'
-        : `all ${records.length} records go`} there, now and in later weeks.`) +
-      '</span><span class="grow"></span><button data-out>Not for the Report</button>';
   }
   if (chosen?.note) {
     const { note, project } = chosen;
@@ -1504,7 +1557,9 @@ function lineHtml(asked, chosen, names, dates) {
       timeLabel(ev.snapshot.refreshed)}${notices ? ` · ${plural(notices, 'notice')}` : ''}</button>`
     : '<button id="bread">Records not read yet: read them</button>';
   const alone = ev.snapshot?.refreshed && !Object.keys(ev.snapshot.machines).length;
-  return `${KEY}<span class="grow"></span>${alone
+  const open = places.filter(isPlace);
+  return `${open.length ? `<button data-places title="${esc(open.map(p => p.place).join(', '))}">${
+    plural(open.length, 'place')} without a Project: not counted</button>` : ''}<span class="grow"></span>${alone
     ? '<span>Commits and sessions join in once the helper runs here</span><button data-helper>Set it up</button>' : ''}${read}`;
 }
 
@@ -1526,6 +1581,8 @@ function renderBoard() {
       $(id).hidden = true;
     }
     $('bnote').textContent = '';
+    bd.asked = null;
+    $('placeview').classList.remove('open');
     for (const id of ['btotal', 'bstrip', 'btabs', 'brecords']) draw($(id), '');
     $('pwrap').classList.remove('records');
     document.body.classList.remove('fields');
@@ -1534,7 +1591,7 @@ function renderBoard() {
   }
   if (bd.file !== file) {
     Object.assign(bd, {
-      file, at: 0, week: 0, day: null, weekend: false, sel: null, free: [], leave: null, kinds: null, alone: new Set(),
+      file, at: 0, week: 0, day: null, weekend: false, sel: null, free: [], leave: null, kinds: null, asked: null,
       open: new Set(), folded: null,
     });
     closeForm();
@@ -1550,16 +1607,14 @@ function renderBoard() {
   const colors = projectColors(heads.map(h => h.name));
   const placed = placedEvidence();
   const places = openPlaces(placed);
-  const asked = askedPlaces(places);
   const every = boardDates({ per, placed });
   const shown = every.filter(c => workDay(c.date).weekday || c.blocks.length);
   const weekOf = date => Math.floor(every.findIndex(c => c.date === date) / 7);
   /* a question or a choice brings its own week up */
   const chosenDate = every.find(c => c.date === bd.sel?.split('|')[0])?.date;
-  const shows = `${bd.sel}@${bd.run?.start}`;
-  const chose = chosenDate && bd.shownFor !== shows;
+  const chose = chosenDate && bd.shownFor !== bd.sel;
   if (chose) Object.assign(bd, { week: weekOf(chosenDate), day: chosenDate });
-  bd.shownFor = shows;
+  bd.shownFor = bd.sel;
   const dates = every.filter(c => weekOf(c.date) === bd.week);
   draw($('bspan'), spanHtml(every, weeks));
   $('bpadd').hidden = false;
@@ -1567,15 +1622,15 @@ function renderBoard() {
   const note = noteOf(bd.sel);
   const chosen = note ? { note, project: noteFrom(note).project } : every.flatMap(c => c.blocks.filter(b => (b.project || b.leave) && b.id === bd.sel).map(b => ({ b, date: c.date })))[0];
   bd.free = bd.free.filter(date => shown.some(c => c.date === date && freeMinutes(c)));
-  const asking = asked.length > 0 || bd.free.length > 0;
+  const asking = bd.free.length > 0;
   $('bline').classList.toggle('ask', asking);
-  renderLine(lineHtml(asked, chosen, heads.map(h => h.name), shown));
+  renderLine(lineHtml(places, chosen, heads.map(h => h.name), shown));
   $('bstrip').classList.toggle('ask', asking);
   renderFields();
   const estimates = estimateOf({ heads, placed, confirmed: new Set() });
   /* a Project can get its new name while its tile has the focus */
   const focused = [...$('bstrip').children].findIndex(tile => tile.querySelector('.bpw') === document.activeElement);
-  draw($('bstrip'), stripHtml({ heads, proposals, per }, colors, asked, estimates));
+  draw($('bstrip'), stripHtml({ heads, proposals, per }, colors, estimates));
   if (focused >= 0) $('bstrip').children[focused]?.querySelector('.bpw')?.focus({ preventScroll: true });
   const settled = heads.every(h => h.state === 'confirmed' || h.state === 'malformed');
   const folded = bd.folded ?? settled;
@@ -1594,6 +1649,7 @@ function renderBoard() {
   draw($('bband'), bandHtml(shown, colors));
   $('bfold').textContent = folded ? 'Show the week' : 'Hide the week';
   renderSide(heads[bd.at]?.name, every);
+  renderPlaces(placed, places, colors);
   const total = heads.reduce((s, h) => s + (daysOf(h, proposals) ?? 0), 0);
   const due = dueDays(parseReport($('editor').value), every);
   draw($('btotal'), `<b>${fmtNum(total)}</b>${due ? ` of ${fmtNum(due.days)}` : ''} days${due?.soFar ? ' so far' : ''}`);
@@ -1980,14 +2036,31 @@ async function openWeekList() {
   $('bweeks').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 
-/* a block leads to its Project and, in the list, to its day */
-function chooseBlock(id, start = null) {
+/* a click in a list of records */
+function clickRecord(e) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const record = recordById(b.closest('[data-record]')?.dataset.record);
+  if (b.dataset.fold) {
+    if (!bd.open.delete(b.dataset.fold)) bd.open.add(b.dataset.fold);
+    renderBoard();
+  } else if ('put' in b.dataset) putIn(record);
+  else if ('more' in b.dataset) openRecordMenu(b, record);
+  else if ('restore' in b.dataset) countAgain(record);
+  else if (b.dataset.track) trackAgain(b.dataset.track);
+}
+
+/* a block leads to its Project and opens its day in the list */
+function chooseBlock(id) {
   bd.sel = bd.sel === id ? null : id;
-  bd.run = start === null ? null : { id, start };
   bd.free = [];
   const note = noteOf(bd.sel);
   const name = note ? noteFrom(note).project : projectOf(bd.sel);
-  if (name) Object.assign(bd, { at: projectIndex(name), side: 'records' });
+  for (const key of bd.open) if (projectOf(key)) bd.open.delete(key);
+  if (name) {
+    Object.assign(bd, { at: projectIndex(name), side: 'records' });
+    bd.open.add(`${id.split('|')[0]}|p|${name}`);
+  }
   renderBoard();
   document.querySelector('#brecords .bday.on')?.scrollIntoView({ block: 'nearest' });
 }
@@ -2005,10 +2078,6 @@ function chooseProject(i) {
   }
   if (bd.free.length) {
     if ($('bwhat')) fillEmpty($('bwhat').value, name);
-    return;
-  }
-  if (askedPlaces(openPlaces(placedEvidence())).length) {
-    answerPlaces(name);
     return;
   }
   Object.assign(bd, { at: i, sel: null });
@@ -2059,8 +2128,9 @@ function openRecordMenu(anchor, record) {
       delete d.assign[record.id];
       d.same = d.same.filter(ids => !ids.includes(record.id));
       d.ignore.push(record.id);
-    })), ...(record.kind === 'capture'
-      ? [item('Remove it from capture.txt', () => removeNote(record))] : []),
+    })), ...(record.kind === 'capture' ? [item('Remove it from capture.txt', () => removeNote(record))]
+      : ev.snapshot.decisions.assign[record.id] ? []
+        : [item(`Never track ${record.repo}`, () => neverTrack([record.repo]))]),
   ]);
 }
 
@@ -2085,7 +2155,7 @@ function moveChoice(dx, dy) {
   const block = cols[col][row];
   if (chosen(block)) return;
   bd.sel = null;
-  chooseBlock(block.dataset.id, runStart(block));
+  chooseBlock(block.dataset.id);
   /* Enter is about the block now, no longer about the button last pressed */
   document.activeElement.blur();
 }
@@ -2096,13 +2166,17 @@ const MOVES = {
 };
 
 function boardKeydown(e) {
-  if (e.defaultPrevented || document.querySelector('.modal.open, #histview.open')) return;
+  if (e.defaultPrevented || document.querySelector('.modal.open:not(#placeview), #histview.open')) return;
   const mod = e.ctrlKey || e.metaKey;
   /* a line being typed has its own history, the browser's */
   if (mod && /^[zy]$/i.test(e.key) && !e.target.matches('input, #diskview')) {
     e.preventDefault();
     if (e.shiftKey || e.key.toLowerCase() === 'y') redoStep();
     else undoStep();
+    return;
+  }
+  if (bd.asked) {
+    if (!mod && !e.altKey && !e.target.closest('#bmenu')) placesKeydown(e);
     return;
   }
   if (e.altKey && !mod && /^Arrow(Left|Right)$/.test(e.key) && !e.target.closest('#editor')) {
@@ -2127,7 +2201,6 @@ function boardKeydown(e) {
   else if (e.key === 'Delete' && note) removeNote(note);
   else if (e.key === 'n') newNoteNow();
   else if (e.key === 's') pressTimer();
-  else if (e.key === 'x') leaveOutPlaces();
   else if (e.key === 'u') undoStep();
   else if (e.key === 'i') writeText();
   else if (e.key === 'b') foldBacklog();
@@ -2143,9 +2216,8 @@ function initBoard() {
   $('bstrip').addEventListener('click', e => {
     const b = e.target.closest('[data-at]');
     if (!b) return;
-    const asked = bd.free.length || askedPlaces(openPlaces(placedEvidence())).length;
     if (e.target.matches('.bpmore')) openProjectMenu(e.target, Number(b.dataset.at));
-    else if (!asked && e.target.matches('button.bpd')) typeDays(e.target, Number(b.dataset.at));
+    else if (!bd.free.length && e.target.matches('button.bpd')) typeDays(e.target, Number(b.dataset.at));
     else if (e.target.closest('button')) chooseProject(Number(b.dataset.at));
   });
   $('bspan').addEventListener('click', e => {
@@ -2157,10 +2229,7 @@ function initBoard() {
   $('bmain').addEventListener('click', () => {
     if ($('bmain').dataset.does === 'copy') copyNow();
     else if ($('bmain').dataset.does === 'confirm') confirmWeek();
-    else {
-      askNext();
-      renderBoard();
-    }
+    else askPlaces();
   });
   $('bconfirm').addEventListener('click', confirmWeek);
   $('bfold').addEventListener('click', () => {
@@ -2175,7 +2244,7 @@ function initBoard() {
       if (ev.snapshot?.refreshed) openSources(b);
       else refreshNow();
     } else if ('helper' in b.dataset) openSettings();
-    else if ('out' in b.dataset) leaveOutPlaces();
+    else if ('places' in b.dataset) askPlaces();
     else if (b.dataset.by) nudge(Number(b.dataset.by));
     else if ('amount' in b.dataset) {
       bd.amount = Number(b.dataset.amount) || null;
@@ -2188,12 +2257,6 @@ function initBoard() {
     else if ('unleave' in b.dataset) removeLeave(bd.sel);
     else if ('unnote' in b.dataset) {
       removeNote(noteOf(bd.sel) ?? boardRecords(bd.sel).find(r => r.kind === 'capture' && !isNote(r)));
-    }
-    else if (b.dataset.alone) {
-      bd.alone.add(b.dataset.alone);
-      const place = openPlaces(placedEvidence()).find(p => p.place === b.dataset.alone);
-      bd.sel = blockIdOf(place);
-      renderBoard();
     }
   });
   $('bline').addEventListener('keydown', e => {
@@ -2290,16 +2353,14 @@ function initBoard() {
       renderBoard();
       return;
     }
-    if (e.target.closest('[data-keepday]')) {
-      keepRuns(e.target.closest('.bcol').dataset.date);
-      return;
-    }
     const b = e.target.closest('.bk');
     const took = Number(e.target.closest('[data-took]')?.dataset.took);
     if (took) {
       const [date] = b.dataset.id.split('|');
       const project = projectOf(b.dataset.id);
-      takeStep(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: took }));
+      /* set time replaces what the entries say */
+      const minutes = took + notedMinutes(columnOf(b.dataset.id).blocks.find(c => c.id === b.dataset.id));
+      takeStep(`${project} on ${workDay(date).label}`, d => setTime(d, date, { [project]: minutes }));
     } else clickHours(e);
   });
   $('bweek').addEventListener('change', e => {
@@ -2324,19 +2385,9 @@ function initBoard() {
   });
   $('editor').addEventListener('click', followCaret);
   $('editor').addEventListener('keyup', followCaret);
-  $('brecords').addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    const record = recordById(b.closest('[data-record]')?.dataset.record);
-    if (b.dataset.fold) {
-      if (!bd.open.delete(b.dataset.fold)) bd.open.add(b.dataset.fold);
-      renderBoard();
-    } else if ('put' in b.dataset) putIn(record);
-    else if ('more' in b.dataset) openRecordMenu(b, record);
-    else if ('restore' in b.dataset) {
-      countAgain(record);
-    }
-  });
+  $('brecords').addEventListener('click', clickRecord);
+  $('place-list').addEventListener('click', clickPlaces);
+  $('place-done').addEventListener('click', closePlaces);
   initHours();
   initTimer();
   bd.markdown = localStorage.getItem('boardmarkdown') === '1';

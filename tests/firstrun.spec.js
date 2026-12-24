@@ -8,8 +8,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, boardMenu, clipboard, denseWeek, editor, field, openBoardWith, openWith, strip, stubFolderPicker,
-  summaryJson, writeStored,
+  answer, block, boardMenu, clipboard, denseWeek, editor, field, openBoardWith, openDays, openWith, place, strip,
+  stubFolderPicker, summaryJson, writeStored,
 } from './helpers.js';
 
 const EVIDENCE = {
@@ -61,9 +61,10 @@ test('with the mouse alone', async ({ page }) => {
   await expect(main(page)).toHaveText('Place 2 things');
   await main(page).click();
   for (const asked of ['radio', 'supplier call']) {
-    await expect(line(page)).toContainText(asked);
-    await page.click('#bstrip .bpw');
+    await answer(page, asked, 'Alpha');
   }
+  await page.locator('#placeview button', { hasText: 'Done' }).click();
+  await page.locator('#brecords h3 button').first().click();
   await page.locator('#brecords .brec', { hasText: 'Bring up the ADC' }).hover();
   await page.locator('#brecords .brec', { hasText: 'Bring up the ADC' }).locator('[data-put]').click();
   await expect(main(page)).toHaveText('Yes, that was my week');
@@ -105,10 +106,10 @@ test('with the keyboard alone', async ({ page }) => {
 
   await expect(page.locator('#bstrip .bpw')).toBeFocused();
   await press('Escape', 'Enter');
-  await expect(line(page)).toContainText('radio');
+  await expect(place(page, 'radio')).toBeFocused();
   await press('1');
-  await expect(line(page)).toContainText('supplier call');
-  await press('1');
+  await expect(place(page, 'supplier call')).toBeFocused();
+  await press('1', 'Enter');
   await expect(main(page)).toHaveText('Yes, that was my week');
   await expect(main(page)).toBeFocused();
   await press('Enter');
@@ -158,6 +159,7 @@ for (const [width, height] of [[390, 844], [768, 1024]]) {
     await page.locator('#bdays button', { hasText: 'Wed 16' }).click();
     await expect(page.locator('.bcol:visible')).toHaveAttribute('data-date', '2026-12-16');
     expect(await outside()).toEqual([]);
+    await openDays(page);
     for (const part of ['#bname', '#bfold', '#bmain', '#bmore', '#bpadd', '#bread', '.bcol.here .bfree', '#timer-go', '#btabs button',
       '#bviews button', '#bfields textarea', '#brecords .brec [data-more]', '#bstrip .bpmore']) {
       await page.locator(part).first().click({ trial: true });
