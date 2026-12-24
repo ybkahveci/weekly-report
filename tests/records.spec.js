@@ -98,6 +98,26 @@ test('a hint matching two Projects is asked about, and a missing hint is never c
   await expect(main(page)).toHaveText('Yes, that was my week');
 });
 
+test('a session is shown by its title and keeps its decisions when that changes', async ({ page }) => {
+  const evidence = (...titles) => ({
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      sessions: titles.map(title => ({ tool: 'omp', repo: 'alpha', dates: ['2026-12-18'], first: 'hi', title })),
+    }),
+  });
+  await openBoardWith(page, {
+    '2026-W51.md': report(), ...evidence('Signing keys'), '.weekly-report/associations.json': remembered({ alpha: 'Alpha receiver' }),
+  });
+  await recordMenu(page, 'Signing keys', 'Others');
+  await expect(block(page, '18', 'Others')).toBeVisible();
+  /* two that began alike on one day are one record */
+  await writeStored(page, evidence('Signing keys for each repo', 'Release archives'));
+  await refreshBoard(page);
+  await choose(page, 'Others');
+  await openDays(page);
+  await expect(records(page)).toHaveText(['Signing keys for each repo; Release archives']);
+  await expect(records(page)).toHaveAttribute('title', 'It began with: hi');
+});
+
 test('an entry and a session are the same work only when said so', async ({ page }) => {
   await openBoardWith(page, {
     '2026-W51.md': report(),

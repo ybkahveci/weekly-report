@@ -1314,13 +1314,13 @@ const timeText = b => (!b.minutes ? '' : isSure(b) ? durationText(b.minutes) : a
 const areaOf = text => text.match(/^(?:[\w./+-]+: )+/)?.[0].slice(0, -2) ?? '';
 
 /* what a pile of records is about: the author's own notes, then commits by
-   the area they share and sessions that opened with the same command, then
+   the area they share and sessions with the same title or command, then
    what stands alone: [{label, records}], a label only on a fold */
 function gist(records) {
   const shared = new Map();
   for (const r of records) {
     const label = r.kind === 'commit' ? areaOf(r.text)
-      : r.kind === 'session' && /^\/[\w:-]+$/.test(r.text) ? r.text : '';
+      : r.kind === 'session' ? r.text : '';
     if (label) shared.set(label, [...(shared.get(label) ?? []), r]);
   }
   const folds = [...shared].filter(([, all]) => all.length > 1)
@@ -1363,7 +1363,7 @@ function recordHtml(r, withPlace, as = '') {
     withPlace && r.repo ? r.repo : ''].filter(Boolean).join(' · ');
   return `<div class="brec" data-record="${esc(r.id)}">` +
     `<svg viewBox="0 0 16 16" aria-hidden="true">${RECORD_ICONS[r.kind]}</svg>` +
-    `<span class="brt">${esc(r.text)}</span>${meta ? `<span class="brm">${esc(meta)}</span>` : ''}` +
+    `<span class="brt"${r.first ? ` title="It began with: ${esc(r.first)}"` : ''}>${esc(r.text)}</span>${meta ? `<span class="brm">${esc(meta)}</span>` : ''}` +
     (as === 'out' ? '<button data-restore>Count it again</button>'
       : (used || as === 'open' ? '' : '<button data-put title="Add it to This week as a bullet">Put in</button>') +
         '<button data-more aria-haspopup="menu" aria-label="More" title="What else to do with this record"></button>') + '</div>';

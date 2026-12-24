@@ -96,7 +96,8 @@ const HASH_LENGTH = 7;
 
 /* times: the minutes of the day a record is known by; a helper of an earlier
    release tells none. Sessions of one day with the same first words are one
-   record with the times of all, as nothing else tells them apart */
+   record with the times and the titles of all: a title can still change, so
+   it tells none of them apart */
 function summaryRecords(machine, summary) {
   const out = [];
   for (const c of summary.commits || []) {
@@ -110,15 +111,17 @@ function summaryRecords(machine, summary) {
     for (const date of s.dates) {
       /* without the session's first date, which moves with the helper's window */
       const id = `session:${machine}:${s.tool}:${s.repo}:${s.first}@${date}`;
-      const { times = [] } = sessions.get(id) ?? {};
+      const { times = [], titles = [] } = sessions.get(id) ?? {};
       const all = [...new Set([...times, ...(s.times?.[date] ?? []).map(clockMinutes)])].sort((a, b) => a - b);
       sessions.set(id, {
         id, kind: 'session', origin: `${machine}:sessions:${s.tool}`,
-        date, repo: s.repo, tool: s.tool, text: s.first, ...(all.length ? { times: all } : {}),
+        date, repo: s.repo, tool: s.tool, first: s.first,
+        titles: s.title && !titles.includes(s.title) ? [...titles, s.title] : titles, ...(all.length ? { times: all } : {}),
       });
     }
   }
-  return [...out, ...sessions.values()];
+  return [...out, ...[...sessions.values()].map(({ first, titles, ...record }) =>
+    ({ ...record, text: titles.join('; ') || first, ...(titles.length ? { first } : {}) }))];
 }
 
 const originMachine = origin => origin.slice(0, origin.indexOf(':'));
