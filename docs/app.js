@@ -4118,7 +4118,6 @@ function promptEvidenceOf(name) {
 }
 
 async function openPrompt() {
-  if (!PACKAGED.format) throw new Error('this copy of the editor is not a published release');
   if (!reportWeeks(state.current ?? '')) throw new Error('open a Report first');
   /* the agent works on the files, so they must hold the Projects named here
      and what is planned; they can have been synced since the author looked */

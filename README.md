@@ -306,7 +306,7 @@ itself. They carry:
 - the Report's name, Reporting period and Projects;
 - the Evidence as of the last Refresh with your decisions, without the
   records you left out;
-- the text of `REPORT-FORMAT.md` from the same release as the editor.
+- the rules for what the agent may read and write.
 
 The prompt holds no locations. The agent takes the Reports folder and the
 sources from this machine's setting file and the helper's `sources`, and a
@@ -492,7 +492,7 @@ git-ignored so report content is never committed.
 
 One-time setup: Settings → Pages → Build and deployment → Source:
 **GitHub Actions**. Until then Pages serves `docs/` unstamped from `main`,
-which works but caches nothing for offline use and has no Agent prompt.
+which works but caches nothing for offline use.
 
 The service worker keeps each release complete in its own cache. An
 interrupted update leaves the previous release working offline, and an open

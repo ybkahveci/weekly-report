@@ -5,10 +5,8 @@
 # The stamp goes into the staged copy only, never the tracked sources: the
 # full commit ID names the release in the script URLs, the evidence helper
 # and the service worker's cache, and its first seven digits show in the
-# header. The package also carries REPORT-FORMAT.md, whose text the Agent
-# prompt embeds. The same commit always stamps the same ID. Files are
-# copied over OUT, never deleted, so restaging into the same directory
-# refreshes it.
+# header. The same commit always stamps the same ID. Files are copied over
+# OUT, never deleted, so restaging into the same directory refreshes it.
 #
 # Usage: scripts/stage.sh OUT [COMMIT]    (COMMIT defaults to HEAD)
 #
@@ -27,7 +25,6 @@ fi
 
 mkdir -p "$out"
 cp -R "$root/docs/." "$out/"
-cp "$root/REPORT-FORMAT.md" "$out/"
 
 stamp() {	# file, tracked text, stamped text
 	local n
@@ -53,14 +50,6 @@ stamp weekly-evidence.py 'RELEASE = "dev"' "RELEASE = \"$id\""
 
 # these name no release themselves, and the service worker must tell a script
 # of another release apart
-for script in zip.js evidence.js backlog.js board.js hours.js timer.js; do
+for script in zip.js evidence.js prompt.js backlog.js board.js hours.js timer.js; do
 	echo "/* release $id */" >>"$out/$script"
 done
-
-# the release and the format travel in one line, so a prompt can never name
-# one release and carry the format of another
-node --input-type=commonjs -e '
-	const [file, release] = process.argv.slice(1);
-	const format = require("node:fs").readFileSync(file, "utf8");
-	console.log(`Object.assign(PACKAGED, ${JSON.stringify({ release, format })});`);
-' "$out/REPORT-FORMAT.md" "$id" >>"$out/prompt.js"
