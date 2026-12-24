@@ -33,6 +33,7 @@ test.beforeEach(async () => {
   work = join(home, 'work');
   await mkdir(reports);
   await mkdir(work);
+  await mkdir(join(home, 'tmp'));
   await setting();
 });
 
@@ -41,7 +42,8 @@ async function setting(extra = '', text = `reports = ${reports}\nwork = ${work}\
   await writeFile(join(config, 'weekly-report', 'config'), text + extra);
 }
 
-const env = more => ({ PATH: process.env.PATH, HOME: home, TZ: 'UTC', ...more });
+/* the home of these tests is in the real temporary directory */
+const env = more => ({ PATH: process.env.PATH, HOME: home, TZ: 'UTC', TMPDIR: join(home, 'tmp'), ...more });
 const helper = (args = [], more = {}) =>
   spawnSync('python3', [HELPER, ...args], { encoding: 'utf8', env: env(more) });
 const git = (dir, args, more = {}) =>
@@ -332,6 +334,40 @@ test('omp and pi give top-level sessions only, each line cut to a fixed length',
     { name: 'omp', kind: 'sessions', status: 'ok', records: 1 },
     { name: 'pi', kind: 'sessions', status: 'ok', records: 0 },
   ]);
+});
+
+test('a session in a temporary directory is no work of the author\'s', async () => {
+  const dir = '.claude/projects/-tmp-try';
+  await session(`${dir}/s1.jsonl`, [claudeSaid(1, 'Try it out', { cwd: join(home, 'tmp', 'try') })]);
+  await session(`${dir}/s2.jsonl`, [claudeSaid(1, 'Right in there', { cwd: join(home, 'tmp') })]);
+  await session(`${dir}/s3.jsonl`, [claudeSaid(1, 'Close by', { cwd: join(home, 'tmpfiles') })]);
+  await session('.omp/agent/sessions/-tmp-try/a.jsonl', [
+    { type: 'session', cwd: join(home, 'tmp', 'try'), timestamp: at(1) }, piSaid(1, 'Review it'),
+  ]);
+  /* work kept there is work */
+  await session('.pi/agent/sessions/--work-alpha--/b.jsonl', [
+    { type: 'session', cwd: join(work, 'alpha'), timestamp: at(1) }, piSaid(1, 'Tune the filter'),
+  ]);
+  const read = more => {
+    expect(helper([], more).status).toBe(0);
+    return summary().then(s => s.sessions.map(x => x.first));
+  };
+  expect(await read()).toEqual(['Close by', 'Tune the filter']);
+  expect(await read({ TMPDIR: home })).toEqual(['Tune the filter']);
+});
+
+test('an omp session that a script or another tool prompted is left out', async () => {
+  const started = { type: 'custom', customType: 'session_activation', timestamp: at(1) };
+  const typed = (n, text) => ({ ...piSaid(n, text), message: { ...piSaid(n, text).message, richText: {} } });
+  const omp = (name, ...entries) => session(`.omp/agent/sessions/-work-alpha/${name}.jsonl`,
+    [{ type: 'session', cwd: join(work, 'alpha'), timestamp: at(1) }, ...entries]);
+  await omp('a', started, piSaid(1, 'Scripted prompt'), piReplied(1));
+  await omp('b', started, typed(1, 'Typed prompt'), piReplied(1));
+  await omp('c', started, piSaid(1, 'Sent from elsewhere'), typed(1, 'And typed'));
+  /* before omp told the two apart */
+  await omp('d', piSaid(1, 'Earlier release'));
+  expect(helper().status).toBe(0);
+  expect((await summary()).sessions.map(s => s.first)).toEqual(['Typed prompt', 'Sent from elsewhere', 'Earlier release']);
 });
 
 test('a session tool turned off is never read; an unreadable one says why', async () => {

@@ -8,8 +8,9 @@
 # Only repo, date, time, short hash and subject leave a repo, and only tool,
 # repo, dates, the quarter hours the author wrote in and their first message
 # on one line leave a session, so no code, diff or transcript reaches the
-# synced folder. Each run rewrites the file
-# from current sources, and each machine writes only its own file.
+# synced folder. Sessions in a temporary directory and those a script or
+# another tool prompted stay out. Each run rewrites the file from current
+# sources, and each machine writes only its own file.
 #
 # Usage: weekly-evidence.py [run | sources | install | uninstall]
 #   install copies the helper beside the user's data and schedules it with
@@ -86,6 +87,9 @@ REPO_LEVELS = 3
 GENERATED = ("<local-command-", "<task-notification>", "[Request interrupted")
 # claude -p runs are prompted by a script or another agent, not typed
 HEADLESS = "sdk-cli"
+# omp marks no session as such, but since it writes this entry it also keeps
+# what was typed in its editor as rich text
+OMP_STARTED = "session_activation"
 # these set a session up and say nothing about its work
 SETUP = re.compile(
     r"/(clear|compact|config|cost|effort|fast|help|login|logout|mcp|model"
@@ -278,14 +282,24 @@ def local_time(stamp: object) -> datetime | None:
         return None
 
 
-def repo_of(cwd: str | None, fallback: str, work: Path) -> str:
-    if not cwd:
-        return fallback
-    path = Path(cwd)
+def in_work(path: Path, work: Path) -> str | None:
+    """The directory of the author's work that path is in."""
     for base in (work, work.resolve()):
         if path.is_relative_to(base) and path != base:
             return path.relative_to(base).parts[0]
-    return path.name
+    return None
+
+
+def repo_of(cwd: str | None, fallback: str, work: Path) -> str:
+    if not cwd:
+        return fallback
+    return in_work(Path(cwd), work) or Path(cwd).name
+
+
+def temporary(cwd: str, work: Path) -> bool:
+    path, temp = Path(cwd), Path(tempfile.gettempdir())
+    inside = any(path.is_relative_to(base) for base in (temp, temp.resolve()))
+    return inside and not in_work(path, work)
 
 
 def top_level(root: Path) -> list[Path]:
@@ -302,11 +316,12 @@ def top_level(root: Path) -> list[Path]:
 
 def session(path: Path, said: Callable, work: Path, first: date, last: date):
     cwd, opening, slots = None, None, set()
+    prompts, typed, started = 0, False, False
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             # most lines are tool calls and replies; only author messages count
             # once the working directory is known
-            if cwd and '"user"' not in line:
+            if cwd and '"user"' not in line and OMP_STARTED not in line:
                 continue
             try:
                 entry = json.loads(line)
@@ -314,10 +329,14 @@ def session(path: Path, said: Callable, work: Path, first: date, last: date):
                 continue  # a session still being written ends mid-line
             if not isinstance(entry, dict):
                 continue
-            cwd = cwd or entry.get("cwd")
+            if not cwd and (cwd := entry.get("cwd")) and temporary(cwd, work):
+                return None
+            started = started or entry.get("customType") == OMP_STARTED
             text = said(entry)
             if text is None:
                 continue
+            prompts += 1
+            typed = typed or "richText" in entry["message"]
             if opening is None or (
                 SETUP.fullmatch(opening) and not SETUP.fullmatch(text)
             ):
@@ -325,7 +344,8 @@ def session(path: Path, said: Callable, work: Path, first: date, last: date):
             at = local_time(entry.get("timestamp"))
             if at and first <= at.date() <= last:
                 slots.add((str(at.date()), at.hour, at.minute // SLOT_MINUTES))
-    if not slots:
+    # a script prompts once; more than that is a conversation, typed or not
+    if not slots or (started and not typed and prompts == 1):
         return None
     times = {}
     for day, hour, slot in sorted(slots):
