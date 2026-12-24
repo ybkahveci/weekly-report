@@ -37,19 +37,19 @@ test('the board shows each day\'s time in the estimate\'s own figures', async ({
   await expect(page.locator('#bhead')).toContainText('14 to 20 Dec 2026');
   await expect(page.locator('#bfolder')).toHaveText('granted-folder');
 
-  /* Tue: 2h recorded, the other 6h shared by two; Wed: 8h shared by two */
+  /* Tue: 2h recorded, the other 6h shared by two; Wed: what has no Project takes nothing */
   expect(await page.locator('.bcol').evaluateAll(all => all.map(c => c.dataset.date))).toEqual(
     ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19']);
   expect(await blocks(page, '2026-12-14')).toEqual([]);
   expect(await blocks(page, '2026-12-15')).toEqual([['Alpha', '2h'], ['Alpha', '≈3h'], ['Beta', '≈3h']]);
-  await expect(page.locator('.bcol[data-date="2026-12-16"] .bkt')).toHaveText([/4h$/, /4h$/]);
-  await expect(page.locator('.bcol[data-date="2026-12-16"] .bk.raw .bkn')).toHaveText('stray');
+  expect(await blocks(page, '2026-12-16')).toEqual([['Alpha', '≈8h']]);
+  await expect(page.locator('#bline')).toContainText('1 place without a Project: not counted');
   await expect(page.locator('.bcol[data-date="2026-12-17"] .bk.raw .bkn')).toHaveText('shelf order');
 
   const heads = (await page.locator('#editor').inputValue()).match(/^## .*/gm);
-  expect(heads).toEqual(['## Alpha - ~1.25 days', '## Beta - ~0.25 days', '## Others - ~0 days']);
-  expect(await strip(page)).toEqual([['Alpha', '1.25'], ['Beta', '0.25'], ['Others', '0']]);
-  await expect(page.locator('#btotal')).toHaveText('1.5 of 5 days');
+  expect(heads).toEqual(['## Alpha - ~1.75 days', '## Beta - ~0.25 days', '## Others - ~0 days']);
+  expect(await strip(page)).toEqual([['Alpha', '1.75'], ['Beta', '0.25'], ['Others', '0']]);
+  await expect(page.locator('#btotal')).toHaveText('2 of 5 days');
 });
 
 test('a Project keeps its color wherever a Report lists it', async ({ page }) => {
@@ -92,10 +92,9 @@ const column = (page, day) => page.locator(`.bcol[data-date="2026-12-${day}"]`);
 
 test('a day with more than fifty records stays readable', async ({ page }) => {
   await openBoardWith(page, denseWeek());
-  /* recorded time first, then commits by area with their count, then the rest counted */
-  await expect(block(page, '14', 'Alpha receiver').locator('.bkl')).toHaveText(
-    ['Bench test of the receiver', 'lib: parser 11, lib: settings 4, and 24 more']);
-  await expect(block(page, '15', 'Alpha receiver').locator('.bkl')).toHaveText(['/implement 2']);
+  /* only the author's own words are in sight */
+  await expect(block(page, '14', 'Alpha receiver').locator('.bkl')).toHaveText(['Bench test of the receiver']);
+  await expect(block(page, '15', 'Alpha receiver').locator('.bkl')).toHaveCount(0);
 
   /* no line is cut through and no block covers another */
   const cut = await page.locator('.bk').evaluateAll(all => all.filter(b => {
@@ -109,17 +108,19 @@ test('a day with more than fifty records stays readable', async ({ page }) => {
   }));
   expect(overlaps).toBe(false);
   await expect(block(page, '15', 'Long range').locator('.bkn')).toHaveText('Long range telemetry gateway firmware');
-  /* what a chip has no room for is in its tooltip */
-  await expect(block(page, '15', 'Long range').locator('.bhit')).toHaveAttribute('title',
-    /^Long range telemetry gateway firmware\ndoc: record decision 1\n/);
+  /* what a row is about is in its tooltip: commits by area with their count, then the rest counted */
+  await expect(block(page, '14', 'Alpha receiver').last().locator('.bhit')).toHaveAttribute('title',
+    /^Alpha receiver\nBench test of the receiver, lib: parser 11, and 28 more\n/);
 });
 
-test('the chosen Project\'s records are listed by date and folded by area', async ({ page }) => {
+test('the chosen Project\'s days are listed, and a row opens its own', async ({ page }) => {
   await openBoardWith(page, denseWeek());
   const list = page.locator('#brecords');
   await expect(page.locator('#btabs .on')).toHaveText('Records 43');
-  await expect(list.locator('.bday').first().locator('h3')).toHaveText('Mon 14 Dec');
-  await expect(list.locator('.bday').first().locator('.brec, .bfold')).toHaveText([
+  await expect(list.locator('h3')).toHaveText([/^Mon 14 Dec\s*≈3h15m · 40 records$/, /^Tue 15 Dec\s*≈4h · 2 records$/, /^Thu 17 Dec\s*≈4h · 1 record$/]);
+  await expect(list.locator('.brec')).toHaveCount(0);
+  await list.locator('h3 button').first().click();
+  await expect(list.locator('.bday').first().locator('.brec, .bfold:not(h3 *)')).toHaveText([
     /^Bench test of the receiver\s*1h/, /^lib: parser\s*11 commits$/, /^lib: settings\s*4 commits$/,
     /^Rework step 1/, /^Rework step 2/, /^Rework step 3/, /^Rework step 4/, /^20 more$/]);
   await list.locator('.bfold', { hasText: 'lib: parser' }).click();
@@ -129,12 +130,15 @@ test('the chosen Project\'s records are listed by date and folded by area', asyn
   /* a block leads to its Project and its day */
   await block(page, '17', 'Beta tooling').click();
   await expect(page.locator('#bstrip .bp.on .bpn')).toHaveText('Beta tooling');
-  await expect(list.locator('.bday.on h3')).toHaveText('Thu 17 Dec');
+  await expect(list.locator('.bday.on h3')).toContainText('Thu 17 Dec');
+  await expect(list.locator('.brec .brt')).toHaveText('Add a sweep command');
+  await block(page, '17', 'Beta tooling').click();
+  await expect(list.locator('.brec')).toHaveCount(0);
 });
 
 test('an estimate looks like one, and empty time shows', async ({ page }) => {
   await openBoardWith(page, denseWeek());
-  await expect(block(page, '17', 'Beta tooling').locator('.bkt')).toHaveText('≈2h45m');
+  await expect(block(page, '17', 'Beta tooling').locator('.bkt')).toHaveText('≈4h');
   await expect(block(page, '17', 'Beta tooling')).not.toHaveClass(/sure/);
   await expect(column(page, '16').locator('.bfree')).toHaveText(/^8h empty/);
   await expect(column(page, '17').locator('.bfree')).toHaveCount(0);

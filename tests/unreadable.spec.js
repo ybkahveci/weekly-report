@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  boardMenu, choose, failRead, leaveOut, newWeek, OLD_BROWSER_STORAGE, openBoardWith, openWith, readStored,
-  record, reload, removeStored, stubFolderPicker, summaryJson, writeStored,
+  answer, boardMenu, choose, failRead, leaveOut, newWeek, OLD_BROWSER_STORAGE, openBoardWith, openDays, openWith,
+  readStored, record, reload, removeStored, stubFolderPicker, summaryJson, writeStored,
 } from './helpers.js';
 
 const report = (week, name = 'Alpha') => `---\nweek: ${week}\n---\n\n## ${name} - 5 days\nThis week:\n- Bench work\n`;
@@ -38,8 +38,10 @@ test('an answer waits for the associations that are there, and holds until then'
     }),
   });
   await page.click('#bmain');
-  await choose(page, 'Alpha');
+  await answer(page, 'radio', 'Alpha');
+  await page.keyboard.press('Escape');
   await expect(status(page)).toHaveText(/^Save failed: .*associations\.json is not complete/);
+  await openDays(page);
   await expect(record(page, 'Bring up the ADC')).toBeVisible();
   expect(await readStored(page, ASSOCIATIONS)).toBe(half);
 

@@ -3813,7 +3813,7 @@ async function checkNewEvidence() {
   if (ev.snapshot !== snap) return;
   const next = readEvidence({ ...sources, dates: periodDays(name), previous: snap });
   const added = new Set(next.added);
-  showNewEvidence(next.records.some(r => added.has(r.id) && !inPlaceLeftOut(r, snap.decisions)));
+  showNewEvidence(next.records.some(r => added.has(r.id) && !neverTracked(r, ev.associations)));
 }
 
 /* decisions come faster than writes finish; two writes of one file in

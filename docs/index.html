@@ -356,7 +356,7 @@ table.hsum { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 #bhead #timer #timer-go { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--text);
                           color: var(--bg); }
 #timer-go svg { width: 14px; height: 14px; }
-.bk svg, .bkeep svg, .hpop svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
+.bk svg, .hpop svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
                                  stroke-linejoin: round; display: block; }
 svg .full { fill: currentColor; stroke: none; }
 .bdot { display: block; width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--t); }
@@ -406,11 +406,9 @@ svg .full { fill: currentColor; stroke: none; }
 .bsum { color: var(--text); font-weight: 600; }
 .bover { color: var(--warn); font-weight: 600; }
 .bcol h2 .grow { flex: 1; }
-#board .bkeep, #board .bfree { font-size: 12.5px; line-height: 18px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
-.bkeep { display: inline-flex; align-items: center; gap: 3px; padding: 0 7px 0 4px; border: 0; border-radius: 9px; background: var(--panel-2); }
-.bkeep svg { width: 10px; height: 10px; }
+#board .bfree { font-size: 12.5px; line-height: 18px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
 .bfree { padding: 0 6px; border: 1px dashed var(--border-2); background: none; }
-.bkeep:hover, .bfree:hover, .bfree.on { background: var(--text) !important; color: var(--bg) !important; }
+.bfree:hover, .bfree.on { background: var(--text) !important; color: var(--bg) !important; }
 .bmeter { display: flex; gap: 1px; height: 4px; background: var(--panel-2); overflow: hidden; }
 .bmeter i { flex: none; --t: var(--border-2); background: var(--t); }
 .bmeter i.about { opacity: .35; }
@@ -439,10 +437,6 @@ svg .full { fill: currentColor; stroke: none; }
 .bshut > * { position: sticky; top: 6px; display: block; }
 .bshut > b { top: 24px; font: 600 16px/1 "Barlow Condensed", Barlow, sans-serif; }
 .bshut:hover { background: var(--hover); }
-.bmark { --t: var(--border-2); position: absolute; left: 3px; top: calc(var(--s) * var(--hour) / 60); width: 6px; height: 6px; margin-top: -3px;
-         border-radius: 50%; background: var(--t); z-index: 3; }
-.bmark::before { content: ""; position: absolute; inset: -4px -3px; }
-
 /* solid: recorded; pale: estimated; striped: no Project yet */
 .bk { position: relative; border-left: 4px solid var(--t); background: color-mix(in srgb, var(--t) 15%, var(--panel)); }
 .bk.sure { background: color-mix(in srgb, var(--t) 42%, var(--panel)); }
@@ -459,6 +453,7 @@ svg .full { fill: currentColor; stroke: none; }
 .bkn { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bkt { white-space: nowrap; }
 .bk.chip { flex: none; }
+.bk.chip.on { outline-offset: -2.5px; }
 #board .chip .bhit { flex-direction: row; gap: 6px; height: 21px; padding: 0 6px; font-size: 12.5px; line-height: 21px; }
 .chip .bkt { flex: none; }
 .chip .bkn { flex: 0 1 auto; }
@@ -468,13 +463,11 @@ svg .full { fill: currentColor; stroke: none; }
 #board .bask button { font-size: 12.5px; line-height: 17px; border: 1px solid var(--border-2); background: var(--panel); color: var(--text);
                       padding: 0 7px; cursor: pointer; }
 .bhours .bk { position: absolute; z-index: 2; top: calc(var(--s) * var(--hour) / 60);
-              height: max(11px, calc(var(--e) * var(--hour) / 60 - 1px)); left: calc(13px + (100% - 17px) * var(--l));
-              width: calc((100% - 17px) * var(--w) - 2px); }
-.bhours .bk.run { z-index: 1; border-left-color: color-mix(in srgb, var(--t) 50%, var(--panel)); }
+              height: max(11px, calc(var(--e) * var(--hour) / 60 - 1px)); left: calc(3px + (100% - 7px) * var(--l));
+              width: calc((100% - 7px) * var(--w) - 2px); }
 .bhours .bk:hover { z-index: 4; box-shadow: var(--shadow); }
 .bhours .bkl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); white-space: normal; overflow-wrap: anywhere;
                font-weight: 600; font-size: 13px; line-height: 16px; }
-.bhours .run:not(.raw) .bkl { font-weight: 400; color: var(--text-2); }
 .bks { display: flex; gap: 6px; overflow: hidden; font-size: 12.5px; line-height: 16px; color: var(--text-2); white-space: nowrap; }
 .bkc { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bhours .bkn { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
@@ -506,12 +499,6 @@ svg .full { fill: currentColor; stroke: none; }
 #board .bk.low .btool { top: calc(50% - 9px); width: 18px; height: 18px; }
 #board .btool:hover { background: var(--text); color: var(--bg); }
 #bline { display: flex; align-items: center; gap: 14px; min-height: 34px; font-size: 13px; color: var(--muted); }
-.bkey { display: inline-flex; align-items: center; gap: 6px; }
-.bkey i { width: 20px; height: 13px; --t: var(--c1); border-left: 4px solid var(--t);
-          background: color-mix(in srgb, var(--t) 15%, var(--panel)); }
-.bkey i.sure { background: color-mix(in srgb, var(--t) 42%, var(--panel)); }
-.bkey i.raw { --t: var(--border-2); border-left-style: dashed;
-              background: repeating-linear-gradient(135deg, var(--panel-2) 0 3px, var(--border) 3px 6px); }
 #bprojects { display: flex; gap: 3px; margin: 6px 0; }
 #bstrip { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 3px; }
 #bpadd { width: 30px; border: 0; background: var(--panel-2); color: var(--muted); font-size: 18px; cursor: pointer; }
@@ -554,12 +541,8 @@ svg .full { fill: currentColor; stroke: none; }
 #bline .bamount button { background: none; color: inherit; border-color: color-mix(in srgb, currentColor 45%, transparent);
                          margin-left: -1px; padding: 2px 8px; }
 #bline .bamount .on { background: var(--panel); color: var(--text); }
-.bchips { display: flex; flex-wrap: wrap; gap: 4px; }
-#bline .bchips button { background: none; color: inherit; border-color: color-mix(in srgb, currentColor 45%, transparent); }
 #bstrip.ask .bp, #bstrip.drop .bp { background: color-mix(in srgb, var(--t) 24%, var(--panel)); }
 #bstrip.ask .bp:hover, #bstrip .bp.hot { background: color-mix(in srgb, var(--t) 55%, var(--panel)); }
-.bp kbd { float: left; margin-right: 6px; border: 0; border-radius: 0; background: var(--text); color: var(--bg);
-          font: 600 12px/17px Barlow, sans-serif; padding: 0 5px; }
 .bk.ghost { position: fixed; z-index: 50; overflow: hidden; pointer-events: none; opacity: .92; box-shadow: var(--shadow); }
 .bk.ghost .bask { display: none; }
 #bline .bwords { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -587,7 +570,7 @@ svg .full { fill: currentColor; stroke: none; }
 .bwopen small { color: var(--muted); font-size: 13px; }
 .bwrow:hover, .bwrow.on { background: var(--panel-2); }
 .bwrow.missing b, .bwrow.missing small { color: var(--warn); }
-#btoast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 25; display: flex; gap: 14px;
+#btoast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 31; display: flex; gap: 14px;
           align-items: center; padding: 7px 16px; background: var(--text); color: var(--bg);
           font: 14px Barlow, system-ui, sans-serif; box-shadow: var(--shadow); }
 #btoast button { border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
@@ -652,7 +635,9 @@ body.fields #edrow #edwrap { display: none; }
 #bsubject, #beml { font-size: 13px !important; }
 #pwrap.records #preview, #pwrap.records #zoombar { display: none; }
 #pwrap.records #brecords { display: block; overflow: auto; padding-bottom: 20px; }
-.bday h3 { margin: 0; padding: 9px 6px 2px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.bday h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.bday h3:not(:has(button)) { padding: 6px; }
+.bday h3 .brm { font-weight: 400; }
 .bday.on { background: color-mix(in srgb, var(--text) 7%, var(--bg)); }
 .brec { display: flex; align-items: baseline; gap: 9px; min-height: 28px; padding: 3px 6px; }
 .brec:hover { background: var(--panel-2); }
@@ -668,6 +653,26 @@ body.fields #edrow #edwrap { display: none; }
 .bfold[aria-expanded="true"]::before { transform: rotate(45deg); }
 .bfold:hover { background: var(--panel-2); }
 .bin { margin-left: 18px; border-left: 1px solid var(--border-2); }
+/* the list scrolls between the question and Done; room below for Undo */
+#placeview .dialog { display: flex; flex-direction: column; width: min(820px, 94vw); max-height: calc(100vh - 150px); overflow: hidden; font: 14px Barlow, system-ui, sans-serif; }
+#place-list { min-height: 0; overflow-y: auto; border-bottom: 1px solid var(--border); }
+.place { padding: 8px 6px 10px; border-top: 1px solid var(--border); border-left: 3px solid transparent; outline: 0; }
+.place:focus-within { border-left-color: var(--accent); background: var(--panel-2); }
+#placeview .dactions button { font: inherit; }
+.place .bfold { border: 0; border-radius: 0; padding: 0 0 2px; background: none; color: inherit; font: inherit; }
+.place > .bfold::before { order: 1; margin: 0 4px 2px 0; }
+.place .pname { font-weight: 600; font-size: 15px; }
+.phead { display: flex; gap: 9px; margin: 0; }
+.phead b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pwhat { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.place .hnames { padding: 7px 0 0; }
+.place .hnames button:last-child { margin-left: 12px; }
+.place .hnames button:last-child[aria-pressed="true"] { --t: var(--muted); }
+/* the keys show where they work */
+.place:focus-within .hnames button:not([data-key=""])::before { content: attr(data-key); min-width: 10px; font-size: 11.5px; font-weight: 600;
+  text-align: center; color: var(--muted); }
+.place:focus-within .hnames button:not([data-key=""]) .bdot { display: none; }
+.place.done .pwhat, .place.done .brm { opacity: .7; }
 .bnone { color: var(--muted); padding: 8px 6px; margin: 0; }
 mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 0 1px; }
 #mergebar { display: flex; align-items: center; gap: 8px; margin: 0 0 14px;
@@ -833,20 +838,34 @@ body:has(#empty:not([hidden])) main { display: none; }
   </div>
 </div>
 
+<div id="placeview" class="modal">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="place-title">
+    <h3 id="place-title">Which Project are these for?</h3>
+    <p class="dhint">This work has no Project yet, so its time is not counted. For
+      a repo or directory, your answer is kept for later weeks.</p>
+    <div id="place-list"></div>
+    <div class="dactions">
+      <button id="place-never"></button>
+      <span class="grow"></span>
+      <button id="place-done" class="primary">Done</button>
+    </div>
+  </div>
+</div>
+
 <div id="helpview" class="modal">
   <div class="dialog help-card">
     <h3>Keyboard shortcuts</h3>
     <table>
       <tr><td><kbd>s</kbd></td><td>Start or stop the timer</td></tr>
       <tr><td><kbd>n</kbd></td><td>New entry up to now</td></tr>
-      <tr><td><kbd>1</kbd> to <kbd>9</kbd></td><td>Choose a Project, answer where something belongs, or give the chosen entry to one</td></tr>
+      <tr><td><kbd>1</kbd> to <kbd>9</kbd></td><td>Choose a Project, answer which one a place is for, or give the chosen entry to one</td></tr>
       <tr><td><kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or arrows</td><td>Move from block to block</td></tr>
-      <tr><td><kbd>Enter</kbd> on a chosen block</td><td>Change an entry, or name an estimate to keep it</td></tr>
+      <tr><td><kbd>Enter</kbd> on a chosen entry</td><td>Change it</td></tr>
       <tr><td><kbd>Shift</kbd>+arrows</td><td>Move the chosen entry by a quarter hour or a day</td></tr>
       <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>A quarter hour more or less for the chosen block</td></tr>
       <tr><td><kbd>Delete</kbd></td><td>Remove the chosen entry</td></tr>
       <tr><td><kbd>Alt</kbd> while dragging</td><td>Copy the entry</td></tr>
-      <tr><td><kbd>x</kbd></td><td>Leave the records in question out of the Report</td></tr>
+      <tr><td><kbd>x</kbd></td><td>When asked about a place: never track it, or leave the note out of the Report</td></tr>
       <tr><td><kbd>u</kbd> or <kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo, time and text alike; <kbd>Ctrl</kbd>+<kbd>Y</kbd> redoes</td></tr>
       <tr><td><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd></td><td>Move the chosen Project</td></tr>
       <tr><td><kbd>i</kbd></td><td>Write the chosen Project's text</td></tr>

@@ -16,10 +16,10 @@ app, and it works offline.
 1. Open your Reports folder. The browser remembers it, and with Chrome's
    "allow on every visit" it opens straight away next time. In an empty
    folder, one click creates the first Report.
-2. The board shows the week by the hour, with what your commits, agent
-   sessions and Capture entries say about each day. **Place N things** asks
-   where the rest belongs, one question per repo, and keeps the answer for
-   later weeks.
+2. The board has a row for each Project you worked on in a day, with its
+   time from your commits, agent sessions and Capture entries. **Place N
+   things** lists the repos that have no Project yet. Pick a Project for
+   each, or **Never track**; the answer is kept for later weeks.
 3. Correct what is wrong and fill the gaps. Drag a block to its hours, or
    click an empty hour and type what you did. For work that left no trace,
    look through your calendar, sent mail and chats for those dates in their
@@ -95,10 +95,14 @@ has:
   the same name as its sessions. Copies of a commit in clones, worktrees and
   rebased branches count once.
 - your Claude Code, omp and pi sessions, each with only its tool, its repo,
-  the local dates and quarter hours you wrote in it, and your first message
-  on one line. Setup commands such as `/clear` do not count as the first
-  message. Subagent and `claude -p` runs are left out, because a script or
-  another agent wrote those prompts.
+  the local dates and quarter hours you wrote in it, your first message on
+  one line, and its title. Setup commands such as `/clear` do not count as
+  the first message. The title is the one Claude Code or omp gave the session,
+  or your own name for it. A session that has none and began with a word or
+  two, such as "hi", gets your first longer message instead. Subagent, `claude -p` and `omp -p` runs are left out, because a
+  script or another agent wrote those prompts. Sessions in a temporary
+  directory such as `/tmp` are left out too, unless your work directory is
+  in there.
 
 A source the helper cannot read, or can read only in part, is listed as
 unreadable with the reason, so you can tell it from one without work. Each
@@ -114,8 +118,8 @@ python3 weekly-evidence.py uninstall  # stop; written summaries stay
 `install` copies the helper to `~/.local/share/weekly-report/`, so you can
 delete the download. It sets up a systemd user timer that also catches up on
 a run missed while the machine was off. Installing again replaces the copy.
-A helper installed before the board had hours writes none, and its commits
-and sessions show above the hours of their day until you install it again.
+After an update of the editor, install the helper of that release again to
+get its changes too.
 
 The helper reads the same setting file as `capture`, with two more keys:
 
@@ -128,15 +132,20 @@ off = secret-project, pi
 
 ## The week board
 
-Each day shows its work at the hours it was done:
+Each day has a row per Project with the time it got. A pale row with `≈` is
+an estimate from your commits and sessions, and a solid one is time you
+recorded or set. Click a row to see what was recorded for that Project on
+that day.
 
-- Solid blocks are entries with their hours.
-- Pale blocks with `≈` are stretches in which your commits and sessions
-  follow one another, with a dot for each.
-- Striped blocks have no Project yet.
+The hours below the rows hold only what you put there: entries with their
+hours, and the running timer. An entry without hours, leave, and a striped
+note that has no Project yet get rows of their own above.
 
-Work without hours stands above them: entries with only a duration, leave,
-time you set, and what a Project gets of the rest of the day.
+Repos and directories without a Project are one line under the week, and
+their work counts nowhere until you say where it belongs. Click the line, or
+**Place N things**, for a window that lists them with their first records and
+a button for each Project. A click on a name lists all its records. Until you
+press **Done** you can change any answer.
 
 ### Editing a day
 
@@ -148,12 +157,9 @@ time you set, and what a Project gets of the rest of the day.
   when it began or ended, or hold Alt while you drag to copy it. Drop it on a
   Project below to give it to that Project. Click it to change its words or
   to remove it.
-- To make an entry of an estimate, press the `+` on it or name it in the
-  form. The `+ ≈` at the top of a day keeps all of that day's estimates at
-  the hours they show.
-- Choose a block above the hours and press `+` or `-` for a quarter hour more
-  or less. Time you set is kept when new records arrive. Drag the block onto
-  a Project below to give that one the day's records.
+- Choose a row and press `+` or `-` for a quarter hour more or less. Time you
+  set is kept when new records arrive. Drag the row onto a Project below to
+  give that one the day's records, or onto the hours to make an entry of it.
 - The first figure beside a day is what you recorded or set, and the second
   is how long you worked that day. Weekend work without a duration asks how
   long it was, and does not count until you say.
@@ -185,7 +191,7 @@ renames, moves or removes it. A figure you typed stays as typed, with the
 estimate beside it when they differ.
 
 If you change the time of a day or move its records after confirming, only
-the Projects this touches need confirming again. Records without a Project
+the Projects this touches need confirming again. Places without a Project
 and unanswered time are named before you confirm, but never block it.
 
 ### The text
@@ -194,8 +200,8 @@ This week, Status and Upcoming are fields. Text that does not split that way
 shows whole, in one field. **Markdown** shows the same text as it is in the
 file. The editor rewrites none of it unless you type in it.
 
-**Put in** adds a record to This week as a bullet to reword, and the record
-stays marked as used.
+The records beside the text are folded by day. **Put in** adds one to This
+week as a bullet to reword, and the record stays marked as used.
 
 ### Undo and keys
 
@@ -214,13 +220,15 @@ the editor says so and reads nothing until you ask.
   exact Project name or a History alias comes first, then a prefix of exactly
   one Project. The editor does not guess between several matches. An entry
   without a hint is credited to nothing and asks for its Project.
-- Commits and sessions follow their repo or working directory. Where you said
-  it belongs is kept for every Report. A record or a day moved elsewhere is
-  an exception in this Report only. **Not for the Report** leaves the repo or
-  directory out of this Report, with what is recorded there later, and the
-  next Report asks again.
+- Commits and sessions follow their repo or working directory. You answer
+  once for each, and the answer holds for every Report. A record or a day
+  moved elsewhere is an exception in this Report only.
+- **Never track** keeps a repo or directory out of every Report, with what
+  is recorded there later. To take that back, open **Left out** at the end of
+  the records in a week that has some of its work.
 - A record's menu marks it as the same work as another of that day, so that
-  the two count once, or leaves it out of this Report.
+  the two count once. It also leaves the record out of this Report, or stops
+  tracking the place it came from.
 - **Records read …** under the board tells when the Capture file changed,
   when each machine wrote its summary, and how many records each source has
   in the period. A source the helper could not read is shown as such, never
@@ -241,9 +249,8 @@ duration. Days without records get nothing. A weekday has eight hours unless
 you change it, and a weekend day none.
 
 Commits and sessions during an entry of the same Project, or within 20
-minutes of it, are part of that entry and get no share of their own. The
-length of a pale block shows when the work was done and does not change the
-share.
+minutes of it, are part of that entry and get no share of their own.
+Those from a place without a Project get no share either.
 
 The Report's figures are rounded once, to quarter days. An estimate is
 written as Proposed Days (`~N`) and follows the records until you confirm it.

@@ -6,10 +6,11 @@
 # by the per-machine setting: the author's own commits and agent sessions of
 # the last 30 days, and one entry per source saying whether it could be read.
 # Only repo, date, time, short hash and subject leave a repo, and only tool,
-# repo, dates, the quarter hours the author wrote in and their first message
-# on one line leave a session, so no code, diff or transcript reaches the
-# synced folder. Each run rewrites the file
-# from current sources, and each machine writes only its own file.
+# repo, dates, the quarter hours the author wrote in, their first message and
+# the title, each on one line, leave a session, so no code, diff or transcript
+# reaches the synced folder. Sessions in a temporary directory and those a script or
+# another tool prompted stay out. Each run rewrites the file from current
+# sources, and each machine writes only its own file.
 #
 # Usage: weekly-evidence.py [run | sources | install | uninstall]
 #   install copies the helper beside the user's data and schedules it with
@@ -34,6 +35,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -86,6 +88,25 @@ REPO_LEVELS = 3
 GENERATED = ("<local-command-", "<task-notification>", "[Request interrupted")
 # claude -p runs are prompted by a script or another agent, not typed
 HEADLESS = "sdk-cli"
+# omp marks no session as such, but since it writes this entry it also keeps
+# what was typed in its editor as rich text
+OMP_STARTED = "session_activation"
+# the tools title a session themselves, again as it goes on
+TITLES = {
+    "ai-title": "aiTitle",
+    "custom-title": "customTitle",
+    "title": "title",
+    "title_change": "title",
+}
+TITLED = re.compile(r'"type": ?"(' + "|".join(TITLES) + ')"')
+# a branched session is named after its first message
+BRANCH = " (Branch)"
+# a first message this short says nothing about the work, "hi" or "go on";
+# a later one that does has more words than the other
+SHORT_WORDS = 2
+TELLING_WORDS = 3
+# what an editor or a paste adds to the author's words
+ADDED = re.compile(r"<(\w+)[^>]*>.*?</\1>")
 # these set a session up and say nothing about its work
 SETUP = re.compile(
     r"/(clear|compact|config|cost|effort|fast|help|login|logout|mcp|model"
@@ -271,6 +292,21 @@ def pi_said(entry: dict) -> str | None:
 SAID = {"claude": claude_said, "omp": pi_said, "pi": pi_said}
 
 
+def title_of(entry: dict) -> str | None:
+    """The title an entry gives its session, on one line, without its emoji."""
+    title = entry.get(TITLES.get(entry.get("type"), ""))
+    if not isinstance(title, str) or title.endswith(BRANCH):
+        return None
+    words = title.split()
+    while words and all(unicodedata.category(c)[0] in "SMC" for c in words[0]):
+        words.pop(0)
+    return " ".join(words) or None
+
+
+def cut(text: str) -> str:
+    return text if len(text) <= FIRST_LENGTH else text[: FIRST_LENGTH - 1] + "…"
+
+
 def local_time(stamp: object) -> datetime | None:
     try:
         return datetime.fromisoformat(stamp).astimezone()
@@ -278,14 +314,24 @@ def local_time(stamp: object) -> datetime | None:
         return None
 
 
-def repo_of(cwd: str | None, fallback: str, work: Path) -> str:
-    if not cwd:
-        return fallback
-    path = Path(cwd)
+def in_work(path: Path, work: Path) -> str | None:
+    """The directory of the author's work that path is in."""
     for base in (work, work.resolve()):
         if path.is_relative_to(base) and path != base:
             return path.relative_to(base).parts[0]
-    return path.name
+    return None
+
+
+def repo_of(cwd: str | None, fallback: str, work: Path) -> str:
+    if not cwd:
+        return fallback
+    return in_work(Path(cwd), work) or Path(cwd).name
+
+
+def temporary(cwd: str, work: Path) -> bool:
+    path, temp = Path(cwd), Path(tempfile.gettempdir())
+    inside = any(path.is_relative_to(base) for base in (temp, temp.resolve()))
+    return inside and not in_work(path, work)
 
 
 def top_level(root: Path) -> list[Path]:
@@ -302,11 +348,18 @@ def top_level(root: Path) -> list[Path]:
 
 def session(path: Path, said: Callable, work: Path, first: date, last: date):
     cwd, opening, slots = None, None, set()
+    prompts, typed, started = 0, False, False
+    title, named, telling = None, None, None
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
-            # most lines are tool calls and replies; only author messages count
-            # once the working directory is known
-            if cwd and '"user"' not in line:
+            # most lines are tool calls and replies; only author messages and
+            # titles count once the working directory is known
+            if (
+                cwd
+                and '"user"' not in line
+                and OMP_STARTED not in line
+                and not TITLED.search(line)
+            ):
                 continue
             try:
                 entry = json.loads(line)
@@ -314,30 +367,45 @@ def session(path: Path, said: Callable, work: Path, first: date, last: date):
                 continue  # a session still being written ends mid-line
             if not isinstance(entry, dict):
                 continue
-            cwd = cwd or entry.get("cwd")
+            if not cwd and (cwd := entry.get("cwd")) and temporary(cwd, work):
+                return None
+            started = started or entry.get("customType") == OMP_STARTED
+            if given := title_of(entry):
+                if entry["type"] == "custom-title":
+                    named = given
+                else:
+                    title = given
             text = said(entry)
             if text is None:
                 continue
+            prompts += 1
+            typed = typed or "richText" in entry["message"]
             if opening is None or (
                 SETUP.fullmatch(opening) and not SETUP.fullmatch(text)
             ):
                 opening = text
+            own_words = " ".join(ADDED.sub(" ", text).split())
+            if len(own_words.split()) > TELLING_WORDS and own_words[0] != "/":
+                telling = telling or own_words
             at = local_time(entry.get("timestamp"))
             if at and first <= at.date() <= last:
                 slots.add((str(at.date()), at.hour, at.minute // SLOT_MINUTES))
-    if not slots:
+    # a script prompts once; more than that is a conversation, typed or not
+    if not slots or (started and not typed and prompts == 1):
         return None
     times = {}
     for day, hour, slot in sorted(slots):
         times.setdefault(day, []).append(f"{hour:02}:{slot * SLOT_MINUTES:02}")
-    if len(opening) > FIRST_LENGTH:
-        opening = opening[: FIRST_LENGTH - 1] + "…"
+    title = named or title
+    short = len(opening.split()) <= SHORT_WORDS and not opening.startswith("/")
+    if short or ADDED.match(opening):
+        title = title or telling
     return {
         "repo": repo_of(cwd, path.parent.name, work),
         "dates": list(times),
         "times": times,
-        "first": opening,
-    }
+        "first": cut(opening),
+    } | ({"title": cut(title)} if title else {})
 
 
 def session_dir(tool: str) -> Path:

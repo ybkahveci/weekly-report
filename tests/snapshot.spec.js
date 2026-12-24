@@ -9,8 +9,8 @@
 import { expect, test } from '@playwright/test';
 import {
   boardMenu, caretAfter, editor, expectOpen, failWrite, field, holdWrite, insertAfter, leaveOut, openBoardWith,
-  openFile, openText, openWith, readStored, record, refreshBoard, reload, remembered, removeStored, renameReport,
-  summaryJson, writeStored,
+  openDays, openFile, openText, openWith, readStored, record, refreshBoard, reload, remembered, removeStored,
+  renameReport, summaryJson, writeStored,
 } from './helpers.js';
 
 const REPORT = `---
@@ -55,6 +55,7 @@ test('reopened, the board shows the last Refresh at once, and newer Evidence wai
   await removeStored(page, SUMMARY);
   await reload(page);
   await expect(page.locator('#bread')).toHaveText(when);
+  await openDays(page);
   await expect(record(page, 'bench bring-up')).toBeVisible();
   await expect(leftOut(page)).toHaveText('Left out1 record');
   await expect(page.locator('#evnew')).toBeHidden();
@@ -75,6 +76,7 @@ test('reopened, the board shows the last Refresh at once, and newer Evidence wai
 
   await page.click('#evnew-refresh');
   await expect(page.locator('#status')).toHaveText(/^Evidence refreshed/);
+  await openDays(page);
   await expect(record(page, 'Tune the AGC')).toBeVisible();
   await expect(page.locator('#evnew')).toBeHidden();
 });

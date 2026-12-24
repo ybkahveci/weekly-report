@@ -11,9 +11,9 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, choose, copyEmail, editor, expectOpen, leaveOut, newWeek, openBoardWith, openFile, openWith, projectMenu,
-  readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored, showText, strip, summaryJson,
-  writeStored,
+  answer, block, blocks, choose, copyEmail, editor, expectOpen, leaveOut, newWeek, openBoardWith, openDays, openFile,
+  openWith, place, projectMenu, readStored, record, recordMenu, refreshBoard, reload, remembered, removeStored,
+  showText, strip, summaryJson, writeStored,
 } from './helpers.js';
 
 /* 2026-W51 runs from Mon 14 Dec to Sun 20 Dec 2026 */
@@ -45,7 +45,6 @@ const sources = async page => {
   await page.click('#bread');
   return page.locator('#bmenu p');
 };
-const answer = (page, name) => choose(page, name);
 /* a read can meet the snapshot mid-write */
 const decisions = async page =>
   JSON.parse(await readStored(page, '.weekly-report/snapshots/2026-W51.json').catch(() => 'null'))?.decisions;
@@ -91,13 +90,32 @@ test('a hint matching two Projects is asked about, and a missing hint is never c
   await expect(page.locator('#bweek .bk')).toHaveCount(3);
   await expect(main(page)).toHaveText('Place 2 things');
   await main(page).click();
-  await expect(line(page)).toContainText('Where does “tuned the filter” belong?');
-  await answer(page, 'Alpha jammer');
+  await answer(page, 'tuned the filter', 'Alpha jammer');
+  await answer(page, 'wrote the notes', 'Others');
+  await page.keyboard.press('Escape');
   await expect(block(page, '16', 'Alpha jammer')).toContainText('tuned the filter');
-  await expect(line(page)).toContainText('Where does “wrote the notes” belong?');
-  await answer(page, 'Others');
   await expect(block(page, '17', 'Others')).toContainText('wrote the notes');
   await expect(main(page)).toHaveText('Yes, that was my week');
+});
+
+test('a session is shown by its title and keeps its decisions when that changes', async ({ page }) => {
+  const evidence = (...titles) => ({
+    '.weekly-report/evidence/pc1.json': summaryJson('pc1', {
+      sessions: titles.map(title => ({ tool: 'omp', repo: 'alpha', dates: ['2026-12-18'], first: 'hi', title })),
+    }),
+  });
+  await openBoardWith(page, {
+    '2026-W51.md': report(), ...evidence('Signing keys'), '.weekly-report/associations.json': remembered({ alpha: 'Alpha receiver' }),
+  });
+  await recordMenu(page, 'Signing keys', 'Others');
+  await expect(block(page, '18', 'Others')).toBeVisible();
+  /* two that began alike on one day are one record */
+  await writeStored(page, evidence('Signing keys for each repo', 'Release archives'));
+  await refreshBoard(page);
+  await choose(page, 'Others');
+  await openDays(page);
+  await expect(records(page)).toHaveText(['Signing keys for each repo; Release archives']);
+  await expect(records(page)).toHaveAttribute('title', 'It began with: hi');
 });
 
 test('an entry and a session are the same work only when said so', async ({ page }) => {
@@ -109,6 +127,7 @@ test('an entry and a session are the same work only when said so', async ({ page
     }),
     '.weekly-report/associations.json': remembered({ alpha: 'Alpha receiver' }),
   });
+  await openDays(page);
   await expect(records(page)).toHaveText(['bench test of the receiver', 'Debug the bench test']);
   await expect(page.locator('#brecords')).not.toContainText('counted once');
   /* the session is untimed, so it fills the day beside the three hours */
@@ -142,6 +161,7 @@ test('one of two records of the same work can go to another Project', async ({ p
   await recordMenu(page, 'Log the bench test', 'Others');
   expect(await blocks(page, '2026-12-18')).toEqual([['Beta', '3h'], ['Others', '≈5h']]);
   await choose(page, 'Others');
+  await openDays(page);
   await expect(record(page, 'Log the bench test')).toBeVisible();
   await expect(record(page, 'Log the bench test')).not.toContainText('counted once');
 });
@@ -156,19 +176,21 @@ test('answers, text links and what was left out survive reopening and Refresh', 
     }),
   });
   await main(page).click();
-  for (const [asked, key] of [['met the vendor', '3'], ['sorted the lab shelf', 'x'], ['rx-fw', '1']]) {
-    await expect(line(page)).toContainText(asked);
+  for (const [asked, key] of [['rx-fw', '1'], ['met the vendor', '3'], ['sorted the lab shelf', 'x']]) {
+    await expect(place(page, asked)).toBeFocused();
     await page.keyboard.press(key);
   }
+  await page.keyboard.press('Escape');
   await expect(main(page)).toHaveText('Yes, that was my week');
   await choose(page, 'Alpha receiver');
+  await openDays(page);
   await record(page, 'Bring up the ADC').hover();
   await record(page, 'Bring up the ADC').locator('[data-put]').click();
 
   const check = async () => {
     await expect(block(page, '14', 'Beta')).toContainText('met the vendor');
-    await expect(block(page, '16', 'Alpha receiver')).toContainText('Bring up the ADC');
     await choose(page, 'Alpha receiver');
+    await openDays(page);
     await expect(record(page, 'Bring up the ADC')).toContainText('in the text');
     await expect(page.locator('#brecords .bfold', { hasText: 'Left out' })).toHaveText('Left out1 record');
     await expect(main(page)).toHaveText('Yes, that was my week');
@@ -205,7 +227,7 @@ test('a missing source keeps its records, with when they were last read', async 
   await removeStored(page, '.weekly-report/evidence/pc1.json');
   await refreshBoard(page);
   await expect(block(page, '15', 'Beta')).toContainText('reviewed the plan');
-  await expect(block(page, '16', 'Alpha receiver')).toContainText('Tune the AGC');
+  await expect(block(page, '16', 'Alpha receiver')).toHaveCount(1);
   await expect(page.locator('#bread')).toHaveText(/ · 2 notices$/);
   const from = await sources(page);
   await expect(from.filter({ hasText: 'capture.txt is missing: its entries are as of ' })).toHaveCount(1);
@@ -266,6 +288,7 @@ test('two identical Capture lines are two pieces of work', async ({ page }) => {
     'capture.txt': '2026-12-15 @beta 1h supplier call\n2026-12-15 @beta 1h supplier call\n',
   });
   await choose(page, 'Beta');
+  await openDays(page);
   await expect(record(page, 'supplier call')).toHaveCount(2);
   await expect(block(page, '15', 'Beta').locator('.bkt')).toHaveText(['1h', '1h']);
   await record(page, 'supplier call').first().hover();
@@ -303,7 +326,7 @@ test('a source read only in part shows what it gave and what it could not read',
     }),
     '.weekly-report/associations.json': remembered({ gps: 'Beta' }),
   });
-  await expect(block(page, '16', 'Beta')).toContainText('Bring up the ADC');
+  await expect(block(page, '16', 'Beta')).toHaveCount(1);
   await expect((await sources(page)).filter({
     hasText: 'gps: 1 record, but part could not be read (broken: not a git repository)',
   })).toHaveCount(1);
@@ -331,18 +354,19 @@ const LATER = ['2026-12-16', 'a3a3a3a', 'Print the notes'];
 const leftOut = page => page.locator('#brecords .bfold', { hasText: 'Left out' });
 const newer = page => page.locator('#evnew');
 const comeBack = page => page.evaluate(() => window.dispatchEvent(new Event('focus')));
-const notForTheReport = async (page, place) => {
+const neverTrack = async (page, repo) => {
   await main(page).click();
-  await expect(line(page)).toContainText(`Where does ${place} belong?`);
-  await line(page).locator('button', { hasText: 'Not for the Report' }).click();
+  await answer(page, repo, 'Never track');
+  await page.keyboard.press('Escape');
 };
+const repos = page => readStored(page, '.weekly-report/associations.json').then(t => JSON.parse(t).repos).catch(() => null);
 const DONE = 'Yes, that was my week';
 
-test('a place that is not for the Report stays out with what is recorded there later', async ({ page }) => {
+test('a place never tracked stays out with what is recorded there later', async ({ page }) => {
   await openBoardWith(page, { '2026-W51.md': report(), ...notes(MONDAY, TUESDAY) });
-  await notForTheReport(page, 'notes');
+  await neverTrack(page, 'notes');
   await expect(leftOut(page)).toHaveText('Left out2 records');
-  await expect.poll(async () => (await decisions(page))?.out).toEqual(['notes']);
+  await expect.poll(() => repos(page)).toEqual({ notes: null });
 
   await writeStored(page, notes(MONDAY, TUESDAY, LATER));
   await reload(page);
@@ -354,9 +378,9 @@ test('a place that is not for the Report stays out with what is recorded there l
   }
 });
 
-test('new records are announced only when they are for the Report', async ({ page }) => {
+test('new records are announced only when their place is tracked', async ({ page }) => {
   await openBoardWith(page, { '2026-W51.md': report(), ...notes(MONDAY) });
-  await notForTheReport(page, 'notes');
+  await neverTrack(page, 'notes');
   await expect(main(page)).toHaveText(DONE);
   await writeStored(page, notes(MONDAY, LATER));
   await comeBack(page);
@@ -368,37 +392,44 @@ test('new records are announced only when they are for the Report', async ({ pag
   await expect(newer(page)).toBeVisible();
 });
 
-test('one record of a place left out can count again, and the place is asked about from then on', async ({ page }) => {
+test('a place never tracked can be tracked again', async ({ page }) => {
   await openBoardWith(page, { '2026-W51.md': report(), ...notes(MONDAY, TUESDAY) });
-  await notForTheReport(page, 'notes');
+  await neverTrack(page, 'notes');
   await leftOut(page).click();
-  await page.locator('#brecords .brec', { hasText: 'Rename the notes' })
-    .locator('button', { hasText: 'Count it again' }).click();
-  await expect(leftOut(page)).toHaveText('Left out1 record');
+  const row = page.locator('#brecords .brec', { hasText: 'never tracked · 2 records' });
+  await expect(row.locator('.brt')).toHaveText('notes');
+  await row.locator('button', { hasText: 'Track it again' }).click();
+  await expect(leftOut(page)).toHaveCount(0);
+  await expect.poll(() => repos(page)).toEqual({});
   await main(page).click();
-  await expect(line(page)).toContainText('its record goes there');
+  await expect(place(page, 'notes')).toContainText('2 commits');
+  await page.keyboard.press('x');
   await page.keyboard.press('Escape');
-
-  await writeStored(page, notes(MONDAY, TUESDAY, LATER));
-  await refreshBoard(page);
-  await expect(leftOut(page)).toHaveText('Left out1 record');
-  await main(page).click();
-  await expect(line(page)).toContainText('all 2 records go there');
-  await line(page).locator('button', { hasText: 'Not for the Report' }).click();
-  await expect(leftOut(page)).toHaveText('Left out3 records');
+  await expect(leftOut(page)).toHaveText('Left out2 records');
   await page.keyboard.press('Control+z');
-  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await expect(leftOut(page)).toHaveCount(0);
 });
 
-test('a place left out of one Report is asked about in the next', async ({ page }) => {
+test('a place that has its Project can stop being tracked from one of its records', async ({ page }) => {
+  await openBoardWith(page, {
+    '2026-W51.md': report(), ...notes(MONDAY, TUESDAY), '.weekly-report/associations.json': remembered({ notes: 'Beta' }),
+  });
+  await choose(page, 'Beta');
+  await recordMenu(page, 'Sort the notes', 'Never track notes');
+  await expect(page.locator('#bweek .bk')).toHaveCount(0);
+  expect((await strip(page))[2]).toEqual(['Beta', '0']);
+  await expect.poll(() => repos(page)).toEqual({ notes: null });
+});
+
+test('a place never tracked is not asked about in another Report', async ({ page }) => {
   await openBoardWith(page, { '2026-W51.md': report(), '2026-W50.md': W50, ...notes(MONDAY, ['2026-12-08', 'c1c1c1c', 'File the notes']) });
-  await notForTheReport(page, 'notes');
+  await neverTrack(page, 'notes');
   await expect(main(page)).toHaveText(DONE);
   await openFile(page, '2026-W50.md');
   await expectOpen(page, '2026-W50.md');
   await refreshBoard(page);
-  await main(page).click();
-  await expect(line(page)).toContainText('Where does notes belong?');
+  await expect(leftOut(page)).toHaveText('Left out1 record');
+  await expect(main(page)).toHaveText(DONE);
 });
 
 /* notes belongs to Alpha jammer, but one of its records was given to Beta */
@@ -419,10 +450,10 @@ async function dropByHand(page, sections) {
   await editor(page).fill((await editor(page).inputValue()).replace(sections, ''));
 }
 
-test('a record given to a Project stays there when its place is left out', async ({ page }) => {
+test('a record given to a Project stays there when its place is never tracked', async ({ page }) => {
   await withAnException(page);
   await projectMenu(page, 'Alpha jammer', 'Remove');
-  await notForTheReport(page, 'notes');
+  await neverTrack(page, 'notes');
   await expect(leftOut(page)).toHaveText('Left out1 record');
   await expect(block(page, '14', 'Beta')).toHaveCount(1);
 });
@@ -430,7 +461,10 @@ test('a record given to a Project stays there when its place is left out', async
 test('one record without a Project is left out without the others of its place', async ({ page }) => {
   await withAnException(page);
   await dropByHand(page, /## Beta[\s\S]*?(?=## Others)/);
-  await notForTheReport(page, 'notes');
+  /* the rest of it is at home in a Project, so this is about the one alone */
+  await main(page).click();
+  await answer(page, 'notes', 'Leave it out');
+  await page.keyboard.press('Escape');
   await expect(leftOut(page)).toHaveText('Left out1 record');
   await expect(block(page, '15', 'Alpha jammer')).toHaveCount(1);
   await writeStored(page, notes(MONDAY, TUESDAY, LATER));
@@ -438,10 +472,21 @@ test('one record without a Project is left out without the others of its place',
   await expect(block(page, '16', 'Alpha jammer')).toHaveCount(1);
 });
 
-test('a place is left out whole, also a record given to a Project that is gone', async ({ page }) => {
+test('one record without a Project is placed without the others of its place', async ({ page }) => {
+  await withAnException(page);
+  await dropByHand(page, /## Beta[\s\S]*?(?=## Others)/);
+  await main(page).click();
+  await answer(page, 'notes', 'Others');
+  await page.keyboard.press('Escape');
+  await expect(block(page, '14', 'Others')).toHaveCount(1);
+  await expect(block(page, '15', 'Alpha jammer')).toHaveCount(1);
+  await expect.poll(() => repos(page)).toEqual({ notes: 'Alpha jammer' });
+});
+
+test('a place never tracked is left out whole, also a record given to a Project that is gone', async ({ page }) => {
   await withAnException(page);
   await dropByHand(page, /## Alpha jammer[\s\S]*?(?=## Others)/);
-  await notForTheReport(page, 'notes');
+  await neverTrack(page, 'notes');
   await expect(leftOut(page)).toHaveText('Left out2 records');
   await expect(main(page)).toHaveText(DONE);
 });
@@ -486,8 +531,8 @@ test('a summary says nothing about the days after its window', async ({ page }) 
   old.window = { first: '2026-11-15', last: '2026-12-14' };
   await writeStored(page, { [PC1]: JSON.stringify(old) });
   await refreshBoard(page);
-  await expect(block(page, '14', 'Beta')).toContainText('Order parts');
-  await expect(block(page, '16', 'Beta')).toContainText('Bring up the ADC');
+  await expect(block(page, '14', 'Beta')).toHaveCount(1);
+  await expect(block(page, '16', 'Beta')).toHaveCount(1);
 });
 
 test('a commit is the same one when git writes its hash longer', async ({ page }) => {

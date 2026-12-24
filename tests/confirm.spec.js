@@ -47,7 +47,8 @@ test('leftover records and unanswered time warn and never block', async ({ page 
   await openBoardWith(page, { ...FILES, ...evidence([commit('stray', '17', 'c1c1c1c'), commit('stray', '18', 'c2c2c2c'),
     commit('beta', '19', 'b3b3b3b')]) });
   await expect(main(page)).toHaveText('Place 1 thing');
-  await expect(page.locator('#bnote')).toHaveText('2 records without a Project and the work on Sat 19 Dec will not count');
+  await expect(page.locator('#bnote')).toHaveText('The work on Sat 19 Dec will not count');
+  await expect(page.locator('#bline')).toContainText('1 place without a Project: not counted');
   await page.locator('#bconfirm').click();
   expect(await heads(page)).toEqual(['Alpha - 1.5 days', 'Beta - 1.5 days', 'Others - 0 days']);
   await expect(page.locator('#btoast')).toContainText('Week confirmed');
@@ -73,14 +74,15 @@ test('changing time after confirming reopens only the Projects it touches', asyn
 test('whatever moves work after confirming reopens the Projects it touches', async ({ page }) => {
   await openBoardWith(page, { ...FILES, ...evidence([commit('stray', '16', 'c1c1c1c')]) });
   await page.locator('#bconfirm').click();
-  const confirmed = ['Alpha - 1.5 days', 'Beta - 1 day', 'Others - 0 days'];
+  const confirmed = ['Alpha - 1.5 days', 'Beta - 1.5 days', 'Others - 0 days'];
   expect(await heads(page)).toEqual(confirmed);
   await page.locator('#bfold').click();
 
   /* a rule given late */
-  await block(page, '16', 'stray').click();
+  await page.click('#bline [data-places]');
   await page.keyboard.press('3');
-  await expect.poll(() => heads(page)).toEqual(['Alpha - 1.5 days', 'Beta - 1 day', 'Others - ~0.5 days']);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => heads(page)).toEqual(['Alpha - 1.5 days', 'Beta - ~1 day', 'Others - ~0.5 days']);
   await page.keyboard.press('Control+z');
   await expect.poll(() => heads(page)).toEqual(confirmed);
 
@@ -88,7 +90,7 @@ test('whatever moves work after confirming reopens the Projects it touches', asy
   await page.locator('#bfold').click();
   await block(page, '16', 'Beta').click();
   await page.locator('#bline select').selectOption('Alpha');
-  await expect.poll(() => heads(page)).toEqual(['Alpha - ~2 days', 'Beta - ~0.5 days', 'Others - 0 days']);
+  await expect.poll(() => heads(page)).toEqual(['Alpha - ~2.5 days', 'Beta - ~0.5 days', 'Others - 0 days']);
   await page.keyboard.press('Control+z');
   await expect.poll(() => heads(page)).toEqual(confirmed);
 
@@ -96,7 +98,7 @@ test('whatever moves work after confirming reopens the Projects it touches', asy
   await page.locator('#bfold').click();
   await block(page, '15', 'Alpha').click();
   await leaveOut(page, 'Work a2a2a2a');
-  await expect.poll(() => heads(page)).toEqual(['Alpha - ~0.5 days', 'Beta - 1 day', 'Others - 0 days']);
+  await expect.poll(() => heads(page)).toEqual(['Alpha - ~0.5 days', 'Beta - 1.5 days', 'Others - 0 days']);
 });
 
 test('a typed figure is the author\'s and stays', async ({ page }) => {

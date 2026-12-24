@@ -9,8 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  block, boardMenu, clipboard, field, leaveOut, openBacklog, openBoardWith, openWeek, openWith, projectMenu,
-  readStored, record, recordMenu, remembered, renameReport, summaryJson, writeStored,
+  block, boardMenu, clipboard, field, leaveOut, openBacklog, openBoardWith, openDays, openWeek, openWith,
+  projectMenu, readStored, record, recordMenu, remembered, renameReport, summaryJson, writeStored,
 } from './helpers.js';
 
 /* npm test stages the editor at HEAD, the release this prompt names */
@@ -52,6 +52,7 @@ async function prompt(page) {
 
 test('the Agent prompt carries the Report, its Evidence with the decisions, and its release\'s format', async ({ page }) => {
   await openBoardWith(page, FILES);
+  await openDays(page);
   await record(page, 'bench bring-up').hover();
   await record(page, 'bench bring-up').locator('[data-put]').click();
   await recordMenu(page, 'Bring up the ADC', 'bench bring-up');
@@ -145,14 +146,15 @@ const SNAPSHOT = '.weekly-report/snapshots/2026-W51.json';
 const evidence = text => text.slice(text.indexOf('## Evidence\n'), text.indexOf('## Report format'));
 const status = page => page.locator('#status');
 
-test('a repo left out is not quoted by a record of the same work', async ({ page }) => {
+test('a repo never tracked is not quoted by a record of the same work', async ({ page }) => {
   await openBoardWith(page, FILES);
   await recordMenu(page, 'Bring up the ADC', 'bench bring-up');
   page.on('dialog', d => d.accept());
   await projectMenu(page, 'Alpha', 'Remove');
-  await block(page, '15', 'alpha').click();
-  await page.click('[data-out]');
-  await expect(page.locator('#btoast')).toContainText('alpha left out of this Report');
+  await page.click('#bmain');
+  await page.keyboard.press('x');
+  await expect(page.locator('#btoast')).toContainText('alpha never tracked from now on');
+  await page.keyboard.press('Escape');
   const text = evidence(await prompt(page));
   expect(text).toContain('Capture entry: bench bring-up');
   expect(text).not.toContain('Bring up the ADC');

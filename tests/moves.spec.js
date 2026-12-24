@@ -10,8 +10,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  caretAt, choose, editor, field, listStored, newWeek, openBacklog, openWeek, projectMenu, readStored, record,
-  refreshBoard, remembered, strip, summaryJson, tile, writeStored,
+  caretAt, choose, editor, field, listStored, newWeek, openBacklog, openDays, openWeek, projectMenu, readStored,
+  record, refreshBoard, remembered, strip, summaryJson, tile, writeStored,
 } from './helpers.js';
 import {
   PLANNED, REPORT, backlog, beside, files, finish, moveUp, open, plan, putOff, refuse, rename, report, status, upcoming,
@@ -380,6 +380,7 @@ test('finishing marks no record and changes no Days', async ({ page }) => {
     '.weekly-report/associations.json': remembered({ alpha: 'Alpha receiver' }),
   });
   await refreshBoard(page);
+  await openDays(page);
   await expect(record(page, 'Second prototype')).toBeVisible();
   const days = await strip(page);
   const decided = await decisions();

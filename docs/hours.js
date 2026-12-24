@@ -36,7 +36,7 @@ const hr = {
 const icon = path => `<svg viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const ICONS = {
   play: icon('<path class="full" d="M4.5 2.5v11l9-5.5z"/>'), stop: icon('<rect class="full" x="3.5" y="3.5" width="9" height="9" rx="1"/>'),
-  plus: icon('<path d="M8 3v10M3 8h10"/>'), bin: icon('<path d="M3 4.5h10M6.5 4V2.5h3V4M4.5 4.5l.6 9h5.8l.6-9"/>'),
+  bin: icon('<path d="M3 4.5h10M6.5 4V2.5h3V4M4.5 4.5l.6 9h5.8l.6-9"/>'),
 };
 
 const minuteNow = () => new Date().getHours() * 60 + new Date().getMinutes();
@@ -44,6 +44,8 @@ const isNote = r => r.kind === 'capture' && r.minutes != null;
 const noteId = r => `${r.date}|e|${r.id}`;
 /* the Capture entry a block stands for, if it is one */
 const noteOf = id => (id?.split('|')[1] === 'e' ? recordById(id.split('|').slice(2).join('|')) : undefined);
+/* the note without a Project that a block stands for */
+const placeIn = id => (id?.split('|')[1] === 'r' ? id.split('|').slice(2).join('|') : null);
 /* a block's minutes in its entries, and what it has beside them */
 const notedMinutes = b => b.records.filter(isNote).reduce((s, r) => s + r.minutes, 0);
 const restMinutes = b => (b.leave ? b.minutes : b.minutes - (b.set ? notedMinutes(b) : b.timed));
@@ -52,17 +54,15 @@ const chosenName = () => heads()[bd.at]?.name;
 
 /* ----------------------------------------------------------------- the day */
 
-/* one day of boardDates by the clock: {chips, items}. Items have hours: the
-   entries, and the stretches in which other records follow one another.
-   Chips have none: entries without them, leave, time the author set, and
-   records nobody knows the hours of. Both are {id, block, project, text,
-   minutes, sure}, an entry with its record, a stretch with its run */
+/* one day of boardDates by the clock: {chips, items}. Items are the entries with
+   hours. Chips have none: entries without them, leave, and one for the rest of
+   each Project's day. Both are {id, block, project, text, minutes, sure}, an
+   entry with its record */
 function dayByClock(c) {
   const chips = [];
   const items = [];
   for (const b of c.blocks) {
-    const apart = b.leave || b.id === 'few';
-    const notes = apart ? [] : b.records.filter(isNote);
+    const notes = b.leave ? [] : b.records.filter(isNote);
     for (const r of notes) {
       const note = {
         id: b.project ? noteId(r) : b.id, block: b, project: b.project, record: r, text: r.text, minutes: r.minutes, sure: true,
@@ -71,38 +71,13 @@ function dayByClock(c) {
       else items.push({ ...note, start: r.start, end: r.end });
     }
     const minutes = restMinutes(b);
-    const runs = apart || b.set ? [] : workRuns(b.records);
     /* a weekday can be full without it, a day off has nothing to give it */
-    const asks = asksTime(b) || Boolean(b.project && minutes < 0.5 && runs.length && !dayLength(c.date));
+    const asks = asksTime(b) || Boolean(b.project && minutes < 0.5 && !dayLength(c.date) &&
+      b.records.some(r => r.minutes == null && !entryAround(r, notes.filter(n => n.start != null))));
     if (minutes < 0.5 && !asks && (b.project || notes.length)) continue;
-    const rest = { id: b.id, block: b, project: b.project, text: '', minutes, sure: Boolean(b.set || b.leave), asks };
-    if (!runs.length) chips.push(rest);
-    for (const run of runs) items.push({ ...rest, run, text: runText(run), start: run.start, end: run.end });
+    chips.push({ id: b.id, block: b, project: b.project, text: '', minutes, sure: Boolean(b.set || b.leave), asks });
   }
-  return { chips, items: inLanes(besideEntries(items)) };
-}
-
-const runRecords = run => [...new Set(run.marks.map(m => m.record))];
-/* what a stretch was about, in its records' own words */
-function runText(run) {
-  const [{ label, records }] = gist(runRecords(run));
-  return label ?? records[0].text;
-}
-
-/* a stretch shows where no entry has the time; what only entries cover stays
-   whole and gets a lane beside them */
-function besideEntries(items) {
-  const entries = items.filter(i => i.record).sort((a, b) => a.start - b.start);
-  const cut = items.filter(i => i.run).flatMap(item => {
-    const parts = [];
-    let from = item.start;
-    for (const e of [...entries.filter(e => e.start < item.end && e.end > item.start), { start: item.end, end: item.end }]) {
-      if (e.start - from >= 2 * STEP) parts.push({ ...item, start: from, end: e.start });
-      from = Math.max(from, e.end);
-    }
-    return parts.length ? parts : [item];
-  });
-  return [...entries, ...cut];
+  return { chips, items: inLanes(items) };
 }
 
 /* what overlaps shares the width: each item with its lane and how many */
@@ -129,39 +104,22 @@ function inLanes(items) {
 /* ----------------------------------------------------------------- drawing */
 
 const tint = (project, colors) => (project && project in colors ? `--t:var(--c${colors[project] + 1})` : '');
-const sorts = records => {
-  const kinds = new Set(records.map(r => r.kind));
-  const places = new Set(records.map(r => r.repo));
-  return plural(records.length, kinds.size === 1 ? [...kinds][0] : 'record') + (places.size === 1 ? ` in ${[...places][0]}` : '');
-};
-
-/* of a Project's stretches in a day only the chosen one, if one was */
-const isOn = i => i.id === bd.sel && (bd.run?.id !== i.id || bd.run.start === i.start);
-const runStart = block => (block?.matches('.run') ? Number(block.dataset.from) : null);
-
-/* a block at its hours. The words fill what its height leaves them */
+/* an entry at its hours. The words fill what its height leaves them */
 function itemHtml(i, colors) {
-  const { record, run, block } = i;
-  const on = isOn(i);
+  const on = i.id === bd.sel;
   const height = (i.end - i.start) * HOUR / 60 - 1;
   const low = height < 36;
   const span = `${clockText(i.start)}–${clockText(i.end)}`;
-  const asks = Boolean(run && i.asks);
-  const words = record ? i.text : i.project ? `≈ ${i.text}` : placeName(block);
-  const small = record ? `<span class="bkc">${low ? clockText(i.start) : span}</span><span class="bkt">${durationText(i.minutes)}</span>`
-    : `<span class="bkc">${esc(sorts(runRecords(run)))}</span>`;
-  const title = [record ? i.text : runRecords(run).map(r => r.text).join('\n'), `${span}, ${i.project ?? 'no Project yet'}`,
-    asks ? 'It does not count yet: click it to say how long it was' : ''].filter(Boolean).join('\n');
-  const cls = ['bk', record ? 'sure entry' : 'run', i.project ? '' : 'raw', low ? 'low' : '', height < 20 ? 'tiny' : '',
-    asks ? 'asks' : '', on ? 'on' : ''].filter(Boolean).join(' ');
+  const title = `${i.text}\n${span}, ${i.project ?? 'no Project yet'}`;
+  const cls = ['bk', 'sure entry', i.project ? '' : 'raw', low ? 'low' : '', height < 20 ? 'tiny' : '', on ? 'on' : ''].filter(Boolean).join(' ');
   const lines = Math.max(1, Math.floor((height - (height >= 58 ? 40 : 24)) / 16));
-  return `<div class="${cls}" data-id="${esc(i.id)}" data-from="${i.start}" style="--s:${i.start};--e:${i.end - i.start};` +
+  return `<div class="${cls}" data-id="${esc(i.id)}" style="--s:${i.start};--e:${i.end - i.start};` +
     `--l:${i.lane / i.of};--w:${1 / i.of};--lines:${lines};${tint(i.project, colors)}">` +
-    `<button class="bhit" aria-pressed="${on}" title="${esc(title)}"><span class="bkl">${esc(words)}</span>` +
-    `<span class="bks">${small}</span><span class="bkn">${esc(i.project ?? placeName(block))}</span></button>` +
-    (!i.project ? '' : record
-      ? `<i class="bedge a"></i><i class="bedge z"></i><button class="btool" data-again title="Start the timer on this">${ICONS.play}</button>`
-      : `<button class="btool" data-keep title="Keep it as it is">${ICONS.plus}</button>`) + '</div>';
+    `<button class="bhit" aria-pressed="${on}" title="${esc(title)}"><span class="bkl">${esc(i.text)}</span>` +
+    `<span class="bks"><span class="bkc">${low ? clockText(i.start) : span}</span><span class="bkt">${durationText(i.minutes)}</span></span>` +
+    `<span class="bkn">${esc(i.project ?? i.text)}</span></button>` +
+    (!i.project ? '' : '<i class="bedge a"></i><i class="bedge z"></i>' +
+      `<button class="btool" data-again title="Start the timer on this">${ICONS.play}</button>`) + '</div>';
 }
 
 /* a block without hours, one line above them */
@@ -169,11 +127,11 @@ function chipHtml(i, colors) {
   const { record, block: b } = i;
   const asks = !record && i.asks;
   const time = !i.minutes ? '' : i.sure ? durationText(i.minutes) : aboutText(i.minutes);
-  const name = b.leave ?? b.project ?? placeName(b);
-  const words = record ? (i.project ? esc(i.text) : '')
-    : b.leave ? `<i>counts under ${esc(b.project ?? 'no Project')}</i>`
-      : esc(gistLine({ ...b, records: b.records.filter(r => !isNote(r)) }));
-  const title = [record || !b.project ? '' : name, record ? i.text : b.records.map(r => r.text).join('\n'),
+  const name = b.leave ?? b.project ?? b.records[0].text;
+  /* what the author wrote is in sight, what was recorded opens with a click */
+  const words = b.leave ? `<i>counts under ${esc(b.project ?? 'no Project')}</i>`
+    : !i.project ? '' : esc(record ? i.text : looseNotes(b).map(r => r.text).join(', '));
+  const title = [record || !b.project ? '' : name, record ? i.text : gistLine(b.records),
     b.leave ? '' : record || b.project ? 'Drag it to its hours, or onto a Project below' : 'Drag it onto a Project below'].filter(Boolean).join('\n');
   const cls = ['bk', 'chip', b.project || record?.project ? '' : 'raw', record ? 'entry' : '', b.leave ? 'away' : i.sure ? 'sure' : '',
     asks ? 'asks' : '', i.id === bd.sel ? 'on' : ''].filter(Boolean).join(' ');
@@ -196,7 +154,6 @@ function headHtml(c, view, colors) {
   const lengths = [...new Set([...DAY_LENGTHS, length])].sort((a, b) => b - a);
   const over = weekday && c.minutes > length + 0.5;
   const sure = c.blocks.reduce((s, b) => s + (b.leave || b.set ? b.minutes : b.timed), 0);
-  const runs = view.items.filter(i => i.run && i.project).reduce((s, i) => s + i.end - i.start, 0);
   const empty = late ? 0 : emptyMinutes(c);
   const parts = [...c.blocks.map(b => [b.project, b.leave || b.set ? b.minutes : b.timed, '']),
     ...c.blocks.filter(b => !b.leave && !b.set).map(b => [b.project, b.minutes - b.timed, 'about'])].filter(([, m]) => m > 0.5);
@@ -207,8 +164,6 @@ function headHtml(c, view, colors) {
       ? `<select title="How long you worked that day" aria-label="Working time on ${label}">${lengths.map(m =>
         `<option value="${m}"${m === length ? ' selected' : ''}>${m ? `of ${durationText(m)}` : 'off'}</option>`).join('')}</select>` : '') +
     '<span class="grow"></span>' +
-    (runs ? `<button class="bkeep" data-keepday title="Keep the day's estimates as entries, at the hours they show">` +
-      `${ICONS.plus}${aboutText(runs)}</button>` : '') +
     (empty >= STEP ? `<button class="bfree${bd.free.includes(c.date) ? ' on' : ''}" data-free="${c.date}" ` +
       `title="What was it? Leave, or work whose hours do not matter">${durationText(empty)} empty</button>` : '') + '</h2>' +
     `<div class="bmeter">${parts.map(([project, m, cls]) => `<i class="${cls}" style="width:${100 * m / Math.max(length, c.minutes)}%;` +
@@ -219,13 +174,10 @@ function headHtml(c, view, colors) {
 function columnHtml(c, colors, here) {
   const view = dayByClock(c);
   const late = c.date > today();
-  const marks = c.blocks.flatMap(b => b.records.flatMap(r => (r.times ?? []).map(at => ({ at, r, project: b.project }))));
   return `<section class="bcol${late || !workDay(c.date).weekday ? ' we' : ''}${late ? ' late' : ''}${c.date === today() ? ' today' : ''}` +
     `${here ? ' here' : ''}" data-date="${c.date}">${headHtml(c, view, colors)}<div class="bhours">` +
     (late && !c.minutes ? `<button class="bfree late${bd.free.includes(c.date) ? ' on' : ''}" data-free="${c.date}">Still to come` +
       '<small>leave planned?</small></button>' : '') +
-    marks.map(({ at, r, project }) => `<i class="bmark" style="--s:${at};${tint(project, colors)}" ` +
-      `title="${esc(`${clockText(at)} ${r.repo}\n${r.text}`)}"></i>`).join('') +
     view.items.map(i => itemHtml(i, colors)).join('') +
     (c.date === today() ? '<i class="bnow"></i>' : '') + '</div></section>';
 }
@@ -537,16 +489,6 @@ const shiftNoteDay = by => changeNote(null, 'Moved', ({ date }) => {
   return to && to <= today() ? { date: to } : {};
 });
 const giveNote = project => changeNote(null, `Moved to ${project}`, () => ({ project }));
-
-/* the estimates as entries, at the hours they show. Their words are the
-   records', so none of them goes into the text */
-function keepRuns(date, only = () => true) {
-  takeNotes('Kept', () => dayByClock(boardNow().find(c => c.date === date)).items
-    .filter(i => i.run && i.project && only(i)).map(i => ({ next: { ...draftOf(i, date), link: false } })));
-}
-const draftOf = (i, date) => ({
-  record: null, date, start: i.start, end: i.end, minutes: i.end - i.start, project: i.project, text: i.text, link: false,
-});
 
 /* ---------------------------------------------------------------- the form */
 
@@ -983,8 +925,8 @@ function dragNew(e) {
   });
 }
 
-/* what has no hours, or is an estimate: onto a Project below it goes there,
-   and what a Project has already onto the hours it was at */
+/* what has no hours: onto a Project below it goes there, and what a Project
+   has already onto the hours it was at */
 function dragBlock(e, block) {
   const { id } = block.dataset;
   const note = noteOf(id);
@@ -1042,8 +984,8 @@ function dragBlock(e, block) {
         if (name !== project) moveBlock(id, name);
         bd.sel = null;
       } else {
-        bd.sel = id;
-        answerPlaces(name);
+        const record = placeIn(id);
+        answerPlace({ place: record, ids: new Set([record]) }, name);
       }
       renderBoard();
     },
@@ -1079,25 +1021,24 @@ function clickHours(e) {
     $('timer-text').focus();
     return;
   }
-  const { id, from } = block.dataset;
+  const { id } = block.dataset;
   const note = noteOf(id);
   if (e.target.closest('[data-again]')) {
     startTimer({ text: note.text, project: noteFrom(note).project });
-  } else if (e.target.closest('[data-keep]')) keepRuns(id.split('|')[0], i => i.id === id && i.start === Number(from));
-  else openBlock(id, block);
+  } else openBlock(id);
 }
 
-/* the block and what there is to change about it: an entry and an estimate in
-   the form, anything else in the line under the board */
-function openBlock(id, block = $('bweek').querySelector('.bk.on')) {
+/* the block and what there is to change about it: an entry in the form,
+   anything else in the line under the board */
+function openBlock(id) {
+  if (placeIn(id)) {
+    askPlaces(placeIn(id));
+    return;
+  }
   const note = noteOf(id);
-  const [date] = id.split('|');
-  const from = runStart(block);
-  const run = projectOf(id) && from !== null && dayByClock(columnOf(id)).items.find(i => i.id === id && i.start === from);
-  if ((note || run) && bd.sel === id) bd.sel = null;
-  chooseBlock(id, from);
+  if (note && bd.sel === id) bd.sel = null;
+  chooseBlock(id);
   if (note) openNote(noteFrom(note));
-  else if (run) openNote(draftOf(run, date));
 }
 
 /* up to now, from the end of the last entry when that is less than an hour */

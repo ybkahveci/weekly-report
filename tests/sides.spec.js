@@ -7,7 +7,7 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  clipboard, downloadEml, field, openBoardWith, openWith, preview, reload, remembered, summaryJson,
+  clipboard, downloadEml, field, openBoardWith, openDays, openWith, preview, reload, remembered, summaryJson,
 } from './helpers.js';
 
 const report = days => `---\nweek: 51\nproductivity: steady\n---\n\n## Alpha - ${days}\n> Bench prototype\n\nThis week:\n- Brought up the **front end**
@@ -49,6 +49,7 @@ test('what is typed in a field shows in the Email beside it', async ({ page }) =
   await expect(page.locator('#preview')).toBeVisible();
   await expect(page.locator('#btext #brecords')).toBeVisible();
   await expect(side(page, 'Records')).toHaveCount(0);
+  await openDays(page);
   await page.locator('#btext #brecords .brec', { hasText: 'Work 14' }).hover();
   await page.locator('#btext #brecords .brec', { hasText: 'Work 14' }).locator('[data-put]').click();
   await expect(preview(page).locator('body')).toContainText('Work 14');

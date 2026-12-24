@@ -7,8 +7,8 @@
 
 import { expect, test } from '@playwright/test';
 import {
-  block, blocks, choose, editor, expectOpen, failWrite, holdWrite, openBoardWith, readStored, record, recordMenu,
-  refreshBoard, remembered, strip, summaryJson, tile, writeStored,
+  block, blocks, choose, editor, expectOpen, failWrite, holdWrite, openBoardWith, openDays, readStored, record,
+  recordMenu, refreshBoard, remembered, strip, summaryJson, tile, writeStored,
 } from './helpers.js';
 
 /* 2026-W51: Mon 14 Dec to Sun 20 Dec 2026 */
@@ -80,15 +80,12 @@ test('what has hours stands at them, and the rest above', async ({ page }) => {
   await expect(entry(page, 'bench test').locator('.bks')).toHaveText('13:00–15:002h');
   /* a commit made during an entry of its Project is that entry's work */
   expect(await blocks(page, '2026-12-14')).toEqual([['Others', '30m'], ['Alpha receiver', '2h']]);
-  await expect(hours(page, '14').locator('.bmark')).toHaveAttribute('title', '14:10 alpha\nbench: log the noise floor');
   await expect(page.locator('.bcol[data-date="2026-12-14"] .bfree')).toHaveText('5h30m empty');
 
-  /* two commits an hour apart are one stretch, a session another */
-  const run = hours(page, '15').locator('.bk.run');
-  await expect(run).toHaveText(/^≈ lib: parser2 commits in alpha/);
-  expect(await span(run)).toBe('10:00-11:30');
-  expect(await span(hours(page, '16').locator('.bk.run'))).toBe('15:00-16:00');
-  await expect(page.locator('.bcol[data-date="2026-12-15"] .bstack .bk')).toHaveText(/^1hBetareview/);
+  /* what was recorded has no place among the hours, only its Project's row */
+  await expect(hours(page, '15').locator('*')).toHaveCount(0);
+  await expect(hours(page, '16').locator('*')).toHaveCount(0);
+  await expect(page.locator('.bcol[data-date="2026-12-15"] .bstack .bk')).toHaveText(['≈7hAlpha receiver', '1hBetareview']);
   expect(await strip(page)).toEqual([['Alpha receiver', '1.25'], ['Beta', '1'], ['Others', '0']]);
 });
 
@@ -225,7 +222,7 @@ test('an entry moves, stretches and changes hands in its own line', async ({ pag
   await expect(hours(page, '17').locator('.bk.entry[data-id]')).toHaveText(/^bench test/);
   expect(await capture(page)).toBe(file([LINES[0], '2026-12-17 15:00-17:00 @alpha bench test', LINES[2]]));
   /* the commit of Monday is no part of it any more */
-  expect((await blocks(page, '2026-12-14'))[1]).toEqual(['Alpha receiver', null]);
+  expect((await blocks(page, '2026-12-14'))[0]).toEqual(['Alpha receiver', '≈7h30m']);
 
   await dragHours(page, ['17', '16:57'], ['17', '17:42']);
   await expect.poll(() => capture(page)).toContain('2026-12-17 15:00-17:45 @alpha bench test\n');
@@ -341,29 +338,6 @@ test('the form changes an entry and its bullet, but not one the author reworded'
   await expect(entry(page, 'lab call')).toBeVisible();
   await expect(editor(page)).toHaveValue(/- Agreed a date with the lab\n/);
   await expect(editor(page)).not.toHaveValue(/lab call/);
-});
-
-test('an estimate becomes an entry at its hours without a word in the text', async ({ page }) => {
-  const before = await editor(page).inputValue();
-  await hours(page, '15').locator('.bk.run').hover();
-  await hours(page, '15').locator('[data-keep]').click();
-  await expect(entry(page, 'lib: parser')).toBeVisible();
-  expect(await capture(page)).toContain('2026-12-15 10:00-11:30 @alphareceiver lib: parser\n');
-  await expect(hours(page, '15').locator('.bk.run')).toHaveCount(0);
-  expect((await editor(page).inputValue()).replace(/~[\d.]+ days?/g, '')).toBe(before.replace(/~[\d.]+ days?/g, ''));
-
-  await page.locator('.bcol[data-date="2026-12-16"] .bkeep').click();
-  await expect(entry(page, 'Plan the sweep')).toBeVisible();
-  expect(await capture(page)).toContain('2026-12-16 15:00-16:00 @beta Plan the sweep\n');
-});
-
-test('an estimate opened in the form is named before it is kept', async ({ page }) => {
-  await hours(page, '15').locator('.bk.run').click();
-  await expect(page.locator('#note-text')).toHaveValue('lib: parser');
-  await page.keyboard.type('parser survives bad input');
-  await page.keyboard.press('Enter');
-  await expect(entry(page, 'parser survives bad input')).toBeVisible();
-  await expect(editor(page)).toHaveValue(/- Work on Alpha receiver\n- parser survives bad input\n/);
 });
 
 test('an entry without hours gets them where it is dropped', async ({ page }) => {
@@ -493,6 +467,7 @@ test('of two equal lines one changes and the other keeps what was decided about 
   await writeStored(page, { 'capture.txt': file([...LINES, twice, twice]) });
   await refreshBoard(page);
   await choose(page, 'Beta');
+  await openDays(page);
   await record(page, 'supplier call').last().hover();
   await record(page, 'supplier call').last().locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: 'Others' }).click();
@@ -537,12 +512,15 @@ test('what a Project did apart from its entry counts beside it', async ({ page }
   await records(page, [commit('alpha', '14', '12:50', 'one'), commit('alpha', '14', '13:15', 'two'),
     commit('alpha', '14', '14:30', 'three'), commit('beta', '14', '16:00', 'other')], ['2026-12-14 09:00-13:00 @alpha bench test']);
   expect(await strip(page)).toEqual([['Alpha receiver', '0.75'], ['Beta', '0.25'], ['Others', '0']]);
-  await expect(hours(page, '14').locator('.bk.run', { hasText: 'alpha' })).toHaveText(/three1 commit in alpha/);
+  expect(await blocks(page, '2026-12-14')).toEqual([['Alpha receiver', '≈2h'], ['Beta', '≈2h'], ['Alpha receiver', '4h']]);
 
   /* a day off has no time to give it, so the author is asked */
   await records(page, [commit('alpha', '19', '15:30', 'debug')], ['2026-12-19 09:00-11:00 @alpha bench test']);
   expect((await strip(page))[0]).toEqual(['Alpha receiver', '0.25']);
-  await expect(hours(page, '19').locator('.bk.run.asks')).toHaveText(/debug/);
+  const asks = block(page, '19', 'Alpha receiver').and(page.locator('.asks'));
+  await asks.locator('button', { hasText: /^1h$/ }).click();
+  expect(await blocks(page, '2026-12-19')).toEqual([['Alpha receiver', '1h'], ['Alpha receiver', '2h']]);
+  expect((await strip(page))[0]).toEqual(['Alpha receiver', '0.5']);
 });
 
 test('sessions with the same first words are one record with the hours of all', async ({ page }) => {
@@ -553,26 +531,17 @@ test('sessions with the same first words are one record with the hours of all', 
   });
   await refreshBoard(page);
   expect((await strip(page))[1]).toEqual(['Beta', '1']);
-  await expect(hours(page, '16').locator('.bk.run')).toHaveCount(1);
-  expect(await span(hours(page, '16').locator('.bk.run'))).toMatch(/^15:15-/);
 });
 
-test('of two estimates at one hour only the one asked for is kept', async ({ page }) => {
-  await records(page, [commit('alpha', '14', '10:20', 'one'), commit('beta', '14', '10:20', 'two')], []);
-  await hours(page, '14').locator('.bk.run', { hasText: 'two' }).hover();
-  await hours(page, '14').locator('.bk.run', { hasText: 'two' }).locator('[data-keep]').click();
-  await expect(entry(page, 'two')).toBeVisible();
-  expect(await capture(page)).toBe('2026-12-14 10:00-10:30 @beta two\n');
-});
-
-test('the keys reach each stretch of a Project on a day', async ({ page }) => {
-  await records(page, [commit('alpha', '14', '09:20', 'one'), commit('alpha', '14', '13:20', 'two')], []);
-  await page.keyboard.press('ArrowDown');
-  await expect(page.locator('.bk.on')).toHaveText(/one/);
-  await page.keyboard.press('ArrowDown');
-  await expect(page.locator('.bk.on')).toHaveText(/two/);
+test('the keys go from row to row and on to the entries', async ({ page }) => {
+  await records(page, [commit('alpha', '14', '09:20', 'one'), commit('beta', '14', '13:20', 'two')], ['2026-12-14 09:30-10:00 @others week planning']);
+  const chosen = page.locator('.bk.on .bkn');
+  for (const name of ['Alpha receiver', 'Beta', 'Others']) {
+    await page.keyboard.press('ArrowDown');
+    await expect(chosen).toHaveText(name);
+  }
   await page.keyboard.press('Enter');
-  await expect(page.locator('#note-start')).toHaveValue('13:00');
+  await expect(page.locator('#note-start')).toHaveValue('09:30');
 });
 
 test('Undo gives a line back as it was and where it was', async ({ page }) => {
@@ -634,6 +603,7 @@ test('equal lines counted once are still that after one of them changes', async 
   await writeStored(page, { 'capture.txt': file([twice, twice]) });
   await refreshBoard(page);
   await choose(page, 'Beta');
+  await openDays(page);
   await record(page, 'supplier call').first().hover();
   await record(page, 'supplier call').first().locator('[data-more]').click();
   await page.locator('#bmenu button', { hasText: 'supplier call' }).click();

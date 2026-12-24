@@ -8,8 +8,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import {
-  caretAt, editor, field, openBoardWith, openFile, openText, openWeek, openWith, PNG, readStored, reload, remembered, strip,
-  summaryJson,
+  caretAt, editor, field, openBoardWith, openDays, openFile, openText, openWeek, openWith, PNG, readStored,
+  reload, remembered, strip, summaryJson,
 } from './helpers.js';
 
 const FORMAT = await readFile(new URL('../REPORT-FORMAT.md', import.meta.url), 'utf8');
@@ -140,6 +140,7 @@ test('fields keep the list keys and the strip counts what is written', async ({ 
 
 test('a record put in stays marked after its bullet is reworded', async ({ page }) => {
   await openBoardWith(page, FILES);
+  await openDays(page);
   const row = page.locator('#brecords .brec', { hasText: 'Bring up the ADC' });
   await row.hover();
   await row.locator('button', { hasText: 'Put in' }).click();
@@ -149,6 +150,7 @@ test('a record put in stays marked after its bullet is reworded', async ({ page 
   await expect(row).toContainText('in the text');
   await expect.poll(() => readStored(page, '2026-W51.md')).toContain('- The converter answers over SPI');
   await reload(page);
+  await openDays(page);
   await expect(row).toContainText('in the text');
   await row.hover();
   await row.locator('[data-more]').click();
