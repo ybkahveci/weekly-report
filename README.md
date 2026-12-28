@@ -360,6 +360,10 @@ writes, and before **Copy email** or **.eml**.
 - If you changed it too and the texts differ, autosave pauses and the disk
   version appears read-only beside yours. Copy across what you want, then
   press **Use disk** or **Save my text**.
+- Some sync clients put back an older copy of your own text. The OneDrive
+  client for Linux does this when the editor saves while the last save is
+  still uploading. If the disk version is one of the editor's recent saves,
+  the editor writes your newer text back without asking.
 - If the file cannot be read, the editor stops writing and keeps your text.
   Press **Retry** once the file is back.
 
