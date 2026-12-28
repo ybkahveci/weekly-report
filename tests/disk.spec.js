@@ -92,6 +92,41 @@ test('diverging edits pause autosave until the author chooses', async ({ page })
   expect(await readStored(page, '2026-W47.md')).toContain('- My own line still typing');
 });
 
+/* OneDrive does this when the editor saves again while the last save is
+   uploaded: it downloads what it uploaded over the newer file */
+async function syncBringsBackMyOlderText(page) {
+  await openWith(page, { '2026-W47.md': MINE });
+  await caretAfter(page, '- Bench work');
+  await page.keyboard.type('\n- First');
+  await page.clock.runFor(1000);
+  await expect(status(page)).toHaveText('Saved');
+  const uploaded = await readStored(page, '2026-W47.md');
+  await page.keyboard.type('\n- Second');
+  await page.clock.runFor(1000);
+  await expect.poll(() => readStored(page, '2026-W47.md')).toContain('Second');
+  await writeStored(page, { '2026-W47.md': uploaded });
+}
+
+test('an older copy of my own text from the sync is written over, not a conflict', async ({ page }) => {
+  await syncBringsBackMyOlderText(page);
+  await page.keyboard.type('\n- Third');
+  await page.clock.runFor(1000);
+  await expect(status(page)).toHaveText('Saved');
+  await expect(bar(page)).toBeHidden();
+  expect(await readStored(page, '2026-W47.md')).toBe(await editor(page).inputValue());
+  await expect(editor(page)).toHaveValue(/First[^]*Second[^]*Third/);
+});
+
+test('an older copy of my own text from the sync does not take back what was saved', async ({ page }) => {
+  await syncBringsBackMyOlderText(page);
+  await comeBack(page);
+  await page.clock.runFor(1000);
+  await expect(status(page)).toHaveText('Saved');
+  await expect(editor(page)).toHaveValue(/First[^]*Second/);
+  await expect(bar(page)).toBeHidden();
+  expect(await readStored(page, '2026-W47.md')).toBe(await editor(page).inputValue());
+});
+
 test('Use disk discards the unsaved edits', async ({ page }) => {
   await openWith(page, { '2026-W47.md': MINE });
   await caretAfter(page, '- Bench work');

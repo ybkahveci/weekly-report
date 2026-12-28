@@ -1616,7 +1616,7 @@ function isoWeek(d) {
 const state = {
   dir: null, current: null, files: [], dirty: false, saveTimer: null,
   lastEmail: null, renderedText: null, renderGen: 0,
-  base: null, disk: null, diskText: null,
+  base: null, disk: null, diskText: null, own: [],
 };
 
 function idbOpen() {
@@ -1860,7 +1860,7 @@ function closeReport() {
   clearTimeout(state.saveTimer);
   /* one that is still being rendered must not come back */
   state.renderGen++;
-  Object.assign(state, { current: null, base: null, dirty: false, lastEmail: null, renderedText: null });
+  Object.assign(state, { current: null, base: null, own: [], dirty: false, lastEmail: null, renderedText: null });
   Object.assign(ev, { snapshot: null, unsaved: null, ready: false });
   clearDisk();
   /* typing with no file open would be silently lost */
@@ -1886,6 +1886,7 @@ async function openFile(name, text) {
   $('editor').readOnly = false;
   state.current = name;
   state.base = text;
+  state.own = [];
   clearDisk();
   $('editor').value = text;
   renderHighlight();
@@ -1973,7 +1974,7 @@ async function save() {
     while (await compareWithDisk() === 'same') {
       const text = $('editor').value;
       if (!await writeReport(text, state.base)) continue;
-      state.base = text;
+      wroteReport(text);
       markSaved(text, 'Saved');
       return true;
     }
@@ -2094,6 +2095,11 @@ async function compareWithDisk() {
     clearDisk();
     return 'same';
   }
+  /* an older save of this editor holds nothing of anyone else's */
+  if (text !== state.base && state.own.includes(text)) {
+    if (!await writeReport(state.base, text)) return compareWithDisk();
+    text = state.base;
+  }
   if (text === state.base) {
     /* readable and unchanged again: the paused edits can be saved now */
     const resume = state.disk && state.dirty;
@@ -2109,6 +2115,14 @@ async function compareWithDisk() {
   if (text !== state.diskText) setStatus('Changed on disk');
   showDisk('conflict', text);
   return 'conflict';
+}
+
+/* OneDrive downloads what it uploaded over a save made during the upload, so
+   the last few saves stay known as the editor's own */
+const OWN_SAVES = 20;
+function wroteReport(text) {
+  state.base = text;
+  state.own = [text, ...state.own.filter(t => t !== text)].slice(0, OWN_SAVES);
 }
 
 /* one check at a time: focus and visibility often arrive together */
@@ -2143,7 +2157,7 @@ async function resolveConflict(useDisk) {
   }
   const mine = $('editor').value;
   if (!await writeReport(mine, text)) return resolveConflict(useDisk);
-  state.base = mine;
+  wroteReport(mine);
   clearDisk();
   markSaved(mine, 'Saved my text');
   await refresh();
